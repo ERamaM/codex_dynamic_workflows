@@ -30,6 +30,8 @@ def main():
         def capture(name, prompt, extra=(), timeout=90):
             start = time.monotonic()
             command = [*base, *extra, "-"]
+            if "--worktree" in extra:
+                command.remove("--ephemeral")
             try:
                 completed = subprocess.run(command, input=prompt, text=True, encoding="utf-8", errors="replace", capture_output=True, env=env, timeout=timeout)
                 out, err, code = completed.stdout, completed.stderr, completed.returncode
