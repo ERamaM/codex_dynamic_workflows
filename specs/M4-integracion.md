@@ -1,0 +1,113 @@
+# M4: Integración con Codex
+
+**Estado:** pendiente · **Rama:** `m4-integracion` · **Requiere:** M3 · **Diseño:** §9, §10
+
+**Objetivo:** que una sola petición en Codex lance el workflow, abra el panel y devuelva el informe, en PowerShell y WSL.
+
+Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
+
+## Tarea 1: Servidor MCP
+
+**Archivos:** crea `crates/codex-wf/src/mcp/{mod,tools,preview,tokens}.rs`.
+
+**Produce:** las herramientas de §9. Argumentos y resultados con tipos serializables y esquema, usando `rmcp` por stdio.
+
+**Comportamiento:**
+- `workflow_prepare` valida sin ejecutar, guarda el script y devuelve la vista previa y un token. Caduca a los 15 min, es de un solo uso y está ligado al `sha256` del script, los `args`, el `cwd` y el `budget`.
+- `workflow_start` requiere aprobación según §9; devuelve `runId` de inmediato.
+- `resume_from` se prepara y aprueba igual que un inicio. `workflow_continue` no requiere aprobación.
+- `workflow_result` devuelve el sobre de §9. Por encima de 64 KiB, sustituye `result` por su ruta.
+
+**Tests:**
+- `prepare_reports_syntax_error_with_line_and_starts_nothing`.
+- `prepare_rejects_danger_full_access`.
+- `start_requires_valid_token`.
+- `token_is_single_use_and_expires`.
+- `token_is_invalid_if_script_args_cwd_or_budget_changed`.
+- `declined_approval_starts_nothing`.
+- `resume_requires_approval_continue_does_not`.
+- `result_envelope_includes_limits_failures_and_worktrees`.
+- `large_result_is_replaced_by_path`.
+
+**Commit:** `feat(mcp): expose workflow tools with approval`
+
+## Tarea 2: Apertura del panel
+
+**Archivos:** crea `crates/codex-wf/src/terminal.rs`.
+
+**Produce:**
+
+```rust
+pub enum PanelPlan { Tmux(CommandSpec), WindowsTerminal(CommandSpec), NewWindow(CommandSpec), Manual { command: String } }
+pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan;
+```
+
+**Comportamiento:** aplica la tabla de §10 con los comandos validados en M0. Sin shell intermedio. Un fallo al abrir devuelve `Manual`, y la ejecución continúa.
+
+**Tests:**
+- Uno por fila de §10.
+- `cwd_with_spaces_and_accents_is_one_argument`.
+- `distro_name_comes_from_environment`.
+- `spawn_failure_falls_back_to_manual_without_failing_run`.
+
+**Commit:** `feat(mcp): open the panel next to the session`
+
+## Tarea 3: Skill `$workflow`
+
+**Archivos:** crea `skills/workflow/SKILL.md` y `skills/workflow/references/api.md`, embebidos en el binario.
+
+**Contenido:**
+- Solo con petición explícita del usuario.
+- Pasos: explorar si hace falta, escribir el script, `workflow_prepare`, `workflow_start`, explicar cómo seguirlo.
+- La API de §6 y los patrones: verificación adversarial, bucle hasta agotar, crítico de completitud.
+- Elegir `sandbox` mínimo; tamaño acorde con lo pedido.
+- Redactar el informe desde el sobre, sin volcar datos y mencionando límites y fallos.
+- Sin instrucciones que eludan la aprobación.
+
+**Tests:**
+- `skill_examples_parse_with_parse_script`: todo ejemplo JS de la skill pasa `parse_script`.
+- `skill_mentions_only_existing_tools`.
+
+**Commit:** `feat(skill): add workflow authoring skill`
+
+## Tarea 4: `install`, `uninstall` y `doctor`
+
+**Archivos:** crea `crates/codex-wf/src/commands/{install,uninstall,doctor}.rs`.
+
+**Comportamiento de `install`**: actúa solo en el entorno actual, usa `codex mcp add` si cubre lo necesario y añade `env_vars`. Copia la skill y es idempotente. Hace copia de seguridad antes de editar `config.toml` y conserva el resto. **`uninstall`** revierte solo lo instalado.
+
+**`doctor`** comprueba: versión mínima de Codex; en WSL, que `codex` no venga de `/mnt/`; `$CODEX_HOME`; MCP y skill registrados; terminal detectada; repo en OneDrive; si la política autoaprueba; y la skill antigua `codex-dynamic-workflows`, con un aviso pero sin tocarla.
+
+**Tests**, con `CODEX_HOME` temporal:
+- `install_is_idempotent`.
+- `install_preserves_comments_and_other_servers`.
+- `uninstall_removes_only_own_entries`.
+- `doctor_warns_about_old_skill_without_touching_it`.
+- `doctor_flags_codex_from_mnt_in_wsl`.
+
+**Commit:** `feat(cli): add install, uninstall and doctor`
+
+## Tarea 5: Aviso al terminar y fin a fin
+
+**Archivos:** crea `crates/codex-wf/src/notify.rs`.
+
+**Comportamiento:** aplica la decisión de M0. Un fallo de aviso nunca altera el estado de la ejecución.
+
+**Tests:**
+- `notification_failure_does_not_fail_run`.
+- `notification_contains_run_id_and_status_only`.
+- Fin a fin bajo petición, con un `CODEX_HOME` de pruebas: `e2e_mcp_prepare_start_result`.
+
+**Commit:** `feat(mcp): notify the session when a run ends`
+
+## Aceptación
+
+Prueba manual en PowerShell y en WSL, con Windows Terminal:
+
+- [ ] `codex-wf install` y `codex-wf doctor` terminan sin errores.
+- [ ] Pedir un workflow en Codex muestra la aprobación con los datos de §9.
+- [ ] Al aprobar, el panel se abre al lado y el foco vuelve a Codex.
+- [ ] Se puede seguir usando Codex durante la ejecución.
+- [ ] El informe llega a la sesión, según la decisión de M0, e incluye límites y fallos.
+- [ ] Rechazar la aprobación no lanza nada.
+- [ ] `cargo xtask ci` pasa en ambos entornos.

@@ -1,0 +1,18 @@
+# Guía para agentes
+
+Empieza por [`specs/README.md`](specs/README.md): explica el orden de trabajo, las restricciones y cuándo parar y preguntar. El diseño está en [`specs/00-diseno.md`](specs/00-diseno.md).
+
+## Antes de dar algo por terminado
+- Ejecuta `cargo xtask ci` y confirma que pasa. Si algo no se pudo ejecutar, dilo.
+- Añade tests que fallen sin tu cambio.
+- Marca el progreso en el plan del hito.
+
+## Reglas
+- No uses `unwrap`, `expect`, `panic!`, `todo!` ni `dbg!` fuera de tests.
+- No uses `#[allow]` sin un comentario que lo justifique.
+- Todo el código debe funcionar en Windows y en Linux. Nada de rutas fijas ni de asumir un shell.
+- Todo acceso a Codex pasa por `AgentBackend`. El motor se prueba sin procesos ni red.
+- No uses `--dangerously-bypass-approvals-and-sandbox` ni `danger-full-access` en ningún camino.
+- Los tests fin a fin consumen cuota: solo se ejecutan bajo petición.
+- No toques la configuración real de Codex en tests: usa un `CODEX_HOME` temporal.
+- Trabaja en la rama del hito. No hagas push ni añadas remotos sin que te lo pidan.

@@ -1,0 +1,75 @@
+# M3: Panel
+
+**Estado:** pendiente · **Rama:** `m3-panel` · **Requiere:** M2 · **Diseño:** §11
+
+**Objetivo:** seguir y controlar una ejecución desde `codex-wf watch`.
+
+## Tarea 1: Modelo de estado
+
+**Archivos:** crea `crates/wf-tui/src/{lib,model,reader}.rs`.
+
+**Produce:**
+
+```rust
+pub struct RunModel { /* run, fases, agentes, avisos */ }
+impl RunModel { pub fn apply(&mut self, event: &RunEvent); }
+pub struct EventReader;
+impl EventReader {
+    pub fn open(path: &Path) -> Self;
+    pub fn poll(&mut self) -> Result<Vec<RunEvent>, StoreError>;
+}
+```
+
+`poll` devuelve vacío si el archivo no existe. Una línea incompleta se conserva y se procesa cuando llega el resto.
+
+**Tests:**
+- `reader_waits_when_file_is_missing`.
+- `reader_keeps_partial_line_until_complete`.
+- `reopen_rebuilds_same_model`: el modelo incremental es igual al reconstruido.
+- `model_tracks_phase_counts_tokens_tools_and_retries`.
+- `unknown_phase_gets_own_group`.
+
+**Commit:** `feat(tui): build run model from event log`
+
+## Tarea 2: Vistas
+
+**Archivos:** crea `crates/wf-tui/src/views/{runs,progress,agents,detail}.rs` y `theme.rs`.
+
+**Comportamiento:** las vistas de §11 con la barra de teclas. Si la anchura es inferior a 60 columnas, recorta el texto de forma legible y sin desbordar. Cada estado lleva símbolo además de color: `✓`, `●`, `✗`, `○`.
+
+**Tests**, con `TestBackend` e `insta`:
+- Snapshots de cada vista a 60 y 120 columnas.
+- `does_not_panic_at_20x5_or_resize`.
+- `state_is_visible_without_color`.
+- `single_run_skips_run_list`.
+- `long_prompt_and_unicode_do_not_break_layout`.
+
+**Commit:** `feat(tui): render run, phase, agent and detail views`
+
+## Tarea 3: Navegación y controles
+
+**Archivos:** crea `crates/wf-tui/src/{app,input}.rs`; modifica `crates/codex-wf/src/commands/watch.rs`.
+
+**Produce:** `App::handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand>`, función pura respecto a la terminal, con las teclas de §11.
+
+**Comportamiento:**
+- `x` sobre una ejecución pide confirmación; sobre un agente, no.
+- `q` cierra solo el panel.
+- Sin runner vivo, el panel está en solo lectura y lo indica.
+- `s` guarda el workflow con la función de M5; hasta entonces, indica que no está disponible.
+
+**Tests:**
+- `navigation_moves_between_levels`.
+- `filter_cycles_statuses`.
+- `p_toggles_pause_command`, `r_restarts_selected_agent`.
+- `x_on_run_requires_confirmation`.
+- `read_only_when_runner_dead_sends_no_commands`.
+
+**Commit:** `feat(tui): add navigation and run controls`
+
+## Aceptación
+
+- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [ ] Prueba manual con una ejecución real en Windows Terminal, en PowerShell y WSL: seguir, pausar, parar agente, cerrar y reabrir sin perder estado.
+- [ ] Cerrar el panel no afecta a la ejecución.
+- [ ] Se ve bien en un split de 60 columnas.

@@ -1,0 +1,371 @@
+# codex-wf: dynamic workflows para Codex
+
+| | |
+|---|---|
+| **Estado** | Aprobado para implementación; lo pueden ajustar los resultados de M0 |
+| **Fecha** | 2026-11-05 |
+| **Base probada** | Codex CLI 0.166.0, Rust 1.99.0, Windows 11, Ubuntu 24.04 en WSL 2 |
+
+## 1. Intención
+
+Queremos en Codex lo que dynamic workflows ofrece en Claude Code: el modelo escribe un script, un runtime lo ejecuta en segundo plano y reparte el trabajo entre muchos agentes, y el usuario sigue el progreso sin que los resultados intermedios llenen la conversación.
+
+El control de flujo lo decide el código, no el modelo. Eso hace que el reparto sea repetible, que escale más allá de un contexto y que se pueda reanudar sin repetir el trabajo ya hecho.
+
+**Éxito significa** que, desde Codex en PowerShell o en WSL bash, una sola petición lanza el workflow, abre el panel al lado sin más pasos y devuelve a la sesión un informe integrado. Si se interrumpe, se puede continuar sin repetir lo ya hecho.
+
+## 2. Alcance
+
+### Objetivos
+- Ejecutar scripts JavaScript con `agent`, `parallel`, `pipeline`, `phase`, `log`, `args` y `budget`.
+- Dar salida estructurada validada con JSON Schema por agente.
+- Reanudar ejecuciones desde un journal.
+- Ofrecer un panel TUI con navegación por ejecución, fase, agente y detalle.
+- Lanzar desde Codex con una skill y un servidor MCP, abriendo el panel automáticamente.
+- Funcionar igual en PowerShell y en WSL bash.
+- Guardar y reutilizar workflows.
+
+### Fuera de alcance en v1
+- Integrar el panel dentro de la TUI de Codex (requiere fork).
+- Aprobar permisos de agentes desde el panel (requiere `app-server`; ver §7).
+- La app de escritorio de Codex como entorno soportado. Si funciona, será por el fallback de ventana aparte.
+- macOS y Linux fuera de WSL. No se bloquean a propósito, pero no se prueban.
+- Workflows anidados.
+
+### Antiobjetivos
+Sería un fracaso aunque técnicamente funcione:
+- Mantener un fork de Codex.
+- Usar `--dangerously-bypass-approvals-and-sandbox` en cualquier camino.
+- Lanzar un workflow sin petición explícita del usuario.
+- Recortar cobertura en silencio: todo límite aplicado debe aparecer en el log y en el informe.
+- Reutilizar `~/.codex/skills/codex-dynamic-workflows`. El usuario la descartó; solo dirige al modelo y no aporta un runner.
+- Copiar código de Claude Code. Se implementa desde cero a partir del comportamiento público documentado.
+
+## 3. Decisiones
+
+| Decisión | Elección | Quién decide |
+|---|---|---|
+| Entornos | PowerShell y WSL bash | Usuario |
+| Panel | TUI en un split de la terminal, abierto automáticamente | Usuario |
+| Skill anterior | No se reutiliza | Usuario |
+| Calidad | Análisis estático y linting en el repo | Usuario |
+| Lenguaje | Rust con cargo; sin Node ni nvm | Propuesta aceptada |
+| Lenguaje de los scripts | JavaScript, ejecutado en QuickJS embebido | Propuesta aceptada |
+| Backend de agentes v1 | `codex exec --json` | Propuesta aceptada |
+| Reanudación | Reutilizar por contenido; regla más estricta para agentes que escriben (§8) | Propuesta aceptada |
+| Permisos | `meta.sandbox` como techo; `read-only` por defecto; sin `danger-full-access` (§6) | Propuesta aceptada |
+| Aprobación | Vista previa y token de un solo uso; también al reanudar desde journal (§9) | Propuesta aceptada |
+| Informe | El modelo de la sesión lo redacta a partir de un sobre estructurado (§9) | Propuesta aceptada |
+| Worktrees | El script recibe su ruta; v1 no fusiona automáticamente (§6) | Propuesta aceptada |
+| Distribución v1 | `cargo install` desde el repo, sin binarios publicados | Propuesta aceptada |
+
+### Por qué Rust y no Node
+
+El rendimiento no es el motivo principal: casi todo el tiempo se pasa esperando al modelo. Los motivos son estos:
+
+| Criterio | Rust + QuickJS | Node |
+|---|---|---|
+| **Aislamiento del script** | Por defecto no hay `require`, `process` ni `fetch`; el host solo expone lo que decide | `node:vm` no es una frontera de seguridad; haría falta otra capa |
+| **Límites del script** | Memoria e interrupción integradas | Requiere proceso aparte o `worker_threads` |
+| **Instalación en WSL** | Un binario; no hace falta Node | Hay que instalar Node en WSL, donde hoy no existe |
+| **Procesos residentes** | Runner, MCP y panel consumen poco | Un proceso Node por cada uno |
+| **Coste de desarrollo** | Mayor; compilar C en cada plataforma | Menor |
+
+Se acepta el mayor coste de desarrollo. Codex en WSL tampoco necesita nvm: las versiones publicadas incluyen un binario `x86_64-unknown-linux-musl`.
+
+## 4. Evidencia
+
+### Comprobado
+- **QuickJS en Rust** (`rquickjs` 0.14, prueba desechable en Windows):
+  - Un módulo ES con `await` de nivel superior ejecutó 3 llamadas asíncronas al host de 300 ms en 303 ms, es decir, en concurrencia real.
+  - `require`, `process`, `fetch`, `Deno`, `std`, `os` y `setTimeout` son `undefined`.
+  - Se pudo bloquear `Date.now`.
+  - El manejador de interrupción detuvo `while (true) {}` y el límite de memoria detuvo una asignación sin fin.
+  - El macro `async_with!` está obsoleto en 0.14; hay que usar su sustituto.
+- **`codex exec`** (ayuda de 0.166.0): tiene `--json`, `--output-schema`, `-o`, `--sandbox`, `--worktree`, `--ephemeral`, `-C`, `-m` y `-c`. Lee el prompt de stdin.
+- **`app-server`** (esquema de 0.166.0): tiene `thread/start`, `turn/start` con `outputSchema`, `turn/interrupt`, `item/*` y `thread/tokenUsage/updated`. `dynamicTools` solo aparece en el esquema experimental.
+- **`codex queue`** existe: "Queue a message for an existing session".
+- **Dependencias**: `ratatui` 0.30, `crossterm` 0.29 y `rmcp` 3.9 están publicadas.
+- **WSL de este equipo**: Ubuntu 24.04. No tiene `cargo`, `gcc` ni Node; `codex` apunta al shim de npm de Windows y `codex --version` no devolvió nada. Tiene `tmux`, `git` y `wt.exe` en el PATH. Existe `~/.codex/auth.json`, sin validez comprobada.
+
+### Sin comprobar (lo resuelve M0)
+1. Formato exacto de los eventos de `codex exec --json` y si incluye tokens y llamadas a herramientas.
+2. Si `$workflow` invoca una skill en la TUI de Codex 0.166.0.
+3. Si una herramienta MCP puede pedir aprobación al usuario mediante elicitation.
+4. Si `codex queue` entrega el aviso a una sesión abierta y cómo se conoce el id de esa sesión desde el MCP.
+5. Si `WT_SESSION` llega a WSL y al servidor MCP mediante `env_vars`.
+6. Si `wt.exe -w 0 split-pane` funciona desde un proceso MCP y desde WSL, y si `move-focus` devuelve el foco.
+7. Si el sandbox de Codex afecta a los procesos que lanza el servidor MCP.
+8. Qué reglas de límite de la API aparecen con 6 y con 16 agentes simultáneos.
+9. Qué hace `--worktree`: dónde crea el árbol, si los eventos informan de la ruta, quién lo limpia y qué ocurre fuera de un repo Git.
+10. Si el runner sobrevive de verdad al cierre de Codex (en Windows, posibles Job Objects del padre) y al cierre de la última ventana de WSL. Si WSL lo detiene, se acepta el estado `interrupted`.
+
+**Criterio para cambiar a `app-server`:** solo si `exec --json` no permite saber que un agente sigue vivo o cómo terminó. Si faltan tokens o llamadas a herramientas, el panel muestra esos datos como no disponibles y `budget.total` queda en `null`; el límite de coste deja de existir y debe indicarse.
+
+## 5. Arquitectura
+
+```text
+Sesión de Codex
+   │  $workflow → skill escribe el script
+   ▼
+codex-wf mcp (stdio) ── workflow_start ──► aprobación del usuario
+   │ lanza desacoplado                │
+   ▼                                  ▼
+codex-wf runner <runId>         wt / tmux split
+   ├─ QuickJS (script)                │
+   ├─ planificador y límites          ▼
+   ├─ journal + eventos ──lee──► codex-wf watch <runId>
+   ├─ canal de control ◄─órdenes──────┘
+   └─ N × codex exec --json
+```
+
+Un único binario, `codex-wf`:
+
+| Subcomando | Función |
+|---|---|
+| `mcp` | Servidor MCP por stdio que Codex lanza |
+| `runner <runId>` | Proceso desacoplado que ejecuta una ejecución |
+| `watch [runId]` | Panel TUI |
+| `run <script>` | Ejecuta desde la terminal; muestra la misma vista previa y pide confirmación, salvo con `--yes` |
+| `list`, `status`, `stop`, `pause`, `continue`, `resume` | Control sin TUI. `continue` quita la pausa; `resume` reanuda desde el journal |
+| `install`, `uninstall` | Registra MCP y skill en el entorno actual |
+| `doctor` | Diagnostica Codex, terminal, permisos y rutas |
+| `clean` | Borra a petición ejecuciones antiguas; nunca activas ni worktrees con cambios |
+
+**Regla central: cada entorno es independiente.** Un Codex en PowerShell usa el binario, la configuración y el estado de Windows; uno en WSL usa los de Linux. No se invocan binarios ni se comparte estado entre ambos. El único cruce permitido es `wt.exe` desde WSL para abrir el panel.
+
+La división en crates queda a criterio de quien implemente, con una condición: el motor debe poder probarse sin lanzar procesos ni usar la red, mediante un backend falso.
+
+## 6. API de scripts
+
+```js
+export const meta = {
+  name: 'audit-endpoints',
+  description: 'Audita endpoints',
+  sandbox: 'read-only',
+  phases: [{ title: 'Scan' }, { title: 'Review' }],
+};
+
+phase('Scan');
+const { files } = await agent('Lista los archivos de rutas', {
+  schema: FILES_SCHEMA,
+});
+const reviews = await pipeline(
+  files,
+  (file) => agent(`Revisa ${file}`, { phase: 'Review', label: file, schema: FINDINGS }),
+);
+return reviews.filter(Boolean);
+```
+
+- **`agent(prompt, opts?)`**. Opciones: `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `sandbox`, `stallMs`.
+  - Sin `schema` devuelve texto; con `schema`, el objeto validado.
+  - Devuelve `null` si el agente se detiene o falla de forma irrecuperable.
+  - Con `isolation: 'worktree'` devuelve `{ result, worktree: { path, branch, changed } }`, para que un agente posterior pueda revisar o integrar ese trabajo. v1 no fusiona automáticamente: integrar es tarea de un agente del script o del usuario. Sin M0 favorable, `isolation` se retira de v1.
+  - `sandbox` admite `read-only` o `workspace-write` y no puede superar `meta.sandbox`; si lo supera, `agent()` lanza un error. Con `isolation`, `meta.sandbox` debe ser `workspace-write`.
+- **`meta.sandbox`**. Techo de permisos que aprueba el usuario. Por defecto, `read-only`. `danger-full-access` se rechaza antes de arrancar.
+- **`pipeline(items, ...stages)`**. Cada elemento avanza sin esperar a los demás. Cada etapa recibe `(prev, item, index)`. Si una etapa lanza un error, ese elemento pasa a `null` y omite el resto.
+- **`parallel(thunks)`**. Espera a todos. Un fallo pasa a `null`; la llamada nunca rechaza.
+- **`phase(title)`, `log(message)`, `args`**. Agrupan agentes, informan al usuario y reciben la entrada.
+- **`budget`**. `total`, `spent()` y `remaining()`, en tokens. `total` viene del parámetro `budget` de `workflow_start`; sin él, es `null` y no hay límite. Lo gastado se acumula entre reanudaciones. Superar `total` hace que el siguiente `agent()` lance un error; los agentes activos pueden excederlo al terminar.
+- **`return`** en el nivel superior es el resultado de la ejecución. Como un módulo ES no admite `return`, el host debe envolver el cuerpo para permitirlo.
+
+### Restricciones del entorno de scripts
+- Solo JavaScript, sin `import` ni acceso a archivos, red o procesos; todo eso lo hacen los agentes.
+- `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error, porque romperían la reanudación.
+- Sin temporizadores.
+- `meta` debe ser un literal puro y leerse sin ejecutar el script.
+- Límites por defecto: 64 MiB de memoria y detención de bucles que no ceden el control.
+
+### Límites
+
+| Límite | Por defecto | Configurable |
+|---|---|---|
+| Agentes simultáneos | `max(1, min(6, CPUs - 2))` | Hasta 16 |
+| Agentes por ejecución | 1000 (fijo) | No |
+| Elementos en `parallel` o `pipeline` | 4096; más es un error | No |
+| Aviso de ejecución grande | Más de 25 agentes; informa en log, panel e informe, sin bloquear | Sí |
+| Parada por inactividad | 10 min sin eventos; hasta 2 reintentos | Con `stallMs` |
+
+El valor de 6 es la opción conservadora; M0 lo contrasta con los límites de la API. Los valores configurables viven en `~/.codex-wf/config.toml`.
+
+## 7. Ejecución de agentes
+
+Todo acceso a Codex pasa por una interfaz `AgentBackend` con eventos normalizados, para poder añadir `app-server` sin tocar el motor.
+
+```text
+codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
+           [--worktree] [-m <modelo>] [-c model_reasoning_effort=...]
+           -c mcp_servers.codex-wf.enabled=false
+```
+
+- **Prompt por stdin**, nunca como argumento, para evitar problemas de comillas y de longitud en Windows.
+- **Sin recursión:** los agentes se lanzan con el MCP de `codex-wf` desactivado.
+- **Permisos:** `sandbox` es `read-only` por defecto y `workspace-write` si se pide. Una acción no permitida hace fallar al agente y el motivo se muestra en el panel.
+- **Esquemas:** validación local del JSON. Si no es válido, hasta 3 reintentos con el error en el prompt.
+- **Windows:** el `codex` de npm es un shim `.cmd`; hay que lanzarlo correctamente sin pasar el prompt por el shell. Para parar un árbol de procesos se usan Job Objects.
+- **Linux:** grupos de procesos con `setsid`.
+- **Entorno:** `doctor` e `install` deben rechazar un `codex` de WSL que apunte a `/mnt/c/...`.
+
+`app-server` queda fuera de v1 porque es experimental. Se adoptaría para aprobar permisos desde el panel o si se cumple el criterio de §4.
+
+## 8. Persistencia y reanudación
+
+```text
+~/.codex-wf/
+├── config.toml
+├── runs/<runId>/
+│   ├── script.js      meta.json     args.json
+│   ├── journal.jsonl  events.jsonl  result.json
+│   └── agents/<agentId>.jsonl
+└── workflows/<name>.js        (personales)
+<repo>/.codex-wf/workflows/    (de proyecto; tienen prioridad)
+```
+
+### Semántica
+- Cada `agent()` tiene como clave un hash de su prompt y sus opciones normalizadas, más su número de aparición entre llamadas con el mismo hash.
+- El journal registra el inicio y el final de cada agente. Se escribe con `fsync` al terminar un agente y tolera una última línea truncada.
+- **Agentes `read-only`:** al reanudar, se reutiliza cualquier resultado correcto con la misma clave, sin importar el orden. Los fallidos, interrumpidos o sin coincidencia se ejecutan. Como los resultados previos forman parte de los prompts siguientes, un cambio se propaga solo a los agentes que dependen de él.
+- **Agentes `workspace-write` sin worktree:** comparten el árbol de trabajo, así que su resultado depende de lo ocurrido antes. Tras la primera ejecución real de uno de ellos, ningún agente de este tipo iniciado después reutiliza resultados.
+- **Agentes con worktree:** se reutilizan por clave si su worktree sigue existiendo y sin cambios desde el resultado guardado.
+- Un agente interrumpido a medias con `workspace-write` puede dejar ediciones parciales. Antes de reanudar, la vista previa debe avisar si el árbol tiene cambios sin confirmar.
+- Un mismo script con los mismos `args` y sin fallos debe dar un 100 % de aciertos.
+- Si no hay journal, el error es `nothing to resume`.
+
+**Identidad:** reanudar conserva el `runId` y añade al mismo journal y a `events.jsonl`. Un bloqueo impide dos runners sobre una misma ejecución; si no se puede obtener, el error lo indica. Un script editado se guarda como nueva revisión junto al anterior, y se aplican las mismas reglas de reutilización.
+
+**El runner está pensado para sobrevivir al cierre de Codex**, a confirmar en M0. Si el proceso muere, por ejemplo al apagarse WSL, la ejecución queda como `interrupted` y se reanuda desde el journal.
+
+Una ejecución `completed` solo se reanuda con `--force`, o `force: true` por MCP. Los worktrees de agentes sin cambios se eliminan; los que tengan cambios se conservan y se indican en el informe.
+
+## 9. Integración con Codex
+
+**Skill `$workflow`**: indica cómo escribir scripts, recoge los patrones de calidad (verificación adversarial, bucle hasta agotar, crítico de completitud) y exige petición explícita del usuario. No ejecuta nada por sí misma.
+
+**Herramientas MCP**:
+
+| Herramienta | Función |
+|---|---|
+| `workflow_prepare` | Recibe `script`, `script_path` o `name`, más `args`, `cwd`, `budget` y `resume_from`. Valida y guarda el script, y devuelve la vista previa y un token de un solo uso |
+| `workflow_start` | Recibe el token y la vista previa aprobada. Devuelve `runId` de inmediato |
+| `workflow_status`, `workflow_result` | Estado y sobre de resultado |
+| `workflow_stop`, `workflow_pause`, `workflow_continue` | Control. `workflow_continue` solo quita la pausa |
+| `workflow_open` | Vuelve a abrir el panel |
+| `workflow_list`, `workflow_save` | Ejecuciones y guardado |
+
+**Aprobación antes de arrancar**: debe mostrar nombre, descripción, fases, techo de sandbox, ruta del script y, al reanudar, cuántos agentes se reutilizan como máximo. Se exige al iniciar y al reanudar desde journal, pero no al quitar una pausa.
+
+- **Preferido:** elicitation MCP, lanzada por `workflow_start`. Si el usuario rechaza o la petición falla, no se arranca.
+- **Alternativa, si M0 lo descarta:** la aprobación de herramientas de Codex, con la vista previa incluida en los argumentos de `workflow_start` para que se vea en el aviso. `codex-wf` no instala reglas de autoaprobación.
+- **Límite conocido de la alternativa:** el servidor no puede saber si la política del usuario aprobó automáticamente. Se acepta porque es una configuración explícita del usuario, y `doctor` debe avisar de ello.
+
+**Resultado**: `workflow_result` devuelve un sobre con `result` (el valor del script), `status`, agentes por estado, límites aplicados, fallos, worktrees conservados, tokens y rutas. Por encima de 64 KiB, `result` se sustituye por su ruta en disco. El informe integrado lo redacta el modelo de la sesión a partir del sobre, siguiendo la skill, y debe mencionar siempre límites y fallos.
+
+**Aviso al terminar**: `codex queue` si M0 lo confirma. En caso contrario, el resultado no llega por sí solo: la skill indica al modelo que informe de cómo consultarlo, y `codex-wf` avisa en el panel. Esto incumpliría en parte el criterio de éxito de §1 y debe revisarse con el usuario.
+
+`doctor` avisa si sigue instalada la skill anterior `codex-dynamic-workflows`, ya que podría competir con `$workflow`.
+
+## 10. Apertura del panel
+
+El servidor MCP, no el modelo, decide y lanza el panel:
+
+| Situación | Acción |
+|---|---|
+| tmux activo (`TMUX`) | `tmux split-window -h codex-wf watch <runId>` |
+| WSL en Windows Terminal | `wt.exe -w 0 split-pane -V --size 0.45 wsl.exe -d <distro> --cd <cwd> -- codex-wf watch <runId>` |
+| PowerShell en Windows Terminal | `wt.exe -w 0 split-pane -V --size 0.45 -d <cwd> codex-wf watch <runId>` |
+| PowerShell sin Windows Terminal | Nueva ventana |
+| WSL sin Windows Terminal ni tmux | Sin ventana: se devuelve el comando para abrir el panel a mano |
+| Nada de lo anterior funciona | El workflow continúa y se devuelve ese mismo comando |
+
+Tras el split, el foco debe volver a Codex (`move-focus`). No abrir el panel nunca hace fallar la ejecución. `install` añade `WT_SESSION`, `WSL_DISTRO_NAME`, `TMUX` y `TMUX_PANE` a `env_vars` del servidor MCP.
+
+## 11. Panel TUI
+
+```text
+┌ audit-endpoints ────────── ● running  02:41  84k tokens  6/9 ┐
+│ ✓ Scan     1/1                                               │
+│ ▶ Review   3/8                                               │
+│   ✓ auth.ts                                                  │
+│   ● users.ts     2 tools   12k                               │
+│   ● admin.ts     5 tools   20k                               │
+│   ✗ legacy.ts    failed: sandbox denied write                │
+│ ○ Verify   0/?                                               │
+├──────────────────────────────────────────────────────────────┤
+│ ↑↓ mover  Enter entrar  Esc atrás  f filtro  p pausa  x parar│
+└──────────────────────────────────────────────────────────────┘
+```
+
+**Vistas**: lista de ejecuciones (se omite si solo hay una), progreso por fases, agentes de una fase y detalle (prompt, herramientas recientes, resultado, tokens).
+
+| Tecla | Acción |
+|---|---|
+| `↑` `↓` | Seleccionar |
+| `Enter` `→` | Entrar; en el detalle, expandir |
+| `Esc` `←` | Atrás |
+| `j` `k` | Desplazar el detalle |
+| `f` | Filtrar por estado |
+| `p` | Pausar o reanudar: deja de lanzar agentes; los activos terminan |
+| `x` | Parar el agente o la ejecución; pide confirmación para la ejecución |
+| `r` | Reiniciar el agente activo |
+| `s` | Guardar como workflow de proyecto o personal |
+| `q` | Cerrar el panel; la ejecución sigue |
+
+**Comportamiento**:
+- El panel lee `events.jsonl` y envía órdenes por el canal de control (named pipe en Windows, socket Unix en Linux).
+- Cerrarlo no afecta a la ejecución, y reabrirlo reconstruye el estado por completo desde los archivos.
+- Sin runner vivo, funciona en solo lectura.
+- Debe verse bien en un split de 60 columnas y no depender solo del color para indicar estados.
+
+## 12. Calidad y buenas prácticas
+
+Una sola orden, igual en PowerShell y bash, y por eso en Rust: `cargo xtask`.
+
+| Orden | Contenido | Cuándo |
+|---|---|---|
+| `cargo xtask check` | `fmt --check` y `clippy -D warnings` | Hook pre-commit |
+| `cargo xtask ci` | Lo anterior, tests, `doc -D warnings` y `cargo deny` | Antes de integrar y en CI |
+
+**Reglas** (ya configuradas en este repo):
+- `unsafe_code = "forbid"` en todo el workspace, que no se puede relajar por módulo. Para Job Objects se prefiere un crate externo que lo encapsule. Si no sirve, se crea un crate propio mínimo que repita los demás lints.
+- Clippy con `all` en error y `pedantic` en aviso. `unwrap`, `expect`, `panic`, `todo` y `dbg!` están prohibidos fuera de tests.
+- `cargo deny` para licencias, vulnerabilidades, crates duplicados y orígenes.
+- Toolchain fijada en `rust-toolchain.toml`, `Cargo.lock` versionado y `--locked` en CI.
+- CI en Windows y Ubuntu.
+
+**Pruebas exigidas**:
+- Motor y journal, con backend falso: orden, fallos, reanudación y escrituras truncadas. Pruebas de propiedades (`proptest`) para la reanudación con distintos órdenes de finalización: ningún agente `read-only` correcto se repite y ningún `workspace-write` reutiliza resultados tras una ejecución real anterior.
+- Scripts hostiles: bucle infinito, exceso de memoria, intento de escapar del entorno.
+- Adaptador de Codex: fixtures de eventos reales capturados en M0, más una prueba por versión de Codex fijada.
+- Panel: `TestBackend` de ratatui con snapshots (`insta`), incluida la anchura de 60 columnas.
+- Fin a fin: PowerShell y WSL. Solo se ejecutan bajo petición porque consumen cuota.
+
+**Ubicación**: el repo vive en un Dev Drive (`$env:CODEX_WF_REPO`) y, en WSL, en `~/code/dynamic_workflow`. Ni `target/` ni datos de ejecución deben estar en una carpeta sincronizada. `cargo xtask` y `doctor` avisan si detectan OneDrive.
+
+## 13. Hitos
+
+| Hito | Contenido | Aceptación |
+|---|---|---|
+| **M0: Verificación** | Resolver §4, capturar fixtures y preparar WSL | Cada punto queda confirmado o se decide su alternativa en este documento |
+| **M1: Motor** | QuickJS, API, planificador y journal con backend falso | Tests de reanudación y de scripts hostiles en verde en ambos entornos |
+| **M2: Agentes** | Backend `codex exec` y `codex-wf run` | Workflow real de 3 agentes con esquema, parada y reanudación en PowerShell y WSL |
+| **M3: Panel** | `watch` con todas las vistas y controles | Seguir, pausar y parar una ejecución real; cerrar y reabrir sin perder estado |
+| **M4: Integración** | MCP, skill, `install`, `doctor`, split y aviso | Desde Codex en ambos entornos, una petición lanza, abre el panel y devuelve el informe |
+| **M5: Acabado** | Workflows guardados, `budget`, documentación | Un workflow guardado se reutiliza con `args` tras reiniciar Codex |
+
+Cada hito se integra con `cargo xtask ci` en verde. El orden permite tener valor real desde M2, sin depender aún de la integración.
+
+## 14. Riesgos
+
+| Riesgo | Mitigación |
+|---|---|
+| Codex cambia eventos o flags | `AgentBackend`, fixtures, versión mínima comprobada por `doctor` |
+| Límites de la API con muchos agentes | Concurrencia conservadora, reintentos con espera, ejecución `paused` si se agota la cuota |
+| Consumo elevado de cuota | Aprobación previa, aviso de tamaño, `budget` |
+| Sin copia automática fuera de OneDrive | Añadir un remoto Git privado; hoy no existe |
+| Poco espacio en `C:`, que aloja el VHDX dinámico | Vigilar el espacio libre, usar `clean` y `cargo clean` |
+| Reutilizar un resultado obsoleto de un agente que escribe | Regla estricta de §8, aviso de árbol con cambios y pruebas de propiedades |
+| Compilar C de QuickJS en WSL | `build-essential`, necesario también para instalar con `cargo install` en v1 |
+
+## 15. A criterio de quien implemente
+
+División en crates, formato interno de eventos y journal, generación de `runId`, algoritmo de hash, biblioteca del canal de control, parser usado para extraer `meta`, valores de reintentos y detalles visuales del panel que respeten §11.

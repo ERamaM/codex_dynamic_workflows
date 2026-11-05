@@ -1,0 +1,73 @@
+# M5: Acabado
+
+**Estado:** pendiente · **Rama:** `m5-acabado` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+
+**Objetivo:** reutilizar workflows entre sesiones y dejar el proyecto listo para el uso diario.
+
+## Tarea 1: Workflows guardados
+
+**Archivos:** crea `crates/wf-store/src/workflows.rs`; modifica `crates/codex-wf/src/mcp/tools.rs` y `crates/wf-tui/src/app.rs`.
+
+**Produce:** `find_workflows(cwd: &Path) -> Vec<SavedWorkflow>` y `save_workflow(run: &RunDir, scope: Scope, cwd: &Path) -> Result<PathBuf, StoreError>`.
+
+**Comportamiento:**
+- Busca en `<repo>/.codex-wf/workflows/` y `~/.codex-wf/workflows/`; el de proyecto tiene prioridad.
+- En monorepos, gana el directorio más cercano al `cwd`.
+- El nombre sale de `meta.name` validado: sin separadores de ruta ni `..`.
+- No sigue enlaces simbólicos al escribir y no sobrescribe sin confirmación.
+- Conecta `s` en el panel, `workflow_save` y `name` en `workflow_prepare`.
+- Con `name`, se sigue pidiendo aprobación.
+
+**Tests:**
+- `project_workflow_overrides_personal`.
+- `closest_project_directory_wins`.
+- `save_rejects_path_traversal_in_name`.
+- `save_refuses_symlink_target`.
+- `saved_workflow_runs_with_args`.
+
+**Commit:** `feat(workflows): save and reuse workflows`
+
+## Tarea 2: `budget` de extremo a extremo
+
+**Archivos:** modifica `crates/codex-wf/src/mcp/tools.rs` y `crates/codex-wf/src/commands/run.rs`.
+
+**Comportamiento:** el valor de `workflow_start` y `--budget` llega a `budget.total`. Si M0 demostró que no hay tokens, `total` es `null`, y la vista previa y el informe lo indican.
+
+**Tests:**
+- `budget_reaches_script`.
+- `budget_exhaustion_appears_in_result_envelope`.
+- `missing_token_data_is_reported`.
+
+**Commit:** `feat(budget): enforce token budget end to end`
+
+## Tarea 3: Limpieza de ejecuciones
+
+**Archivos:** crea `crates/codex-wf/src/commands/clean.rs`.
+
+**Produce:** `codex-wf clean [--older-than <días>] [--dry-run]`.
+
+**Comportamiento:** nunca toca ejecuciones activas ni worktrees con cambios. Es manual, y por defecto solo muestra lo que borraría.
+
+**Tests:**
+- `clean_skips_running_and_kept_worktrees`.
+- `dry_run_deletes_nothing`.
+
+**Commit:** `feat(cli): add run cleanup`
+
+## Tarea 4: Documentación y CI
+
+**Archivos:** modifica `README.md`; crea `docs/guia.md`, `docs/solucion-de-problemas.md` y un script de ejemplo en `examples/`.
+
+- [ ] Documenta instalación con `cargo install`, en PowerShell y WSL, uso, permisos, costes, reanudación y desinstalación.
+- [ ] Indica las limitaciones reales que dejó M0.
+- [ ] Prueba cada comando documentado desde cero.
+- [ ] Comprueba `examples/` en un test con `parse_script`.
+- [ ] Si el usuario añade un remoto, confirma que el CI pasa en Windows y Ubuntu.
+
+**Commit:** `docs: add user guide and examples`
+
+## Aceptación
+
+- [ ] Un workflow guardado se reutiliza con `args` tras reiniciar Codex, en PowerShell y WSL.
+- [ ] Se recorren desde cero los criterios de éxito de §1.
+- [ ] `cargo xtask ci` pasa en ambos entornos.
