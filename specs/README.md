@@ -103,5 +103,7 @@ Son casos que el diseño no detalla y que afectan a un uso real. Cada uno tiene 
 
 - Windows: repo en `$env:CODEX_WF_REPO`, en un Dev Drive.
 - WSL: copia en `~/code/dynamic_workflow`, nunca en `/mnt/d`, sincronizada con Git.
-- En el sandbox, `.git` es de solo lectura y los commits pasan por revisión automática. Si un revisor deniega una prueba legítima, documéntalo y sigue.
+- **Sandbox:** dentro del sandbox de Windows fallan la red de `cargo` (error TLS `SEC_E_NO_CREDENTIALS`), `wsl.exe` (`E_ACCESSDENIED`) y las escrituras en `.git`. Comprobado el 2026-11-05. Ejecuta esos comandos, y otros que fallen por lo mismo, **solicitando escalación** con una justificación concreta. Los aprueba un revisor automático.
+- Pide la escalación solo para lo necesario. Compila y prueba dentro del sandbox siempre que puedas. Tras `cargo fetch` con escalación, usa `--offline` si la red es lo único que falla.
+- Si el revisor deniega algo, no insistas con el mismo comando: busca una alternativa o anótalo como bloqueo.
 - Los comandos de WSL se lanzan desde Windows con `wsl.exe -d Ubuntu -e bash -lc "<comando>"`.
