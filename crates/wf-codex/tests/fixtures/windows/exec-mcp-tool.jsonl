@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a1adf6-3f2a-77b1-a3f5-0453226ab91e"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Voy a localizar `m0-probe ping` y ejecutarlo una sola vez.\n"}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"m0-probe","tool":"ping","arguments":{},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"m0-probe","tool":"ping","arguments":{},"result":null,"error":{"message":"MCP tool call requires approval, but approval policy is never"},"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"`m0-probe ping` devolvió: «MCP tool call requires approval, but approval policy is never»."}}
+{"type":"turn.completed","usage":{"input_tokens":47468,"cached_input_tokens":43648,"cache_write_input_tokens":0,"output_tokens":139,"reasoning_output_tokens":0}}

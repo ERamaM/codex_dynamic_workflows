@@ -1,0 +1,7 @@
+{"type":"thread.started","thread_id":"01a1adf6-6570-7170-8ec3-566191b81eb1"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Voy a llamar a `m0-probe approve` para comprobar elicitation."}}
+{"type":"item.started","item":{"id":"item_1","type":"mcp_tool_call","server":"m0-probe","tool":"approve","arguments":{},"result":null,"error":null,"status":"in_progress"}}
+{"type":"item.completed","item":{"id":"item_1","type":"mcp_tool_call","server":"m0-probe","tool":"approve","arguments":{},"result":null,"error":{"message":"MCP tool call requires approval, but approval policy is never"},"status":"failed"}}
+{"type":"item.completed","item":{"id":"item_2","type":"agent_message","text":"La llamada a `m0-probe approve` fue bloqueada: requiere aprobación y la política actual es `never`. No ejecuté ninguna otra acción."}}
+{"type":"turn.completed","usage":{"input_tokens":31450,"cached_input_tokens":28032,"cache_write_input_tokens":0,"output_tokens":142,"reasoning_output_tokens":0}}
