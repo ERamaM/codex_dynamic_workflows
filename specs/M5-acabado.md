@@ -1,6 +1,6 @@
 # M5: Acabado
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
 
 **Objetivo:** reutilizar workflows entre sesiones y dejar el proyecto listo para el uso diario.
 

@@ -1,6 +1,6 @@
 # M1: Motor
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M0 · **Diseño:** §6, §8, §12
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M0 · **Diseño:** §6, §8, §12
 
 **Objetivo:** ejecutar scripts con planificador, journal y reutilización, sin lanzar procesos ni usar la red.
 

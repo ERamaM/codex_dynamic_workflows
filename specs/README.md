@@ -10,7 +10,7 @@
 
 ## Cómo trabajar
 
-**Implementa M0 a M7 en un solo bloque**, en orden y en la rama `implementacion-v1`, sin esperar revisión entre hitos. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+**Implementa M0 a M7 en un solo bloque**, en orden y directamente en `main`, sin ramas, sin esperar revisión entre hitos. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
 
 No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 

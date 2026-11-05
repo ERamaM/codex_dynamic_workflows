@@ -1,6 +1,6 @@
 # M0: Verificación
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Diseño:** §4, §7, §9, §10
+**Estado:** pendiente · **Rama:** `main` · **Diseño:** §4, §7, §9, §10
 
 **Objetivo:** responder con evidencia a las incógnitas de §4 antes de escribir el motor.
 

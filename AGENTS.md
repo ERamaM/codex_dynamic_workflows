@@ -16,4 +16,4 @@ Empieza por [`specs/README.md`](specs/README.md): explica el orden de trabajo, l
 - Los tests fin a fin consumen cuota: ejecútalos solo cuando lo indique `specs/README.md`.
 - No toques la configuración real de Codex en tests: usa un `CODEX_HOME` temporal.
 - Si `cargo` con red, `wsl.exe` o `git commit` fallan por el sandbox, repítelos solicitando escalación (`specs/README.md`).
-- Trabaja en la rama `implementacion-v1`. No hagas push ni añadas remotos sin que te lo pidan.
+- Trabaja directamente en `main`, sin crear ramas. No hagas push ni añadas remotos sin que te lo pidan.

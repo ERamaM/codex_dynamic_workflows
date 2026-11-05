@@ -1,6 +1,6 @@
 # M2: Agentes reales
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
 
 **Objetivo:** ejecutar workflows reales con `codex exec` desde `codex-wf run`, desacoplados y reanudables.
 

@@ -1,6 +1,6 @@
 # M7: Empaquetado autocontenido
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
 
 **Objetivo:** un único zip que, una vez extraído, se instala con una orden en PowerShell y en WSL, sin instalar nada más.
 

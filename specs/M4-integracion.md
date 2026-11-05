@@ -1,6 +1,6 @@
 # M4: Integración con Codex
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M3 · **Diseño:** §9, §10
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M3 · **Diseño:** §9, §10
 
 **Objetivo:** que una sola petición en Codex lance el workflow, abra el panel y devuelva el informe, en PowerShell y WSL.
 

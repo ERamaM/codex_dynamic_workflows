@@ -1,6 +1,6 @@
 # M6: Monitor y loop
 
-**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
 
 **Objetivo:** que un evento externo o un temporizador despierten una sesión de Codex, como Monitor y `/loop` en Claude Code.
 
