@@ -1,4 +1,5 @@
 /target/
+/dist/
 *.snap.new
 .DS_Store
 Thumbs.db

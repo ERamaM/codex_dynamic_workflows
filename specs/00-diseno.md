@@ -341,7 +341,7 @@ Una sola orden, igual en PowerShell y bash, y por eso en Rust: `cargo xtask`.
 - Scripts hostiles: bucle infinito, exceso de memoria, intento de escapar del entorno.
 - Adaptador de Codex: fixtures de eventos reales capturados en M0, más una prueba por versión de Codex fijada.
 - Panel: `TestBackend` de ratatui con snapshots (`insta`), incluida la anchura de 60 columnas.
-- Fin a fin: PowerShell y WSL. Solo se ejecutan bajo petición porque consumen cuota.
+- Fin a fin: PowerShell y WSL. Consumen cuota, así que se ejecutan solo al cerrar los hitos indicados en `specs/README.md`.
 
 **Ubicación**: el repo vive en un Dev Drive (`$env:CODEX_WF_REPO`) y, en WSL, en `~/code/dynamic_workflow`. Ni `target/` ni datos de ejecución deben estar en una carpeta sincronizada. `cargo xtask` y `doctor` avisan si detectan OneDrive.
 
