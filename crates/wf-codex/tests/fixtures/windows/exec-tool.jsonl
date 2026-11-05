@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a1adec-2bb1-7781-bfb5-f451a621c2bd"}
+{"type":"turn.started"}
+{"type":"item.completed","item":{"id":"item_0","type":"agent_message","text":"Voy a consultar el directorio actual."}}
+{"type":"item.completed","item":{"id":"item_1","type":"agent_message","text":"No pude consultar el directorio actual: la política de ejecución bloqueó la herramienta."}}
+{"type":"turn.completed","usage":{"input_tokens":54924,"cached_input_tokens":40192,"cache_write_input_tokens":0,"output_tokens":112,"reasoning_output_tokens":9}}
