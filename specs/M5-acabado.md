@@ -1,6 +1,11 @@
 # M5: Acabado
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+**Estado:** bloqueado por aceptación técnica de M0 · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+
+Todas las tareas y casillas pendientes de este plan están diferidas por el gate de M0: falta CI WSL (cargo, gcc, musl-gcc y Codex nativo). No se han implementado ni probado. Véase `verificacion-final.md`, matriz de bloqueos. No es una aceptación ni una retirada de alcance.
+
+Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MCP desactivable con `enabled=false`, worktrees gestionados por el host. Aprobación, panel y aviso TUI siguen pendientes; detalles en `M0-resultados.md`.
+
 
 **Objetivo:** reutilizar workflows entre sesiones y dejar el proyecto listo para el uso diario.
 

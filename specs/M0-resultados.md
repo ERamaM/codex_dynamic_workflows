@@ -1,0 +1,144 @@
+# M0: resultados y límites de la evidencia
+
+Fecha: 2026-11-05/06. Codex Windows `0.166.0`; Rust `1.99.0`.
+M0 **bloqueado**, no aceptado: falta la toolchain y Codex nativo en WSL.
+No se inició M1, conforme al gate de `specs/README.md`.
+
+Los comandos y salidas revisadas están en `spikes/m0/evidence.json`.
+Las capturas JSONL reales están en `crates/wf-codex/tests/fixtures/windows/`.
+`spikes/m0/private/` contiene las capturas de diagnóstico locales excluidas de Git.
+Todas las llamadas usan un CODEX_HOME aislado. Se copió auth.json sin imprimir su contenido;
+no se editó la configuración original ni se instalaron skills en ella.
+
+## T1: entornos
+
+- Windows: ejecutable nativo encontrado bajo la instalación npm, evitando el shim.
+  `codex --version`: `codex-cli 0.166.0`. `codex login status` en home aislado: `Logged in using ChatGPT`.
+- WSL: `wsl.exe -d Ubuntu -e bash -lc 'command -v cargo; command -v musl-gcc; command -v codex; codex --version; codex login status; df -h /'`.
+  En sandbox: `Wsl/Service/E_ACCESSDENIED`; con escalación: no cargo ni musl-gcc;
+  codex apunta a `/mnt/c/.../npm/codex`, falla `exec: node: not found`.
+- No existen los ejecutables comprobados en `~/.cargo/bin/cargo`, `~/.local/bin/codex`,
+  `/usr/bin/gcc` ni `/usr/bin/musl-gcc`. Falta la preparación que M0 atribuye al usuario.
+- Clone local prescrito creado en `~/code/dynamic_workflow`. El origin local que crea
+  `git clone` es el del comando prescrito, no se añadió ningún remoto de red.
+- `cd ~/code/dynamic_workflow && cargo xtask ci`: ejecutado con escalación,
+  `bash: cargo: command not found`. No se invocó ningún binario Windows para sustituirlo.
+
+## T2: exec y eventos
+
+Base ejecutada: `codex exec --json --sandbox read-only --ephemeral --skip-git-repo-check -C <SCRATCH> -`.
+Prompts por stdin. Variantes, tiempos y códigos exactos en `evidence.json`.
+
+| Prueba | Resultado observado |
+|---|---|
+| `Responde OK` | exit 0; thread.started, turn.started, item.completed/agent_message, turn.completed |
+| `--output-schema <schema.json>` | exit 0; texto final `{"ok":true}` |
+| Herramienta de shell | Bloqueada por política; solo mensajes del agente. No prueba ejecución de la herramienta |
+| Escritura read-only | Bloqueada por política; el agente informa `blocked by policy`. No confundir con éxito de escritura |
+| `-m wf-m0-invalid-model` | exit 1; error y turn.failed: modelo no soportado con cuenta ChatGPT |
+| terminate tras 2 segundos | exit 1; thread.started/turn.started sin final. El consumidor debe tratarlo como interrumpido |
+| MCP ping | item.started/completed de tipo mcp_tool_call con server, tool, arguments, status y error; denegado por aprobación |
+
+Tokens: `turn.completed.usage.input_tokens`, `cached_input_tokens`, `output_tokens`
+y otros campos observados en la fixture. El presupuesto en tokens sigue siendo viable.
+La ausencia de eventos de herramienta de shell en estas pruebas no demuestra ausencia en el protocolo.
+
+Decisión: mantener `exec --json`. El proceso es observable por el host y el éxito/fallo
+se distingue por eventos finales y código de salida. No hay motivo demostrado para cambiar a app-server.
+Fixtures revisadas: JSON válido, sin autenticación ni credenciales; rutas sustituidas cuando aparecen.
+Linux: no comprobado por T1.
+
+## T3: worktrees
+
+Primer intento reveló incompatibilidad real: `--worktree` y `--ephemeral` no se combinan.
+Se corrigió el recolector y se repitió sin `--ephemeral` en un repo temporal con commit vacío.
+
+- Fuera de Git: exit 1, stderr `fatal: not a git repository`; no JSONL.
+- Dentro de Git: exit 0. `git worktree list --porcelain` encuentra un árbol bajo
+  `<CODEX_HOME>/worktrees/<id>/<repo>` con HEAD detached. El JSONL no expone ruta ni rama.
+- Se eliminó únicamente el árbol temporal registrado con `git worktree remove`.
+- Edición mínima dentro del árbol: **no comprobada** por la política que bloquea herramientas.
+
+Decisión prevista para M2: crear y gestionar worktrees propios con Git y `-C`,
+en lugar de depender de rutas que exec no informa. No integrar ni eliminar árboles con cambios.
+Linux y reutilización con cambios: pendientes de T1 y M2 respectivamente.
+
+## T4: MCP, skill y aprobación
+
+Spike Rust real con rmcp 3.9.0 en `spikes/m0/mcp` (workspace y lints sin relajar).
+Se registró con `codex mcp add m0-probe -- <probe.exe>` en el home aislado.
+
+- Cliente stdio de prueba: initialize, tools/list y tools/call ping devuelven `pong`.
+- Desde exec, ping y approve se deniegan: `MCP tool call requires approval, but approval policy is never`.
+  No se autoaprobó ni se relajó la política para continuar. Elicitation en la TUI sigue **no comprobada**.
+- `-c mcp_servers.m0-probe.enabled=false`: probado instrumentalmente con archivo de arranque.
+  Habilitado: servidor arrancado; deshabilitado: no arrancado. Ambos exec exit 0.
+  M2 debe aplicar la misma clave al nombre real del MCP instalado.
+- Entorno del servidor por stdio: WT_SESSION, WSL_DISTRO_NAME, TMUX y TMUX_PANE ausentes.
+  Con cuatro valores centinela no secretos en el padre de Codex, sin env_vars los cuatro
+  están ausentes y con env_vars los cuatro están presentes. Ambos exec exit 0.
+  La herencia de valores reales desde una terminal WSL sigue pendiente de T1.
+- `$nombre`, contenido visual del aviso normal y aprobación/rechazo de elicitation:
+  pasos manuales en TUI, no se deducen del ping ni de la ayuda.
+
+Decisión conservadora provisional: conservar la alternativa de aprobación normal de §9;
+no afirmar que elicitation esté descartada. Sin aprobación interactiva no validar paneles lanzados por herramienta.
+
+## T5: panel y vida de procesos
+
+**No comprobado**: panel lanzado desde MCP, move-focus, supervivencia al cierre de Codex,
+CREATE_BREAKAWAY_FROM_JOB y cierre de la última ventana WSL. Las llamadas MCP del exec
+de prueba requieren aprobación y la TUI interactiva no se operó; WSL además está bloqueado por T1.
+No se equipara matar el app-server del probe con cerrar una TUI real.
+Queda aceptación manual; no se infiere viabilidad del runner desacoplado de estas pruebas.
+
+## T6: aviso y monitor
+
+`codex queue --help` confirma `--thread`, `--message` y `--resume` opcional.
+No se usó `--resume`. Ayuda no equivale a prueba de despertar una TUI.
+
+Se ejecutó la aproximación permitida por el plan, `codex app-server`, con CODEX_HOME aislado:
+
+1. initialize con experimentalApi, thread/start en read-only y approvalPolicy never.
+2. thread/queue/start en vacío: error -32600 `queue is empty`.
+3. thread/queue/add con un mensaje `Responde OK`: emite turn/started por sí solo.
+4. thread/queue/list muestra cola vacía y turn/completed confirma la finalización real.
+
+El primer assert esperaba cola no vacía; falló y se corrigió a partir de los eventos reales.
+Prueba final termina con exit 0. No demuestra entrega a una TUI ajena, ocupada o cerrada.
+Hooks SessionStart/UserPromptSubmit, asociación MCP→sesión y detección de cierre:
+**no comprobados**, pendientes de la sesión interactiva y entorno Linux.
+`codex sandbox powershell.exe -NoProfile -NonInteractive -Command '1..3 | ForEach-Object { Write-Output tick; Start-Sleep -Seconds 1 }'`:
+exit 0, tres líneas `tick` durante tres segundos. Esto prueba stdout en Windows,
+no el límite de 30 minutos ni cancelación de árboles completos.
+
+Decisión: M6 no queda habilitado por esta aproximación. No se concluye que sea inviable:
+su gate técnico y manual sigue pendiente. M4 debe mantener consulta mediante workflow_result
+hasta verificar el aviso real. El criterio §1 sigue sin cumplir.
+
+## T7: concurrencia
+
+6/6 y 16/16 procesos reales terminaron exit 0. No se observó 429.
+Rango individual con 6: 4.046–7.422 s. Con 16: 54.234–56.687 s.
+No se inventa una fixture de rate limit. Mantener el valor conservador del diseño.
+No se lanzaron más de 16 simultáneos. Linux: no comprobado por T1.
+
+## T8: enlace estático y dependencias
+
+- Tests en rojo: faltaban quickjs_probe y Ping (E0425/E0433).
+- Implementación mínima; `cargo xtask check` y `cargo test --workspace --locked`: pasan, cuatro tests.
+- `RUSTFLAGS='-C target-feature=+crt-static' cargo build -p m0-probe --release --locked --target x86_64-pc-windows-msvc`: pasa.
+- `dumpbin /dependents target/x86_64-pc-windows-msvc/release/m0-probe.exe`: bcryptprimitives,
+  api-ms-win-core-synch, kernel32 y ntdll; sin VCRUNTIME ni ucrtbase.
+- Ese ejecutable con `--quickjs`: `undefined,undefined,undefined` (process, fetch, require).
+- `cargo xtask ci`: Windows pasa (escalación por el lock de cargo-deny). Avisos de syn duplicado
+  y licencias permitidas no usadas, sin cambiar deny.toml ni lints.
+- Linux musl y ldd: no ejecutables sin toolchain/gcc/musl-gcc de T1.
+- Solo se verificaron rquickjs, rmcp y sus dependencias; no se afirma haber compilado las futuras
+  dependencias de M1–M7 ni un producto estático terminado.
+
+## Aceptación y siguiente paso
+
+Cada incógnita tiene evidencia o motivo de no comprobación. No está cerrado M0:
+CI Linux es un requisito técnico y falta la aceptación interactiva.
+La matriz completa de tareas M1–M7 diferidas y los pasos manuales están en `verificacion-final.md`.

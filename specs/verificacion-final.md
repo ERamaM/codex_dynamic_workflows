@@ -1,27 +1,110 @@
-# Verificación final
+﻿# Verificación final
 
-Estado: M0 en curso; producto aún sin implementar. Rama `main`.
+**Resultado: bloqueado en M0. No hay producto funcional ni zip.**
+Fecha: 2026-11-06. Rama `main`; sin ramas nuevas, push ni reescrituras.
+El gate técnico impide empezar M1 según specs/README.md: no empezar un hito hasta
+cumplir la aceptación del anterior, excepto comprobaciones exclusivamente humanas.
+Se agotaron las comprobaciones M0 independientes de los requisitos Linux y la aprobación interactiva.
 
-## Evidencia ejecutada (Windows, 2026-11-05)
+## Comprobaciones ejecutadas
 
-- Espacio libre inicial: C: 37 592 920 064 bytes; D: 49 711 722 496 bytes.
-- `cargo xtask ci`: fmt, clippy, dos tests y doc pasan; falla porque falta `cargo-deny`. Instalación local en `.tools` en curso, con escalación tras fallo de red del sandbox.
-- Codex nativo: `codex-cli 0.166.0`. `CODEX_HOME` aislado, autenticación copiada sin imprimirla ni cambiar el original; directorio excluido de Git.
-- `codex exec --json --sandbox read-only --ephemeral --skip-git-repo-check -C $env:CODEX_WF_REPO -`, stdin `Responde OK`: exit 0, thread.started, turn.started, agent_message `OK`, turn.completed con uso de tokens.
+Detalle, comandos, salidas y decisiones: [M0-resultados.md](M0-resultados.md),
+spikes/m0/evidence.json y fixtures Windows en crates/wf-codex/tests/fixtures/.
+Python solo se usa para los spikes de desarrollo, no para el producto diseñado.
 
-## WSL: bloqueo de requisitos
+| Entorno y comando | Resultado |
+|---|---|
+| Windows, cargo xtask check | Pasa fmt y clippy -D warnings, sin relajar lints |
+| Windows, cargo test --workspace --locked | Pasa: 4 tests (2 nuevos del spike, 2 existentes) |
+| Windows, cargo xtask ci con .tools/bin en PATH | Pasa con escalación por lock de cargo-deny; incluye tests, doc y políticas |
+| Windows, mismo CI en sandbox | Falla solo cargo-deny: advisory-dbs en ruta de solo lectura |
+| WSL, cd ~/code/dynamic_workflow && cargo xtask ci | Falla: cargo: command not found, incluso con escalación |
+| Codex Windows --version y login aislado | 0.166.0, sesión ChatGPT válida |
+| python spikes/m0/capture.py <codex> <home> | Texto/esquema, errores y eventos reales; lotes 6/6 y 16/16 exit 0, sin 429 |
+| python spikes/m0/supplement.py <codex> <home> <probe> | Worktree y MCP en home aislado; herramientas bloqueadas por aprobación never |
+| python spikes/m0/disable_probe.py <codex> <home> | Habilitado arranca servidor; enabled=false no arranca; ambos exec exit 0 |
+| python spikes/m0/env_probe.py <codex> <home> <probe> | Sin env_vars no hereda centinelas; con env_vars hereda los cuatro |
+| python spikes/m0/rpc_probe.py <codex> <home> <probe> | Ping real y queue/add → turn/started → turn/completed, exit 0 en app-server |
+| codex sandbox powershell.exe -NoProfile -NonInteractive -Command '1..3 ...' (completo en M0-resultados.md) | Exit 0, tres ticks en tres segundos |
+| RUSTFLAGS='-C target-feature=+crt-static' cargo build -p m0-probe --release --locked --target x86_64-pc-windows-msvc | Pasa, rmcp y QuickJS Windows |
+| dumpbin /dependents target/x86_64-pc-windows-msvc/release/m0-probe.exe | DLL del sistema; sin VCRUNTIME ni ucrtbase |
+| Ejecutable estático del spike --quickjs | undefined,undefined,undefined (process, fetch, require) |
+| Windows, cargo xtask package; cargo xtask smoke | Ambos exit 2: xtask todavía solo tiene check y ci |
 
-`wsl.exe -d Ubuntu -e bash -lc 'command -v cargo; command -v musl-gcc; command -v codex; codex --version; codex login status; df -h /'`: sandbox E_ACCESSDENIED, repetido con escalación. No hay cargo, rustup, gcc ni musl-gcc en PATH ni en las ubicaciones comprobadas. Codex resuelve a `/mnt/c/.../npm/codex` y falla `exec: node: not found`; no hay ejecutable `~/.local/bin/codex`.
+El CI de este estado verifica el esqueleto y el spike, **no M1–M7**.
+No se ejecutaron E2E de hitos futuros ni se simularon resultados.
+Se comprobó que no quedaron procesos m0-probe.exe tras los probes RPC.
 
-Se creó la copia `~/code/dynamic_workflow` con el clone local prescrito por M0. No se instalaron paquetes que requieran sudo ni se inició sesión. El usuario debe preparar los requisitos indicados en M0 T1. No se invoca el Codex de Windows para realizar trabajo Linux.
+## Bloqueos reales y pasos manuales
 
-## Reglas de avance y decisiones
+**B1 — requisitos WSL ausentes (técnico).**
+No se encuentran cargo, rustup, gcc ni musl-gcc en PATH ni en las ubicaciones comprobadas.
+No existe ~/.local/bin/codex; el shim Windows /mnt/c/.../npm/codex falla node: not found.
+Faltan los prerrequisitos que M0 T1 atribuye al usuario: paquetes que necesitan sudo,
+rustup y Codex Linux con inicio de sesión. No se instaló Node como atajo ni se cruzaron runtimes.
+La copia local existe en ~/code/dynamic_workflow. El origin que creó automáticamente el clone
+prescrito se eliminó para respetar la prohibición de añadir remotos. La copia queda sin remotos.
 
-- Se aplica la instrucción actual de trabajar en main; sustituye el objetivo anterior limitado a M0 en otra rama.
-- `AGENTS.md` del mensaje menciona un diseño inexistente en `docs/superpowers/specs/`; se leyó el diseño vigente `specs/00-diseno.md` señalado por el AGENTS.md del repositorio.
-- M1 exige aceptación de M0. El CI WSL pendiente es un bloqueo técnico, no una comprobación exclusivamente humana; no se dará por superado ese gate.
-- Se continúa todo M0 que no dependa de WSL. M1–M7 siguen pendientes del gate anterior, sin resultados simulados.
+Pasos del usuario en WSL: instalar build-essential y musl-tools, rustup con Rust 1.99.0,
+Codex Linux nativo en ~/.local/bin/codex, iniciar sesión, instalar cargo-deny y ejecutar
+cargo xtask ci en la copia local actualizada. Codex Linux deberá coincidir con Windows.
+Después se podrán hacer las capturas Linux y la prueba musl/ldd de M0.
 
-## Criterio §1
+**B2 — aceptación interactiva y aprobación (manual).**
+Los intentos reales m0-probe ping y approve desde exec emiten:
+MCP tool call requires approval, but approval policy is never.
+No se relajó esa política. Falta operar una TUI de pruebas para verificar $nombre,
+elicitation, aviso normal y rechazo, hooks de sesión y su cierre.
+También falta lanzar el panel desde MCP con sandbox por defecto, volver el foco,
+cerrar Codex y medir si el runner sobrevive. En WSL, repetir y cerrar su última ventana.
+El ping directo no equivale a aprobación por una persona ni a esos ensayos.
 
-No cumplido: todavía no existe runner, panel, integración ni paquete. `cargo xtask package` y `smoke` todavía no están implementados. No hay zip de producto ni instalación autorizada en la configuración real.
+**B3 — entrega a sesión real (manual/técnico).**
+queue/add funciona en un app-server propio. Aún no prueba codex queue con TUI inactiva,
+ocupada o cerrada, ni cómo el MCP identifica esa sesión. No se habilita M6 con esa evidencia.
+No se concluye inviabilidad: sigue pendiente el gate M0 T6.
+
+## Matriz de todo el trabajo restante
+
+Cada casilla pendiente de los planes está justificada aquí y, en M0, por la sección
+de su tarea en M0-resultados.md. Ninguna se marca como implementada.
+
+| Plan / tareas | Motivo y condición para continuar |
+|---|---|
+| M0 T1 | B1: preparación usuario y CI Linux |
+| M0 T2 | Windows capturado; Linux B1. Herramientas shell/escritura bloqueadas por política |
+| M0 T3 | Creación y limpieza Windows comprobadas; edición por agente B2; Linux B1 |
+| M0 T4 | Ping, desactivación y env_vars comprobados; skill/elicitation/aviso B2; Linux B1 |
+| M0 T5 | Panel desde MCP y supervivencia B2; cierre de WSL B1/B2 |
+| M0 T6 | Aproximación app-server y stdout sandbox Windows comprobados; TUI/hooks/cierre B3/B2; Linux B1 |
+| M0 T7 | Lotes Windows terminados; Linux B1. No se inventa un error 429 |
+| M0 T8 | Spike estático Windows comprobado; musl/ldd B1; futuras dependencias aún sin implementar |
+| M1 T1–T6 | Tipos, parser, runtime, scheduler, store, reanudación: gate técnico M0/CI Linux bloqueado B1 |
+| M2 T1–T5 | Adaptador, procesos, worktrees, runner/control, E2E: requieren M1; Linux B1 |
+| M3 T1–T3 | Modelo, vistas, controles: requieren M2; aceptación terminal B2 y Linux B1 |
+| M4 T1–T5 | MCP de producto, panel, skill, install/doctor, aviso: requieren M3; aceptación B2/B3 |
+| M5 T1–T4 | Guardados, budget, limpieza, guías/ejemplos: requieren M4; no documentar comandos como existentes |
+| M6 T1–T4 | Delivery, scheduler, monitor, herramientas/skills: requieren M4 y gate M0 T6 pendiente B3 |
+| M7 T1–T4 | Assets/install, paquete, smoke, documentación: requieren M5; Linux y smoke bloqueados B1 |
+
+## Decisiones y restricciones
+
+- La orden actual sustituye el antiguo alcance M0 en otra rama. Se trabaja en main.
+- Se leyó specs/00-diseno.md; la ruta histórica docs/superpowers/specs/2026-11-05-codex-dynamic-workflows-design.md no existe aquí.
+- Se mantienen exec, tokens y concurrencia del diseño; no hay razón medida para cambiar a app-server.
+- M2 gestionará worktrees propios: exec no informa ruta/rama; no combinar worktree y ephemeral.
+- Se probó la desactivación MCP; no usar autoaprobación para eludir B2.
+- M4 mantiene consulta de resultado hasta probar aviso; M6 pendiente, sin simular entrega.
+- Solo se usó CODEX_HOME aislado, con autenticación copiada sin mostrarla; la copia auth.json se eliminó al finalizar. Privados y herramientas locales ignorados por Git. No se instaló nada en la configuración real.
+- Escalación tras fallos reales cargo/red, WSL y .git. Un intento de generar esquema experimental agotó el plazo del revisor sin veredicto; el único reintento permitido tuvo éxito.
+- Sin flags prohibidos, push ni cambios de política. Lints y deny.toml intactos.
+- Espacio inicial C: 37 592 920 064 bytes, D: 49 711 722 496. Después: C: 28 143 181 824, D: 47 922 106 368; sobre umbrales de clean/parada. Target fuera de OneDrive.
+
+## Criterio §1 y entrega
+
+No cumplido: aún no hay runner, panel de producto, reanudación, integración ni paquete.
+No hay zip en dist ni orden de instalación que pueda darse como válida.
+Los planes conservan todas sus tareas: no se retiró alcance para aparentar cierre.
+La continuación requiere resolver B1; los pasos exclusivamente humanos B2/B3 no se
+confunden con ese bloqueo técnico. No queda una tarea de implementación habilitada por
+el orden obligatorio hasta aceptar M0. Entrega bajo la condición (b), no como producto terminado.

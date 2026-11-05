@@ -1,6 +1,11 @@
 # M2: Agentes reales
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+**Estado:** bloqueado por aceptación técnica de M0 · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+
+Todas las tareas y casillas pendientes de este plan están diferidas por el gate de M0: falta CI WSL (cargo, gcc, musl-gcc y Codex nativo). No se han implementado ni probado. Véase `verificacion-final.md`, matriz de bloqueos. No es una aceptación ni una retirada de alcance.
+
+Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MCP desactivable con `enabled=false`, worktrees gestionados por el host. Aprobación, panel y aviso TUI siguen pendientes; detalles en `M0-resultados.md`.
+
 
 **Objetivo:** ejecutar workflows reales con `codex exec` desde `codex-wf run`, desacoplados y reanudables.
 

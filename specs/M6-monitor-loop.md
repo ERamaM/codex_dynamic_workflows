@@ -1,6 +1,9 @@
 # M6: Monitor y loop
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+**Estado:** bloqueado por aceptación técnica de M0 · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+
+Todas las tareas y casillas pendientes de este plan están diferidas por el gate de M0: falta CI WSL (cargo, gcc, musl-gcc y Codex nativo). No se han implementado ni probado. Véase `verificacion-final.md`, matriz de bloqueos. No es una aceptación ni una retirada de alcance.
+
 
 **Objetivo:** que un evento externo o un temporizador despierten una sesión de Codex, como Monitor y `/loop` en Claude Code.
 

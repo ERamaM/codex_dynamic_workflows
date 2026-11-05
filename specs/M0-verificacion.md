@@ -1,6 +1,8 @@
 # M0: Verificación
 
-**Estado:** pendiente · **Rama:** `main` · **Diseño:** §4, §7, §9, §10
+**Estado:** bloqueado (CI WSL; evidencia Windows recogida) · **Rama:** `main` · **Diseño:** §4, §7, §9, §10
+
+Todas las casillas sin marcar tienen justificación en `M0-resultados.md` y `verificacion-final.md`; no indican resultados positivos.
 
 **Objetivo:** responder con evidencia a las incógnitas de §4 antes de escribir el motor.
 
@@ -16,7 +18,7 @@ Para cada pregunta, anota en `M0-resultados.md`: versión de Codex, entorno, com
 
 - [ ] Comprueba desde `bash -lc` que la toolchain de `rust-toolchain.toml` se instala y que `musl-gcc` existe.
 - [ ] Comprueba que `command -v codex` no apunta a `/mnt/c`, que `codex --version` coincide con Windows y que hay sesión iniciada (`codex login status`).
-- [ ] Crea la copia de WSL: `git clone $CODEX_WF_WINDOWS_REPO ~/code/dynamic_workflow`.
+- [x] Crea la copia de WSL: `git clone $CODEX_WF_WINDOWS_REPO ~/code/dynamic_workflow`.
 - [ ] Instala `cargo-deny` y ejecuta `cargo xtask ci` en esa copia. Debe pasar.
 - [ ] Commit: `chore(m0): document WSL setup` con los pasos en `README.md`.
 
@@ -102,7 +104,7 @@ Es la prueba de la que depende M6. Usa una sesión interactiva real de la TUI, i
 
 ## Aceptación
 
-- [ ] Todas las preguntas de §4 tienen respuesta o constan como "no comprobado" con motivo.
-- [ ] Las fixtures están versionadas y sin datos sensibles.
-- [ ] `00-diseno.md` y los planes M1 a M5 reflejan las decisiones, incluida la versión mínima de Codex.
+- [x] Todas las preguntas de §4 tienen respuesta o constan como "no comprobado" con motivo.
+- [x] Las fixtures están versionadas y sin datos sensibles.
+- [x] `00-diseno.md` y los planes M1 a M5 reflejan las decisiones, incluida la versión mínima de Codex.
 - [ ] `cargo xtask ci` pasa en Windows y WSL.

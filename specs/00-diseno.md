@@ -79,6 +79,19 @@ Se acepta el mayor coste de desarrollo. Codex en WSL tampoco necesita nvm: las v
 
 ## 4. Evidencia
 
+### Actualización M0 (2026-11-06)
+
+Ver `M0-resultados.md` y `verificacion-final.md`: Windows verificado con Codex 0.166.0
+(versión mínima comprobada). M0 sigue bloqueado por los requisitos Linux; M1–M7 no están aceptados.
+Se mantienen exec y el presupuesto en tokens: se observaron eventos finales y uso real.
+`--worktree` no admite `--ephemeral` y no informa su ruta en JSONL: M2 gestionará árboles
+propios con Git y `-C`. La desactivación `mcp_servers.<nombre>.enabled=false` está probada.
+La aprobación normal de herramientas y elicitation requieren completar la prueba interactiva;
+no se autoaprueban. env_vars transmite las cuatro variables de terminal en el probe Windows.
+queue/add despierta un hilo app-server, pero la entrega a una TUI y la asociación de sesión
+no se han verificado: M6 conserva su gate y M4 su alternativa de consulta del resultado.
+El spike rmcp/QuickJS enlaza estático en Windows; no se extrapola al futuro producto ni a musl.
+
 ### Comprobado
 - **QuickJS en Rust** (`rquickjs` 0.14, prueba desechable en Windows):
   - Un módulo ES con `await` de nivel superior ejecutó 3 llamadas asíncronas al host de 300 ms en 303 ms, es decir, en concurrencia real.
