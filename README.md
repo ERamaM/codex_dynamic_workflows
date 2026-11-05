@@ -13,7 +13,17 @@ Requiere [rustup](https://rustup.rs); la toolchain se instala sola desde `rust-t
 **WSL (Ubuntu):**
 
 ```bash
-sudo apt install build-essential
+sudo apt install build-essential musl-tools
+# Instala rustup y Codex nativo Linux en ~/.local/bin/codex e inicia sesión.
+git clone $CODEX_WF_WINDOWS_REPO ~/code/dynamic_workflow
+cd ~/code/dynamic_workflow
+rustup show
+command -v musl-gcc
+command -v codex # Nunca /mnt/c/...
+codex --version
+codex login status
+cargo install cargo-deny --locked
+cargo xtask ci
 ```
 
 **En ambos:**

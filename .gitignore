@@ -3,3 +3,6 @@
 *.snap.new
 .DS_Store
 Thumbs.db
+/.tools/
+/.m0-codex-home/
+/spikes/m0/private/
