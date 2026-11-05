@@ -1,6 +1,6 @@
 # M5: Acabado
 
-**Estado:** pendiente · **Rama:** `m5-acabado` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
 
 **Objetivo:** reutilizar workflows entre sesiones y dejar el proyecto listo para el uso diario.
 
@@ -58,7 +58,7 @@
 
 **Archivos:** modifica `README.md`; crea `docs/guia.md`, `docs/solucion-de-problemas.md` y un script de ejemplo en `examples/`.
 
-- [ ] Documenta instalación con `cargo install`, en PowerShell y WSL, uso, permisos, costes, reanudación y desinstalación.
+- [ ] Documenta el uso, los permisos, los costes, la reanudación y la desinstalación, en PowerShell y WSL. La instalación se completa en M7.
 - [ ] Indica las limitaciones reales que dejó M0.
 - [ ] Prueba cada comando documentado desde cero.
 - [ ] Comprueba `examples/` en un test con `parse_script`.

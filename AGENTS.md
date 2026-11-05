@@ -13,6 +13,6 @@ Empieza por [`specs/README.md`](specs/README.md): explica el orden de trabajo, l
 - Todo el código debe funcionar en Windows y en Linux. Nada de rutas fijas ni de asumir un shell.
 - Todo acceso a Codex pasa por `AgentBackend`. El motor se prueba sin procesos ni red.
 - No uses `--dangerously-bypass-approvals-and-sandbox` ni `danger-full-access` en ningún camino.
-- Los tests fin a fin consumen cuota: solo se ejecutan bajo petición.
+- Los tests fin a fin consumen cuota: ejecútalos solo cuando lo indique `specs/README.md`.
 - No toques la configuración real de Codex en tests: usa un `CODEX_HOME` temporal.
-- Trabaja en la rama del hito. No hagas push ni añadas remotos sin que te lo pidan.
+- Trabaja en la rama `implementacion-v1`. No hagas push ni añadas remotos sin que te lo pidan.

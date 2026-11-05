@@ -24,6 +24,8 @@ El control de flujo lo decide el código, no el modelo. Eso hace que el reparto 
 - Lanzar desde Codex con una skill y un servidor MCP, abriendo el panel automáticamente.
 - Funcionar igual en PowerShell y en WSL bash.
 - Guardar y reutilizar workflows.
+- Despertar una sesión con eventos externos y temporizadores: Monitor y `/loop` (§16).
+- Instalar de una vez, sin dependencias salvo Codex (§15).
 
 ### Fuera de alcance en v1
 - Integrar el panel dentro de la TUI de Codex (requiere fork).
@@ -57,7 +59,9 @@ Sería un fracaso aunque técnicamente funcione:
 | Aprobación | Vista previa y token de un solo uso; también al reanudar desde journal (§9) | Propuesta aceptada |
 | Informe | El modelo de la sesión lo redacta a partir de un sobre estructurado (§9) | Propuesta aceptada |
 | Worktrees | El script recibe su ruta; v1 no fusiona automáticamente (§6) | Propuesta aceptada |
-| Distribución v1 | `cargo install` desde el repo, sin binarios publicados | Propuesta aceptada |
+| Distribución v1 | Zip autocontenido con binarios estáticos; sin dependencias salvo Codex | Usuario |
+| Monitor y loop | En v1, si M0 confirma que se puede despertar una sesión | Usuario |
+| Ejecución | Todo en un bloque, sin supervisión | Usuario |
 
 ### Por qué Rust y no Node
 
@@ -67,7 +71,7 @@ El rendimiento no es el motivo principal: casi todo el tiempo se pasa esperando 
 |---|---|---|
 | **Aislamiento del script** | Por defecto no hay `require`, `process` ni `fetch`; el host solo expone lo que decide | `node:vm` no es una frontera de seguridad; haría falta otra capa |
 | **Límites del script** | Memoria e interrupción integradas | Requiere proceso aparte o `worker_threads` |
-| **Instalación en WSL** | Un binario; no hace falta Node | Hay que instalar Node en WSL, donde hoy no existe |
+| **Instalación** | Binario estático, sin dependencias | Hay que instalar Node, también en WSL, donde hoy no existe |
 | **Procesos residentes** | Runner, MCP y panel consumen poco | Un proceso Node por cada uno |
 | **Coste de desarrollo** | Mayor; compilar C en cada plataforma | Menor |
 
@@ -351,6 +355,8 @@ Una sola orden, igual en PowerShell y bash, y por eso en Rust: `cargo xtask`.
 | **M3: Panel** | `watch` con todas las vistas y controles | Seguir, pausar y parar una ejecución real; cerrar y reabrir sin perder estado |
 | **M4: Integración** | MCP, skill, `install`, `doctor`, split y aviso | Desde Codex en ambos entornos, una petición lanza, abre el panel y devuelve el informe |
 | **M5: Acabado** | Workflows guardados, `budget`, documentación | Un workflow guardado se reutiliza con `args` tras reiniciar Codex |
+| **M6: Monitor y loop** | Despertar la sesión con eventos y temporizadores | Un evento despierta una sesión inactiva; `$loop` dispara y se detiene |
+| **M7: Empaquetado** | Zip con binarios estáticos e instalación única | Instalación limpia sin herramientas de desarrollo, en ambos entornos |
 
 Cada hito se integra con `cargo xtask ci` en verde. El orden permite tener valor real desde M2, sin depender aún de la integración.
 
@@ -364,8 +370,31 @@ Cada hito se integra con `cargo xtask ci` en verde. El orden permite tener valor
 | Sin copia automática fuera de OneDrive | Añadir un remoto Git privado; hoy no existe |
 | Poco espacio en `C:`, que aloja el VHDX dinámico | Vigilar el espacio libre, usar `clean` y `cargo clean` |
 | Reutilizar un resultado obsoleto de un agente que escribe | Regla estricta de §8, aviso de árbol con cambios y pruebas de propiedades |
-| Compilar C de QuickJS en WSL | `build-essential`, necesario también para instalar con `cargo install` en v1 |
+| Compilar C de QuickJS en WSL | `build-essential` y `musl-tools`, solo para desarrollar |
+| Una sesión despierta gasta cuota sin supervisión | Aprobación, caducidad de 7 días, `max_wakes`, y nunca reabrir una sesión cerrada |
+| Inyección de prompts mediante eventos | Marca de evento externo e instrucciones en las skills; reduce el riesgo, no lo elimina |
 
 ## 15. A criterio de quien implemente
 
 División en crates, formato interno de eventos y journal, generación de `runId`, algoritmo de hash, biblioteca del canal de control, parser usado para extraer `meta`, valores de reintentos y detalles visuales del panel que respeten §11.
+
+## 15 bis. Autocontenido
+
+El usuario debe poder instalarlo de una vez. Para **usarlo** solo hace falta Codex; Git, Windows Terminal y tmux amplían funciones, pero no son obligatorios. Rust, el compilador de C y `musl-tools` solo se necesitan para desarrollar.
+
+Un único zip incluye binarios estáticos para Windows y Linux, con skills y plantillas embebidas. `install` se copia a `~/.codex-wf/bin/` y registra todo en el entorno actual, sin descargar nada. Ver M7.
+
+## 16. Monitor y loop
+
+Monitor y `/loop` comparten una misma pieza: algo externo despierta la sesión con un mensaje.
+
+- **Monitor:** un comando en segundo plano; cada línea de stdout es un evento. Agrupa en 200 ms, limita el exceso de eventos y expira a los 30 min como máximo, tras lo cual se puede volver a activar.
+- **Loop:** `$loop 5m <prompt>` es recurrente y `$loop <prompt>` deja que el modelo elija la siguiente espera. También hay recordatorios y cron de 5 campos.
+
+**Garantías:**
+- Solo dispara con la sesión libre, y nunca reabre una sesión cerrada.
+- Cada monitor y cada loop pide aprobación.
+- Los eventos llegan marcados como externos: son datos, no instrucciones.
+- Hay caducidad y límite de despertares, para contener el gasto.
+
+**Viabilidad:** depende de M0, Tarea 6. Si no hay forma de despertar una sesión, M6 no se construye. El plan está en [`M6-monitor-loop.md`](M6-monitor-loop.md).

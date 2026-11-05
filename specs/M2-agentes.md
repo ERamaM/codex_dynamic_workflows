@@ -1,6 +1,6 @@
 # M2: Agentes reales
 
-**Estado:** pendiente · **Rama:** `m2-agentes` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M1 · **Diseño:** §5, §7, §8
 
 **Objetivo:** ejecutar workflows reales con `codex exec` desde `codex-wf run`, desacoplados y reanudables.
 
@@ -95,7 +95,7 @@ pub fn resolve_codex(env: &Env) -> Result<PathBuf, CodexError>;
 
 **Archivos:** crea `crates/codex-wf/tests/e2e.rs` y `crates/codex-wf/tests/workflows/three-agents.js`.
 
-**Se ejecuta bajo petición**, y consume cuota. El workflow tiene 3 agentes de solo lectura con esquema.
+Consume cuota: ejecútalo solo al cerrar el hito. El workflow tiene 3 agentes de solo lectura con esquema.
 
 - [ ] `e2e_three_agents_with_schema` en PowerShell y WSL.
 - [ ] `e2e_stop_and_resume_reuses_completed`: los agentes terminados no vuelven a gastar tokens.
@@ -105,5 +105,5 @@ pub fn resolve_codex(env: &Env) -> Result<PathBuf, CodexError>;
 ## Aceptación
 
 - [ ] `cargo xtask ci` pasa en Windows y WSL.
-- [ ] Con aprobación del usuario para gastar cuota, los fin a fin pasan en ambos entornos.
+- [ ] Los fin a fin pasan en ambos entornos.
 - [ ] Parar un workflow no deja procesos de `codex` vivos.

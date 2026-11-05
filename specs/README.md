@@ -10,7 +10,9 @@
 
 ## Cómo trabajar
 
-Ejecuta los hitos **en orden**, uno por rama, y sin empezar el siguiente hasta cumplir la aceptación del actual.
+**Implementa M0 a M7 en un solo bloque**, en orden y en la rama `implementacion-v1`, sin esperar revisión entre hitos. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+
+No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 
 | Orden | Plan | Resultado |
 |---|---|---|
@@ -20,6 +22,8 @@ Ejecuta los hitos **en orden**, uno por rama, y sin empezar el siguiente hasta c
 | 3 | [M3: Panel](M3-panel.md) | `codex-wf watch` con controles |
 | 4 | [M4: Integración](M4-integracion.md) | MCP, skill, `install`, `doctor` y split |
 | 5 | [M5: Acabado](M5-acabado.md) | Workflows guardados y `budget` completos |
+| 6 | [M6: Monitor y loop](M6-monitor-loop.md) | `monitor_start`, `$loop`, recordatorios y cron |
+| 7 | [M7: Empaquetado](M7-empaquetado.md) | Un zip autocontenido que se instala de una vez |
 
 Para cada tarea:
 1. Escribe el test que se indica y comprueba que falla.
@@ -29,16 +33,32 @@ Para cada tarea:
 
 Al terminar cada hito, ejecuta `cargo xtask ci`, marca las casillas del plan y actualiza su estado.
 
-## Cuándo parar y preguntar
+Mantén siempre al día `specs/verificacion-final.md`, y haz commit de él tras cada hito, para que sea útil aunque la ejecución se corte. Debe recoger:
+- Qué se implementó y qué se comprobó, en cada entorno, con el comando usado.
+- Qué no se pudo comprobar y por qué.
+- Los pasos manuales pendientes para el usuario.
+- Cada decisión tomada sin consultar y cada criterio de éxito de §1 que no se cumpla.
 
-Para y consulta al usuario, sin improvisar, si:
-- Un resultado de M0 contradice el diseño y su plan no indica qué hacer.
-- Necesitas `sudo`, instalar algo fuera del repo, publicar o añadir un remoto.
-- Una dependencia exige una licencia que no está en `deny.toml`.
-- Hay que relajar un lint, un límite de seguridad o un antiobjetivo del diseño.
-- Un test fin a fin va a consumir más de 20 agentes.
+## Decidir sin parar
 
-Si cambias una decisión del diseño con aprobación, actualiza `00-diseno.md` en el mismo commit.
+Si M0 contradice el diseño, aplica la decisión indicada en su plan. Si no la hay, elige la opción más conservadora que respete las restricciones globales, actualiza `00-diseno.md` en el mismo commit, anótalo en `verificacion-final.md` y sigue.
+
+Una funcionalidad inviable se retira de v1 y se anota. Nunca se simula ni se da por hecha.
+
+## Bloqueos
+
+Un bloqueo es algo que no puedes resolver sin el usuario:
+- Faltan requisitos que necesitan `sudo` o iniciar sesión.
+- `exec --json` no permite saber si un agente sigue vivo o cómo terminó (§4).
+- Una dependencia imprescindible exige una licencia fuera de `deny.toml` y no tiene alternativa.
+- Solo se puede seguir relajando un lint, un límite de seguridad o un antiobjetivo.
+- Hay que publicar, añadir un remoto o hacer push.
+
+Ante un bloqueo: no sigas esa línea ni uses un atajo, anótalo en `verificacion-final.md` y **continúa con todo lo que no dependa de él**. Termina solo cuando no quede nada que hacer sin el usuario.
+
+No reintentes en bucle una acción denegada: prueba una alternativa permitida o anótala como bloqueo. No hagas pruebas de más de 20 agentes.
+
+**Espacio en disco:** `C:` tiene poco margen y aloja `D:` y el disco de WSL. Antes de cada hito, comprueba el espacio libre. Por debajo de 10 GB en `C:`, ejecuta `cargo clean`. Por debajo de 5 GB, no compiles más y anótalo como bloqueo.
 
 ## Restricciones globales
 
@@ -51,7 +71,8 @@ Si cambias una decisión del diseño con aprobación, actualiza `00-diseno.md` e
 - Estado en `~/.codex-wf/`. Workflows de proyecto en `<repo>/.codex-wf/workflows/`.
 - Concurrencia por defecto `max(1, min(6, CPUs - 2))`, hasta 16. Máximo de 1000 agentes por ejecución y 4096 elementos en `parallel` o `pipeline`.
 - Los scripts tienen 64 MiB de memoria, sin `import`, temporizadores, archivos, red ni procesos. `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error.
-- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan solo si el usuario lo pide.
+- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan una vez al cerrar M2, M4, M5, M6 y M7; repítelos solo si un fallo lo exige.
+- **Autocontenido:** para usar `codex-wf` no hacen falta Node, Rust, un compilador, Python ni runtimes de C. Solo hace falta Codex; Git, Windows Terminal y tmux son opcionales.
 - Los límites aplicados nunca son silenciosos: aparecen en el log y en el resultado.
 
 ## Estructura de crates
@@ -63,6 +84,7 @@ Si cambias una decisión del diseño con aprobación, actualiza `00-diseno.md` e
 | `wf-engine` | QuickJS, API de scripts, planificador, reutilización | `wf-core`, `wf-store` |
 | `wf-codex` | Backend `codex exec` y normalización de eventos | `wf-core` |
 | `wf-tui` | Modelo y vistas del panel | `wf-core`, `wf-store` |
+| `wf-watch` | Monitores, planificador de loops y entrega a la sesión | `wf-core`, `wf-store` |
 | `codex-wf` | Binario: CLI, runner, MCP, control, instalación | Todos |
 
 El motor no depende de `wf-codex` ni de ninguna crate de terminal.
@@ -81,4 +103,5 @@ Son casos que el diseño no detalla y que afectan a un uso real. Cada uno tiene 
 
 - Windows: repo en `$env:CODEX_WF_REPO`, en un Dev Drive.
 - WSL: copia en `~/code/dynamic_workflow`, nunca en `/mnt/d`, sincronizada con Git.
-- Si Codex trabaja en sandbox, algunas pruebas de M0 y los fin a fin (lanzar `codex`, abrir paneles, usar la red) pueden requerir aprobación.
+- En el sandbox, `.git` es de solo lectura y los commits pasan por revisión automática. Si un revisor deniega una prueba legítima, documéntalo y sigue.
+- Los comandos de WSL se lanzan desde Windows con `wsl.exe -d Ubuntu -e bash -lc "<comando>"`.

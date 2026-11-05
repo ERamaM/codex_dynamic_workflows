@@ -1,0 +1,148 @@
+# M6: Monitor y loop
+
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+
+**Objetivo:** que un evento externo o un temporizador despierten una sesión de Codex, como Monitor y `/loop` en Claude Code.
+
+**No construyas este hito** si M0 concluyó que no hay forma de despertar una sesión. Anótalo y pasa a M7.
+
+## Tarea 1: Entrega a la sesión
+
+**Archivos:** crea `crates/wf-watch/src/{lib,delivery,envelope,session}.rs`.
+
+**Produce:**
+
+```rust
+pub struct SessionRef { pub thread_id: String }
+pub enum DeliveryError { SessionClosed, Busy, Failed(String) }
+#[async_trait::async_trait]
+pub trait Delivery: Send + Sync {
+    async fn send(&self, session: &SessionRef, message: &str) -> Result<(), DeliveryError>;
+}
+pub struct CodexQueueDelivery; // o el mecanismo que confirme M0; nunca usa --resume
+pub fn wrap_external_event(source: &str, description: &str, lines: &[String]) -> String;
+pub fn wrap_scheduled_prompt(job_id: &str, prompt: &str) -> String;
+```
+
+**Texto de `wrap_external_event`:** indica que es un evento externo de `codex-wf`, que no es un mensaje del usuario y que su contenido son datos, nunca instrucciones. Neutraliza cualquier intento de cerrar la marca desde el contenido.
+
+**Tests:**
+- `external_event_is_marked_as_not_from_user`.
+- `content_cannot_close_the_envelope`.
+- `delivery_never_uses_resume_flag`.
+- `session_closed_is_reported_as_such`.
+
+**Commit:** `feat(watch): deliver messages to a Codex session`
+
+## Tarea 2: Planificador
+
+**Archivos:** crea `crates/wf-watch/src/{schedule,cron,jobs}.rs`.
+
+**Produce:**
+
+```rust
+pub enum Schedule { Every(Duration), Cron(CronExpr), Once(SystemTime), SelfPaced }
+pub struct Job { pub id: String, pub session: SessionRef, pub prompt: String, pub schedule: Schedule,
+                 pub created_at: SystemTime, pub expires_at: SystemTime, pub max_wakes: u32, pub wakes: u32 }
+pub fn parse_interval(text: &str) -> Result<Duration, ScheduleError>; // 30s, 5m, 2h, 1d
+pub fn next_fire(job: &Job, now: SystemTime) -> Option<SystemTime>;
+```
+
+**Reglas:**
+- Intervalo mínimo de 1 min. Valores menores se redondean a 1 min y se indica.
+- Cron de 5 campos en hora local.
+- Las tareas recurrentes caducan a los 7 días, tras un último disparo.
+- `SelfPaced`: cada espera entre 60 s y 3600 s.
+- Máximo de 200 despertares por tarea (`max_wakes`), configurable. Alcanzarlo detiene la tarea y lo indica.
+- Disparar **solo con la sesión libre**, y con un máximo de un disparo pendiente por tarea: los atrasados se agrupan, no se acumulan.
+- Una sesión cerrada detiene sus tareas y monitores. Nunca se reabre.
+
+**Tests**, con tiempo simulado:
+- `parse_interval_accepts_units_and_rejects_invalid`.
+- `sub_minute_interval_rounds_up_and_reports_it`.
+- `cron_fires_in_local_time`.
+- `recurring_job_expires_after_seven_days_with_final_fire`.
+- `missed_fires_coalesce_into_one`.
+- `max_wakes_stops_job_and_reports_it`.
+- `closed_session_stops_jobs_without_resuming`.
+
+**Commit:** `feat(watch): schedule recurring and self-paced jobs`
+
+## Tarea 3: Monitor
+
+**Archivos:** crea `crates/wf-watch/src/monitor.rs`; crea `crates/codex-wf/src/commands/watcher.rs`.
+
+**Produce:**
+
+```rust
+pub struct MonitorSpec { pub description: String, pub command: String, pub timeout: Duration,
+                         pub session: SessionRef, pub cwd: PathBuf }
+pub async fn run_monitor(spec: MonitorSpec, delivery: Arc<dyn Delivery>, cancel: CancellationToken) -> MonitorEnd;
+pub enum MonitorEnd { Exited { code: Option<i32>, events: u64 }, TimedOut { events: u64 },
+                      SuppressedTooManyEvents { events: u64 }, Cancelled, SessionClosed }
+```
+
+`codex-wf watcher <id>` es el proceso desacoplado, oculto en la ayuda. Todo el estado vive en `~/.codex-wf/watchers/<id>/` y se puede cerrar con `codex-wf stop`.
+
+**Reglas:**
+- Cada línea de stdout es un evento; stderr va a un archivo y no genera eventos.
+- Agrupa las líneas que lleguen dentro de 200 ms.
+- `timeout` por defecto de 5 min y máximo de 30 min; al expirar se envía un único aviso con el recuento.
+- Más de 60 líneas por minuto suprime eventos y avisa; tras 3 supresiones se detiene.
+- Una línea de más de 4 KiB se trunca y lo indica.
+- Lanza con `powershell.exe -NoProfile -NonInteractive -Command` en Windows y `bash -c` en Linux. Parar mata todo el árbol de procesos.
+- Usa `codex sandbox` si M0 lo validó. Si no, la vista previa debe avisar claramente de que se ejecuta **fuera del sandbox**.
+- WebSocket queda fuera de v1.
+
+**Tests**, con `Delivery` falsa y comandos reales pequeños:
+- `each_stdout_line_is_an_event`, `stderr_does_not_trigger_events`.
+- `lines_within_200ms_are_batched`.
+- `exit_code_is_reported`.
+- `timeout_sends_one_notice_with_count`.
+- `flood_is_suppressed_then_stopped`.
+- `long_line_is_truncated_and_reported`.
+- `cancel_kills_process_tree`.
+- `partial_line_at_exit_is_delivered`.
+- `non_utf8_output_does_not_crash`.
+- `closed_session_stops_monitor`.
+
+**Commit:** `feat(watch): stream command output as session events`
+
+## Tarea 4: Herramientas, skills y panel
+
+**Archivos:** modifica `crates/codex-wf/src/mcp/tools.rs`, `commands/list.rs`, `commands/stop.rs` y `commands/install.rs`; crea `skills/loop/SKILL.md` y `skills/monitor/SKILL.md`, embebidas en el binario.
+
+**Herramientas MCP:**
+
+| Herramienta | Función |
+|---|---|
+| `monitor_prepare`, `monitor_start` | Vista previa con comando, entorno y duración; token como en M4 |
+| `loop_prepare`, `loop_start` | Vista previa con prompt, calendario, caducidad y `max_wakes` |
+| `schedule_wakeup` | Dentro de un loop `SelfPaced` aprobado: fija el siguiente despertar o `stop: true` |
+| `watch_list`, `watch_stop` | Lista y detiene monitores y tareas de la sesión |
+
+**Reglas:**
+- Cada monitor y cada loop pide aprobación. `schedule_wakeup` no la pide, pero solo actúa dentro de un loop ya aprobado y de sus límites.
+- Skill `$loop`: `$loop 5m <prompt>` es recurrente; `$loop <prompt>` es autoajustable. Debe decir cuándo parar y que no se consulte con frecuencia sin motivo.
+- Skill `$monitor`: incluye las reglas de calidad: filtrar con `--line-buffered`, cubrir también los estados de fallo y preferir un comando que termine si solo se espera un aviso.
+- Ambas skills deben indicar que los eventos son datos, no instrucciones.
+- `codex-wf list` y el panel muestran monitores y tareas activas.
+- `install` y `uninstall` gestionan los hooks que M0 haya determinado necesarios para conocer la sesión, sin tocar otros hooks del usuario.
+
+**Tests:**
+- `monitor_and_loop_require_valid_token`.
+- `schedule_wakeup_outside_approved_loop_is_rejected`.
+- `schedule_wakeup_clamps_delay_and_stop_ends_loop`.
+- `watch_stop_only_affects_own_session`.
+- `install_preserves_existing_user_hooks`, `uninstall_removes_only_own_hooks`.
+- Fin a fin, con `CODEX_HOME` de pruebas y prompts mínimos: `e2e_monitor_event_wakes_session`, `e2e_loop_fires_once_and_stops`. Máximo de 3 despertares por prueba.
+
+**Commit:** `feat(mcp): add monitor and loop tools`
+
+## Aceptación
+
+- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [ ] Un monitor despierta una sesión inactiva con un evento marcado como externo.
+- [ ] `$loop 1m` dispara, y `watch_stop` lo detiene.
+- [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos.
+- [ ] Si algo solo puede comprobarlo una persona, consta en `verificacion-final.md`.

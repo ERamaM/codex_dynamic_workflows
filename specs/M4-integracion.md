@@ -1,6 +1,6 @@
 # M4: Integración con Codex
 
-**Estado:** pendiente · **Rama:** `m4-integracion` · **Requiere:** M3 · **Diseño:** §9, §10
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M3 · **Diseño:** §9, §10
 
 **Objetivo:** que una sola petición en Codex lance el workflow, abra el panel y devuelva el informe, en PowerShell y WSL.
 
@@ -96,7 +96,7 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan;
 **Tests:**
 - `notification_failure_does_not_fail_run`.
 - `notification_contains_run_id_and_status_only`.
-- Fin a fin bajo petición, con un `CODEX_HOME` de pruebas: `e2e_mcp_prepare_start_result`.
+- Fin a fin, al cerrar el hito y con un `CODEX_HOME` de pruebas: `e2e_mcp_prepare_start_result`.
 
 **Commit:** `feat(mcp): notify the session when a run ends`
 

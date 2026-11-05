@@ -1,6 +1,6 @@
 # M0: Verificación
 
-**Estado:** pendiente · **Rama:** `m0-verificacion` · **Diseño:** §4, §7, §9, §10
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Diseño:** §4, §7, §9, §10
 
 **Objetivo:** responder con evidencia a las incógnitas de §4 antes de escribir el motor.
 
@@ -12,11 +12,10 @@ Para cada pregunta, anota en `M0-resultados.md`: versión de Codex, entorno, com
 
 ## Tarea 1: Preparar WSL
 
-**Requiere al usuario:** `sudo apt install build-essential` y, si hace falta, iniciar sesión en Codex.
+**Lo prepara el usuario antes de empezar:** `build-essential`, `musl-tools`, rustup, el binario de Codex para Linux en `~/.local/bin/codex` y el inicio de sesión. Si falta algo, sigue las reglas de bloqueos: trabaja en Windows y anota lo pendiente en WSL.
 
-- [ ] Instala rustup en Ubuntu. Debe poder instalar la toolchain de `rust-toolchain.toml`.
-- [ ] Instala el binario `x86_64-unknown-linux-musl` de la versión de Codex usada en Windows en `~/.local/bin/codex`, y comprueba su integridad con la suma o firma publicada.
-- [ ] Comprueba que `command -v codex` ya no apunta a `/mnt/c` y que `codex --version` coincide con Windows.
+- [ ] Comprueba desde `bash -lc` que la toolchain de `rust-toolchain.toml` se instala y que `musl-gcc` existe.
+- [ ] Comprueba que `command -v codex` no apunta a `/mnt/c`, que `codex --version` coincide con Windows y que hay sesión iniciada (`codex login status`).
 - [ ] Crea la copia de WSL: `git clone $CODEX_WF_WINDOWS_REPO ~/code/dynamic_workflow`.
 - [ ] Instala `cargo-deny` y ejecuta `cargo xtask ci` en esa copia. Debe pasar.
 - [ ] Commit: `chore(m0): document WSL setup` con los pasos en `README.md`.
@@ -74,10 +73,17 @@ Crea en `spikes/m0/mcp` un servidor MCP mínimo con `rmcp`, con una herramienta 
 
 ## Tarea 6: Aviso al terminar
 
-- [ ] Comprueba si `codex queue` entrega un mensaje a una sesión abierta y si el modelo lo procesa solo.
-- [ ] Averigua cómo puede conocer el servidor MCP el id de la sesión que lo llamó.
+Es la prueba de la que depende M6. Usa una sesión interactiva real de la TUI, inactiva, en un terminal lanzado para ello con un `CODEX_HOME` de pruebas. Si no puedes operar una TUI interactiva, usa `thread/queue/*` sobre `app-server` como aproximación y anota que falta la prueba manual.
 
-**Decisión:** si no funciona, **para y consulta**, porque afecta al criterio de éxito de §1.
+- [ ] Comprueba si `codex queue` sin `--resume` inicia un turno por sí solo en una sesión inactiva, y qué ocurre si está ocupada o cerrada.
+- [ ] Averigua cómo puede conocer el servidor MCP el id de la sesión que lo llamó. Prueba primero el payload de los hooks `SessionStart` y `UserPromptSubmit`.
+- [ ] Averigua cómo detectar que una sesión se ha cerrado.
+- [ ] Comprueba si `codex sandbox` puede ejecutar un comando de larga duración con salida por stdout, para los monitores.
+
+**Decisión:**
+- Si `codex queue` despierta la sesión, M6 usa ese mecanismo.
+- Si no, prueba `thread/queue/start` y luego el hook `Stop`. El hook solo sirve mientras la sesión esté activa, y en ese caso M6 se entrega con esa limitación documentada.
+- Si nada funciona, **no construyas M6**: anótalo en `verificacion-final.md` y pasa a M7. M4 usa entonces la alternativa de §9 (consulta con `workflow_result`) y se anota que §1 no se cumple del todo.
 
 ## Tarea 7: Límites de API
 
@@ -85,6 +91,14 @@ Crea en `spikes/m0/mcp` un servidor MCP mínimo con `rmcp`, con una herramienta 
 - [ ] Solo si lo anterior va bien, repite con 16.
 
 **Decisión:** ajusta el valor por defecto si 6 provoca errores frecuentes. Anota el error exacto para que M2 lo trate como reintentable.
+
+## Tarea 8: Binarios estáticos
+
+- [ ] Compila la prueba de QuickJS para `x86_64-unknown-linux-musl` en WSL y comprueba con `ldd` que es estática.
+- [ ] Compila para Windows con `+crt-static` y comprueba con `dumpbin /dependents` que no requiere `VCRUNTIME` ni `ucrtbase`.
+- [ ] Comprueba que `rmcp` y el resto de dependencias compilan en esos targets.
+
+**Decisión:** si un target falla por una dependencia, cámbiala. Si no hay forma, anota la dependencia de ejecución mínima y documéntala en M7.
 
 ## Aceptación
 

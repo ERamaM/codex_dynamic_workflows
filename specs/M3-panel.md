@@ -1,6 +1,6 @@
 # M3: Panel
 
-**Estado:** pendiente · **Rama:** `m3-panel` · **Requiere:** M2 · **Diseño:** §11
+**Estado:** pendiente · **Rama:** `implementacion-v1` · **Requiere:** M2 · **Diseño:** §11
 
 **Objetivo:** seguir y controlar una ejecución desde `codex-wf watch`.
 
