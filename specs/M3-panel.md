@@ -1,6 +1,6 @@
 # M3: Panel
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M2 · **Diseño:** §11
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M2 · **Diseño:** §11
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -8,6 +8,13 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 
 
 **Objetivo:** seguir y controlar una ejecución desde `codex-wf watch`.
+
+T1 implementada: modelo puro y replay incremental, siete tests nuevos en Windows.
+Rojo inicial por tipos ausentes; verde después de implementar. También se comprobó
+en rojo y corrigió una fase fantasma cuando el agente declara su propia fase.
+`cargo xtask check` y `cargo test --workspace --locked --offline` pasan. T2/T3 pendientes.
+M2 tiene CI Windows/WSL verde; sus E2E Linux requieren login (D2), excepción humana
+documentada en `verificacion-final.md` para continuar sin saltar un gate técnico.
 
 ## Tarea 1: Modelo de estado
 

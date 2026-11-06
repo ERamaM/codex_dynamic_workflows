@@ -2239,6 +2239,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "wf-tui"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "tempfile",
+ "wf-core",
+ "wf-store",
+]
+
+[[package]]
 name = "widestring"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"

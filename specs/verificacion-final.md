@@ -3,6 +3,17 @@
 **Estado actual: objetivo activo. M0–M2 implementados; aceptación E2E Linux pendiente de login. Continúa M3.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
+## M3 en curso
+
+T1: creado wf-tui sin depender del motor/backend. EventReader conserva colas UTF-8
+parciales hasta newline, espera archivo ausente, informa corrupción/truncación sin
+descartarla en silencio. RunModel reconstruye fases, agentes, herramientas, intentos,
+tokens y resultados; conserva identidad/gasto al reutilizar y orden de los agentes.
+Siete pruebas nuevas rojas inicialmente por símbolos ausentes, luego verdes. Se
+añadió una regresión roja/verde de fase explícita sin crear una fase fantasma.
+`cargo xtask check` y `cargo test --workspace --locked --offline` pasan en Windows.
+Todavía no hay vistas ni watch; no se declara M3 cerrado ni inspección visual realizada.
+
 ## Cierre vigente de M2
 
 CI final completo pasa en **Windows (91 tests) y WSL (92 tests)** después de las

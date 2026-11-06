@@ -1,0 +1,195 @@
+#![allow(clippy::unwrap_used)] // Test assertions and temporary fixtures only.
+use std::{fs, io::Write};
+use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
+use wf_tui::{AgentState, EventReader, RunModel};
+
+fn fixture() -> Vec<RunEvent> {
+    let mut spec = AgentSpec::new("Review café");
+    spec.phase = Some("Scan".into());
+    vec![
+        RunEvent::RunStarted {
+            run_id: "run-test".into(),
+            name: "audit".into(),
+            phases: vec!["Scan".into(), "Review".into()],
+        },
+        RunEvent::Phase {
+            title: "Scan".into(),
+        },
+        RunEvent::AgentStarted {
+            id: "agent-1".into(),
+            key: AgentKey("key".into()),
+            spec,
+            attempt: 1,
+        },
+        RunEvent::AgentUpdate {
+            id: "agent-1".into(),
+            event: AgentEvent::ToolCall {
+                name: "read".into(),
+                status: ToolStatus::InProgress,
+            },
+        },
+        RunEvent::AgentUpdate {
+            id: "agent-1".into(),
+            event: AgentEvent::ToolCall {
+                name: "read".into(),
+                status: ToolStatus::Completed,
+            },
+        },
+        RunEvent::AgentUpdate {
+            id: "agent-1".into(),
+            event: AgentEvent::Tokens {
+                input: 12,
+                output: 3,
+            },
+        },
+        RunEvent::Retry {
+            id: "agent-1".into(),
+            attempt: 2,
+            reason: "transient".into(),
+        },
+        RunEvent::AgentFinished {
+            id: "agent-1".into(),
+            outcome: AgentOutcome::Completed {
+                text: "ok".into(),
+                value: None,
+                worktree: None,
+            },
+        },
+        RunEvent::RunFinished {
+            status: RunStatus::Completed,
+            result: Some(serde_json::json!("ok")),
+        },
+    ]
+}
+
+#[test]
+fn reader_waits_when_file_is_missing() {
+    let root = tempfile::tempdir().unwrap();
+    assert_eq!(
+        EventReader::open(root.path().join("missing.jsonl"))
+            .poll()
+            .unwrap(),
+        Vec::<RunEvent>::new()
+    );
+}
+
+#[test]
+fn reader_keeps_partial_line_until_complete() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let event = RunEvent::Log {
+        message: "café".into(),
+    };
+    let mut bytes = serde_json::to_vec(&event).unwrap();
+    bytes.push(b'\n');
+    let split = bytes.iter().position(|b| *b == 0xc3).unwrap() + 1;
+    fs::write(&path, &bytes[..split]).unwrap();
+    let mut reader = EventReader::open(&path);
+    assert_eq!(reader.poll().unwrap(), Vec::<RunEvent>::new());
+    fs::OpenOptions::new()
+        .append(true)
+        .open(&path)
+        .unwrap()
+        .write_all(&bytes[split..])
+        .unwrap();
+    assert_eq!(reader.poll().unwrap(), vec![event]);
+    assert_eq!(reader.poll().unwrap(), Vec::<RunEvent>::new());
+}
+
+#[test]
+fn reopen_rebuilds_same_model() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let mut reader = EventReader::open(&path);
+    let mut model = RunModel::default();
+    for event in fixture() {
+        let mut bytes = serde_json::to_vec(&event).unwrap();
+        bytes.push(b'\n');
+        fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(&bytes)
+            .unwrap();
+        for event in reader.poll().unwrap() {
+            model.apply(&event);
+        }
+    }
+    let mut replay = RunModel::default();
+    for event in EventReader::open(&path).poll().unwrap() {
+        replay.apply(&event);
+    }
+    assert_eq!(model, replay);
+}
+
+#[test]
+fn model_tracks_phase_counts_tokens_tools_and_retries() {
+    let mut model = RunModel::default();
+    for event in fixture() {
+        model.apply(&event);
+    }
+    let agent = &model.agents["agent-1"];
+    assert_eq!(agent.state, AgentState::Completed);
+    assert_eq!(agent.attempt, 2);
+    assert_eq!(agent.tools.len(), 1);
+    assert_eq!(agent.tools[0].status, ToolStatus::Completed);
+    assert_eq!(model.tokens(), 15);
+    let counts = model.phase_counts("Scan");
+    assert_eq!((counts.total, counts.finished, counts.running), (1, 1, 0));
+    assert_eq!(model.terminal, Some(RunStatus::Completed));
+}
+
+#[test]
+fn unknown_phase_gets_own_group() {
+    let mut events = fixture();
+    let mut model = RunModel::default();
+    model.apply(&events[0]);
+    if let RunEvent::AgentStarted { spec, .. } = &mut events[2] {
+        spec.phase = Some("Dynamic phase".into());
+    }
+    model.apply(&events[2]);
+    assert!(model.phases.iter().any(|p| p == "Dynamic phase"));
+    assert_eq!(model.phase_counts("Dynamic phase").running, 1);
+    assert!(!model.phases.iter().any(|p| p == "Sin fase"));
+}
+
+#[test]
+fn reuse_preserves_spent_tokens_and_agent_identity() {
+    let mut model = RunModel::default();
+    for event in fixture() {
+        model.apply(&event);
+    }
+    model.apply(&RunEvent::AgentReused {
+        id: "agent-1".into(),
+        key: AgentKey("key".into()),
+        outcome: AgentOutcome::Completed {
+            text: "ok".into(),
+            value: None,
+            worktree: None,
+        },
+    });
+    assert_eq!(model.agents.len(), 1);
+    assert_eq!(model.tokens(), 15);
+    assert!(model.agents["agent-1"].reused);
+}
+
+#[test]
+fn reader_does_not_silently_skip_corrupt_or_truncated_logs() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    fs::write(&path, b"not-json\n").unwrap();
+    let mut reader = EventReader::open(&path);
+    assert!(reader.poll().is_err());
+    assert!(reader.poll().is_err());
+    let event = serde_json::to_string(&RunEvent::Log {
+        message: "valid".into(),
+    })
+    .unwrap()
+        + "\n";
+    fs::write(&path, event).unwrap();
+    let mut reader = EventReader::open(&path);
+    assert_eq!(reader.poll().unwrap().len(), 1);
+    fs::write(&path, b"").unwrap();
+    assert!(reader.poll().is_err());
+}
