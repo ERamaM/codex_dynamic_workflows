@@ -20,6 +20,9 @@ sin shell, split WT nativo/WSL con foco de retorno y fallback manual visible.
 Conhost abre ventana aparte sin requerir WT. Cinco tests de planificación y uno
 de comillas pasan; probe nativo Rust confirma stdin/stdout de consola reales.
 Guardado se conecta en M5. T3–T5 y cierre CI/E2E siguen pendientes.
+T3 implementada: skill y referencia embebidas, tres patrones JS parseados por el
+motor y nombres de herramientas contrastados con el router real. Validador de
+skill-creator, check y tests de workspace pasan. T4–T5 siguen pendientes.
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 

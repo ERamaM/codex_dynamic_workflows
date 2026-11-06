@@ -1,0 +1,87 @@
+# API de scripts codex-wf
+
+Cada script empieza con `export const meta` literal, con `name`, `description`,
+`phases: [{title}]` opcional y `sandbox` (`read-only` por defecto o `workspace-write`).
+Ese sandbox es el techo aprobado; cada agente puede usar menos permisos.
+
+- `await agent(prompt, opts?)` devuelve texto, o JSON validado si `opts.schema`.
+  Opciones: `label`, `phase`, `schema`, `model`, `effort`, `sandbox`, `stallMs`,
+  `isolation: 'worktree'`. Un fallo final/parada devuelve `null`.
+- En worktree devuelve `{result, worktree: {path, branch, changed}}`; requiere Git
+  y techo `workspace-write`. No integra cambios automáticamente.
+- `await parallel(thunks)` conserva el orden; cada fallo se convierte en `null`.
+- `await pipeline(items, ...stages)` avanza cada elemento sin esperar a los demás.
+  Etapas `(prev, item, index)`; si una falla, el elemento queda `null` y omite el resto.
+- `phase(title)`, `log(message)` agrupan y registran; `args` es la entrada JSON.
+- `budget.total` es el presupuesto en tokens o `null`; `budget.spent()` y
+  `budget.remaining()` incluyen gasto acumulado al reanudar. Los agentes activos
+  pueden sobrepasar el total al terminar; el siguiente arranque se rechaza.
+  Uso ausente no equivale a cero: revisa siempre el sobre.
+- `return` al nivel superior produce el resultado. No hay imports, reloj aleatorio,
+  timers, archivos, red ni procesos en JavaScript. No uses `Date.now()`, `Math.random()`
+  ni `new Date()` sin argumentos. El acceso externo se pide a agentes.
+
+Concurrencia por defecto hasta seis, máximo dieciséis; máximo 1000 agentes por run,
+4096 elementos en parallel/pipeline y 64 MiB de memoria del script. Los límites
+aplicados aparecen en logs y resultado. Detén cualquier bucle con un criterio
+concreto además del presupuesto cuando el uso pueda ser desconocido.
+
+## Verificación adversarial
+
+Una segunda revisión recibe la evidencia de la primera y busca errores concretos.
+No conviertas una opinión favorable en prueba de que se ejecutaron comandos.
+
+```js
+export const meta = {
+  name: 'revision-adversarial', description: 'Revisa rutas y cuestiona cada hallazgo',
+  sandbox: 'read-only', phases: [{title: 'Inspección'}, {title: 'Contraste'}],
+};
+const paths = Array.isArray(args.paths) ? args.paths : [];
+phase('Inspección');
+return await pipeline(paths,
+  (_, path) => agent(`Revisa ${path}; aporta rutas, líneas y evidencia.`, {label: path}),
+  (review, path) => agent(`Contrasta los hallazgos de ${path}. Busca falsos positivos y lagunas. No inventes pruebas: ${review}`, {phase: 'Contraste', label: path}),
+);
+```
+
+## Bucle con presupuesto
+
+Usa la repetición solo si forma parte de lo pedido. El límite de rondas evita que
+uso desconocido o entradas sin progreso creen un bucle sin fin; se registra al llegar.
+
+```js
+export const meta = {
+  name: 'investigar-con-presupuesto', description: 'Investiga hasta agotar presupuesto o rondas',
+  sandbox: 'read-only', phases: [{title: 'Investigar'}],
+};
+if (budget.total === null) throw new Error('Este workflow requiere presupuesto en tokens');
+phase('Investigar');
+const reports = [];
+while (budget.remaining() > 0 && reports.length < 10) {
+  const report = await agent(`Investiga el siguiente punto de ${args.topic}. Evita repetir: ${JSON.stringify(reports)}`);
+  if (report === null) break;
+  reports.push(report);
+}
+if (reports.length === 10) log('Límite aplicado: diez rondas de investigación');
+return reports;
+```
+
+## Crítico de completitud
+
+Contrasta todos los criterios pedidos con evidencia, incluyendo resultados nulos.
+El crítico informa de huecos; no amplía por sí solo el alcance autorizado.
+
+```js
+export const meta = {
+  name: 'critico-de-completitud', description: 'Audita cada criterio y detecta cobertura ausente',
+  sandbox: 'read-only', phases: [{title: 'Evidencia'}, {title: 'Completitud'}],
+};
+const criteria = Array.isArray(args.criteria) ? args.criteria : [];
+phase('Evidencia');
+const evidence = await parallel(criteria.map(criterion => () => agent(`Comprueba este criterio: ${criterion}. Aporta evidencia o declara lo que falta.`)));
+phase('Completitud');
+const verdict = await agent(`Contrasta criterios ${JSON.stringify(criteria)} con evidencia ${JSON.stringify(evidence)}. Identifica comprobaciones ausentes.`, {
+  schema: {type: 'object', properties: {complete: {type: 'boolean'}, gaps: {type: 'array', items: {type: 'string'}}}, required: ['complete', 'gaps'], additionalProperties: false},
+});
+return {evidence, verdict};
+```

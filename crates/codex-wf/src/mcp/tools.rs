@@ -45,6 +45,14 @@ fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
 #[tool_router]
 impl McpServer {
     #[must_use]
+    pub fn tool_names(&self) -> Vec<String> {
+        self.tool_router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.into_owned())
+            .collect()
+    }
+    #[must_use]
     pub fn new(root: PathBuf) -> Self {
         Self {
             tool_router: Self::tool_router(),

@@ -47,6 +47,18 @@ descargó winsafe; no se relajaron licencias/lints ni se ejecutó Codex.
 Cargo-deny completo pasa (advisories/bans/licenses/sources); su primer intento
 en sandbox falló por lock de advisory-dbs de solo lectura y se repitió escalado.
 
+T3: `$workflow` en `skills/workflow`, con API y tres patrones (adversarial,
+presupuesto con tope de rondas explícito, crítico de completitud). Assets embebidos
+sin descarga de instalación. Exige petición explícita, mantiene elicitation y
+rechazo sin reintento automático; informa desde el sobre, distingue fallo de
+agente/script y no promete notificación automática aún no probada.
+TDD: tests rojos por assets/API ausentes; pasan los tres ejemplos con parse_script
+y el contraste de herramientas con el router real. `cargo xtask check` y
+`cargo test --workspace --locked --offline` pasan. `quick_validate.py skills/workflow`
+del skill-creator devuelve Skill is valid. Faltaba PyYAML; descarga escalada tras
+WinError10013, instalado solo en `.test-homes/skill-validator`, sin cambiar Python
+global ni configuración Codex. No se usaron agentes reales para estos tests.
+
 ## Cierre vigente de M3
 
 Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política
