@@ -1,0 +1,24 @@
+---
+source: crates/wf-tui/tests/views.rs
+expression: "draw(data, &view, width, 20, false)"
+---
+✗ interrumpido · solo lectura · audit-endpoints
+7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
+┌auth.ts───────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│✓ terminado auth.ts · 0 herramientas · tokens 1230                                                                    │
+│Intento 1                                                                                                             │
+│                                                                                                                      │
+│Prompt                                                                                                                │
+│Review auth.ts and return actionable findings.                                                                        │
+│Herramientas (0)                                                                                                      │
+│Resultado                                                                                                             │
+│{                                                                                                                     │
+│  "findings": []                                                                                                      │
+│}                                                                                                                     │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+│                                                                                                                      │
+└──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
+j/k desplazar  Enter expandir  Esc atrás  f filtro
+p pausa  x parar  r reiniciar  s guardar  q cerrar panel

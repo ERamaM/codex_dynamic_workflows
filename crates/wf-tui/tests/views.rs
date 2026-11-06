@@ -1,0 +1,247 @@
+#![allow(clippy::unwrap_used)] // Test assertions and in-memory terminal fixtures only.
+use ratatui::{Terminal, backend::TestBackend};
+use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, ToolStatus};
+use wf_tui::{AgentState, RenderState, RunModel, View, render};
+
+fn fixture() -> Vec<RunModel> {
+    let mut model = RunModel::default();
+    model.apply(&RunEvent::RunStarted {
+        run_id: "run-audit".into(),
+        name: "audit-endpoints".into(),
+        phases: vec!["Scan".into(), "Review".into()],
+    });
+    for (index, label, phase) in [
+        (1, "auth.ts", "Scan"),
+        (2, "users.ts", "Review"),
+        (3, "legacy.ts", "Review"),
+        (4, "admin.ts", "Review"),
+    ] {
+        let id = format!("agent-{index}");
+        let mut spec = AgentSpec::new(format!("Review {label} and return actionable findings."));
+        spec.label = Some(label.into());
+        spec.phase = Some(phase.into());
+        model.apply(&RunEvent::AgentStarted {
+            id: id.clone(),
+            key: AgentKey(id.clone()),
+            spec,
+            attempt: 1,
+        });
+        if index < 4 {
+            model.apply(&RunEvent::AgentUpdate {
+                id: id.clone(),
+                event: AgentEvent::Tokens {
+                    input: 1200 * index,
+                    output: 30,
+                },
+            });
+        }
+        if index == 1 {
+            model.apply(&RunEvent::AgentFinished {
+                id: id.clone(),
+                outcome: AgentOutcome::Completed {
+                    text: "No findings".into(),
+                    value: Some(serde_json::json!({"findings":[]})),
+                    worktree: None,
+                },
+            });
+        }
+        if index == 2 {
+            model.apply(&RunEvent::AgentUpdate {
+                id: id.clone(),
+                event: AgentEvent::ToolCall {
+                    name: "read users.ts".into(),
+                    status: ToolStatus::Completed,
+                },
+            });
+        }
+        if index == 3 {
+            model.apply(&RunEvent::AgentFinished {
+                id: id.clone(),
+                outcome: AgentOutcome::Failed {
+                    reason: "sandbox denied write".into(),
+                    retryable: false,
+                },
+            });
+        }
+        if index == 4 {
+            model.agents.get_mut(&id).unwrap().state = AgentState::Queued;
+        }
+    }
+    model.apply(&RunEvent::Limit {
+        message: "A write was denied by the read-only sandbox".into(),
+    });
+    vec![model]
+}
+fn draw(models: &[RunModel], view: &View, width: u16, height: u16, monochrome: bool) -> String {
+    let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
+    let mut state = RenderState::new(models, view);
+    state.monochrome = monochrome;
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let buffer = terminal.backend().buffer();
+    let mut output = String::new();
+    for y in 0..height {
+        let mut line = String::new();
+        for x in 0..width {
+            line.push_str(buffer.cell((x, y)).unwrap().symbol());
+        }
+        output.push_str(line.trim_end());
+        output.push('\n');
+    }
+    output
+}
+
+#[test]
+fn four_views_at_60_and_120_columns() {
+    let models = fixture();
+    let mut runs = models.clone();
+    let mut second = models[0].clone();
+    second.name = "second workflow".into();
+    second.run_id = "run-second".into();
+    runs.push(second);
+    for width in [60, 120] {
+        for (name, view) in [
+            ("runs", View::Runs),
+            ("progress", View::Progress),
+            (
+                "agents",
+                View::Agents {
+                    phase: "Review".into(),
+                },
+            ),
+            (
+                "detail",
+                View::Detail {
+                    agent: "agent-1".into(),
+                },
+            ),
+        ] {
+            let data = if matches!(view, View::Runs) {
+                &runs[..]
+            } else {
+                &models[..]
+            };
+            insta::assert_snapshot!(
+                format!("{name}_{width}"),
+                draw(data, &view, width, 20, false)
+            );
+        }
+    }
+}
+#[test]
+fn does_not_panic_at_20x5_or_resize() {
+    let models = fixture();
+    for (width, height) in [(20, 5), (0, 0), (1, 1), (120, 32), (60, 10), (20, 5)] {
+        for view in [
+            View::Runs,
+            View::Progress,
+            View::Agents {
+                phase: "Review".into(),
+            },
+            View::Detail {
+                agent: "agent-1".into(),
+            },
+        ] {
+            let _ = draw(&models, &view, width, height, false);
+        }
+    }
+}
+#[test]
+fn state_is_visible_without_color() {
+    let text = draw(&fixture(), &View::Progress, 120, 25, true);
+    for symbol in ["✓", "●", "✗", "○"] {
+        assert!(text.contains(symbol), "missing {symbol}: {text}");
+    }
+    assert!(text.contains("solo lectura"));
+    assert!(text.contains("● Review"));
+}
+#[test]
+fn single_run_skips_run_list() {
+    let models = fixture();
+    assert_eq!(
+        draw(&models, &View::Runs, 60, 20, false),
+        draw(&models, &View::Progress, 60, 20, false)
+    );
+}
+#[test]
+fn long_prompt_and_unicode_do_not_break_layout() {
+    let mut models = fixture();
+    let agent = models[0].agents.get_mut("agent-1").unwrap();
+    agent.spec.prompt = "café 界 👩‍💻 e\u{301}\n".repeat(5000);
+    agent.spec.label = Some("partitura 日本語 🎼".repeat(80));
+    for width in [20, 60, 120] {
+        let text = draw(
+            &models,
+            &View::Detail {
+                agent: "agent-1".into(),
+            },
+            width,
+            20,
+            false,
+        );
+        assert!(!text.contains('\u{fffd}'));
+    }
+}
+#[test]
+fn missing_usage_is_visible_as_unknown() {
+    let models = fixture();
+    let text = draw(
+        &models,
+        &View::Agents {
+            phase: "Review".into(),
+        },
+        120,
+        20,
+        false,
+    );
+    assert!(text.contains("tokens ?"));
+}
+
+#[test]
+fn renderer_never_emits_terminal_control_sequences() {
+    let mut models = fixture();
+    models[0].name = "\u{1b}]52;c;payload\u{7}".into();
+    models[0].logs.push("unsafe \u{1b}[2J log".into());
+    let agent = models[0].agents.get_mut("agent-1").unwrap();
+    agent.spec.prompt = "text\t\u{1b}[2J\u{7}\nnext".into();
+    agent.spec.label = Some("\u{1b}[31m label".into());
+    for view in [
+        View::Progress,
+        View::Agents {
+            phase: "Scan".into(),
+        },
+        View::Detail {
+            agent: "agent-1".into(),
+        },
+    ] {
+        let text = draw(&models, &view, 120, 25, false);
+        assert!(!text.chars().any(|ch| ch.is_control() && ch != '\n'));
+    }
+}
+
+#[test]
+fn missing_runner_and_missing_events_are_not_reported_as_running() {
+    let text = draw(&fixture(), &View::Progress, 120, 20, false);
+    assert!(text.contains("interrumpido"));
+    let text = draw(&[RunModel::default()], &View::Progress, 120, 20, false);
+    assert!(text.contains("esperando"));
+    assert!(!text.contains("en curso"));
+}
+
+#[test]
+fn key_bar_keeps_controls_visible_at_sixty_columns() {
+    for view in [
+        View::Progress,
+        View::Agents {
+            phase: "Review".into(),
+        },
+        View::Detail {
+            agent: "agent-1".into(),
+        },
+    ] {
+        let text = draw(&fixture(), &view, 60, 20, false);
+        let footer = text.lines().skip(18).collect::<Vec<_>>().join(" ");
+        for key in ["p pausa", "x parar", "r reiniciar", "s guardar", "q cerrar"] {
+            assert!(footer.contains(key), "missing {key}: {footer}");
+        }
+    }
+}

@@ -12,7 +12,11 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 T1 implementada: modelo puro y replay incremental, siete tests nuevos en Windows.
 Rojo inicial por tipos ausentes; verde después de implementar. También se comprobó
 en rojo y corrigió una fase fantasma cuando el agente declara su propia fase.
-`cargo xtask check` y `cargo test --workspace --locked --offline` pasan. T2/T3 pendientes.
+`cargo xtask check` y `cargo test --workspace --locked --offline` pasan.
+T2 implementada: cuatro vistas, ocho snapshots revisados a 60/120 columnas y nueve
+tests de render, incluyendo 20x5/resize, Unicode, monocromo, uso desconocido, ausencia
+de runner y escape de controles de terminal. Regresiones rojas/verdes para la barra
+de teclas cortada a 60 columnas y la fase con agentes activos. T3 pendiente.
 M2 tiene CI Windows/WSL verde; sus E2E Linux requieren login (D2), excepción humana
 documentada en `verificacion-final.md` para continuar sin saltar un gate técnico.
 

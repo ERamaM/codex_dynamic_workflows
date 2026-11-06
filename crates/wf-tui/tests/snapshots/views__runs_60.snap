@@ -1,0 +1,24 @@
+---
+source: crates/wf-tui/tests/views.rs
+expression: "draw(data, &view, width, 20, false)"
+---
+Ejecuciones (2)
+Seleccionada: solo lectura
+┌Ejecuciones───────────────────────────────────────────────┐
+│› ✗ interrumpido audit-endpoints                          │
+│    run-audit · 4 agentes · 7290 tokens conocidos         │
+│  ✗ interrumpido second workflow                          │
+│    run-second · 4 agentes · 7290 tokens conocidos        │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro
+p pausa  x parar  r reiniciar  s guardar  q cerrar panel

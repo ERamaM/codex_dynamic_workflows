@@ -1,0 +1,24 @@
+---
+source: crates/wf-tui/tests/views.rs
+expression: "draw(data, &view, width, 20, false)"
+---
+✗ interrumpido · solo lectura · audit-endpoints
+7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
+┌Review · todos────────────────────────────────────────────┐
+│› ● en curso users.ts · 1 herramienta · tokens 2430       │
+│  ✗ fallido legacy.ts · 0 herramientas · tokens 3630      │
+│  ○ pendiente admin.ts · 0 herramientas · tokens ?        │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro
+p pausa  x parar  r reiniciar  s guardar  q cerrar panel

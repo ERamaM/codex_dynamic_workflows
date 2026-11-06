@@ -12,7 +12,16 @@ tokens y resultados; conserva identidad/gasto al reutilizar y orden de los agent
 Siete pruebas nuevas rojas inicialmente por símbolos ausentes, luego verdes. Se
 añadió una regresión roja/verde de fase explícita sin crear una fase fantasma.
 `cargo xtask check` y `cargo test --workspace --locked --offline` pasan en Windows.
-Todavía no hay vistas ni watch; no se declara M3 cerrado ni inspección visual realizada.
+T2: cuatro vistas con ratatui 0.29 y ocho snapshots insta a 60/120 columnas revisados.
+Nueve tests de render pasan: resize hasta 0x0/20x5, Unicode y prompt largo, símbolos
+sin color, lista omitida con una ejecución, tokens desconocidos, espera/sin runner,
+escape de caracteres de control y barra de teclas completa a 60 columnas.
+La revisión encontró teclas recortadas y una fase marcada fallida mientras aún tenía
+agentes activos; ambos se fijaron con regresiones rojas/verdes. Los avisos y previews
+indican si muestran solo los últimos elementos o requieren expandir. No se modifica
+el contenido guardado. Nuevas licencias comprobadas con cargo-deny: pasan.
+Check y tests de workspace pasan con actualización de snapshots desactivada.
+Todavía falta watch/controles; no se declara M3 cerrado ni aceptación visual nativa.
 
 ## Cierre vigente de M2
 

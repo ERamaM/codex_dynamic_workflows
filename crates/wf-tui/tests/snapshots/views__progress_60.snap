@@ -1,0 +1,24 @@
+---
+source: crates/wf-tui/tests/views.rs
+expression: "draw(data, &view, width, 20, false)"
+---
+✗ interrumpido · solo lectura · audit-endpoints
+7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
+┌Fases─────────────────────────────────────────────────────┐
+│› ✓ Scan 1/1                                              │
+│    ✓ terminado auth.ts · 0 herramientas · tokens 1230    │
+│  ● Review 1/3                                            │
+│    ● en curso users.ts · 1 herramienta · tokens 2430     │
+│    ✗ fallido legacy.ts · 0 herramientas · tokens 3630    │
+│    ○ pendiente admin.ts · 0 herramientas · tokens ?      │
+│                                                          │
+│                                                          │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+┌Avisos y log (1 mensaje)──────────────────────────────────┐
+│! A write was denied by the read-only sandbox             │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro
+p pausa  x parar  r reiniciar  s guardar  q cerrar panel

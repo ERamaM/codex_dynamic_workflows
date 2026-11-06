@@ -26,6 +26,7 @@ pub struct AgentModel {
     pub attempt: u32,
     pub input_tokens: u64,
     pub output_tokens: u64,
+    pub usage_known: bool,
     pub tools: Vec<ToolCall>,
     pub diagnostics: Vec<String>,
     pub outcome: Option<AgentOutcome>,
@@ -41,6 +42,7 @@ impl AgentModel {
             attempt: 1,
             input_tokens: 0,
             output_tokens: 0,
+            usage_known: false,
             tools: vec![],
             diagnostics: vec![],
             outcome: None,
@@ -58,6 +60,7 @@ impl AgentModel {
     fn observe(&mut self, event: &AgentEvent) {
         match event {
             AgentEvent::Tokens { input, output } => {
+                self.usage_known = true;
                 self.input_tokens = self.input_tokens.saturating_add(*input);
                 self.output_tokens = self.output_tokens.saturating_add(*output);
             }
@@ -96,10 +99,12 @@ pub struct PhaseCounts {
     pub finished: usize,
     pub running: usize,
     pub failed: usize,
+    pub stopped: usize,
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RunModel {
+    pub started: bool,
     pub run_id: String,
     pub name: String,
     pub phases: Vec<String>,
@@ -141,6 +146,7 @@ impl RunModel {
                 name,
                 phases,
             } => {
+                self.started = true;
                 self.run_id.clone_from(run_id);
                 self.name.clone_from(name);
                 for title in phases {
@@ -216,6 +222,9 @@ impl RunModel {
             }
             if agent.state == AgentState::Failed {
                 counts.failed += 1;
+            }
+            if agent.state == AgentState::Stopped {
+                counts.stopped += 1;
             }
         }
         counts
