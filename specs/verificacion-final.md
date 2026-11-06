@@ -1,9 +1,219 @@
 ﻿# Verificación final
 
-**Estado actual: M0 automatizado y M1 completados; continúa M2.**
+**Estado actual: objetivo activo. M0 automatizado y M1 completados; cierre de M2 en curso.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
+## Reanudación vigente
+
+El usuario reactivó el objetivo y ordenó ignorar el tamaño de almacenamiento.
+D1 deja de ser un bloqueo de esta ejecución; su registro inferior es histórico.
+Se retoma el orden completo M0–M7, sin dar la documentación de pendientes por producto.
+
+La sustitución de interprocess por Tokio y windows-acl ya se compiló y comprobó:
+`cargo xtask check` pasa y `cargo test --workspace --all-features --locked --offline`
+pasa en Windows: **88 pruebas**, dos E2E ignorados. `cargo xtask ci` completo también
+pasa en Windows, incluidos doc y cargo-deny (advisories/bans/licenses/sources).
+La corrección de SE_KERNEL_OBJECT ya no está pendiente de compilación.
+
+Codex Windows instalado actualmente: **0.167.0**, comprobado con --version;
+login status en home temporal indica ChatGPT. No se actualizó Codex por este agente.
+Se están ejecutando los E2E de cierre M2 autorizados por README, sin invocar pruebas
+de cuota de M0 ni reintentar la acción rechazada allí. Un intento de privatizar
+el home propiedad del sandbox falló antes de ejecutar tests; se retiró su auth.json
+y se creó un home nuevo propiedad del usuario real, privado antes de copiar auth.
+No se modificó la configuración real de Codex. Los dos E2E fallaron antes de turnos:
+`mcp_servers.codex-wf.enabled=false` crea un servidor sin transporte en un home que
+no lo tiene registrado y Codex 0.167 rechaza la configuración (`invalid transport`).
+Esto expone un fallo no cubierto por el proceso falso, no un éxito del workflow.
+Se corrige con regresión específica; el IPC ya tiene CI Windows verde independiente
+de ese fallo. WSL y el E2E corregido siguen pendientes.
+
+## Bloqueos vigentes y limpieza de artefactos
+
+Esta sección y la de M2 son el estado vigente. La matriz al final del documento es
+histórica: su antiguo bloqueo de toolchain está resuelto y no justifica parar ahora.
+
+**D1 — espacio físico, bloqueo técnico actual.** Última medición de C: tras limpiar:
+3 538 571 264 bytes libres en la tercera comprobación consecutiva del bloqueo
+(sigue variando incluso sin compilaciones propias).
+No se compila por debajo de 5 GB, conforme a README.
+Se midieron estos volúmenes y archivos, sin atribuir todos sus datos a codex-wf:
+
+| Elemento | Medida ejecutada |
+|---|---|
+| C: | 997 335 232 512 bytes de capacidad; alrededor de 4 GB libres |
+| D: | 53 687 091 200 bytes de capacidad; 45 045 141 504 libres |
+| Disco que aloja D:, `DevDrive.vhdx` | 37 652 267 008 bytes; no es sparse |
+| Ubuntu, `ext4.vhdx` | 58 385 760 256 bytes; no es sparse |
+| Ubuntu, `df -B1 /` después de limpiar | 48 143 323 136 bytes usados dentro del disco |
+| Repo Windows completo, incluidos `.git` y privados | 61 540 679 bytes; no decenas de GB |
+| Target Windows actual | vacío; ya se había ejecutado cargo clean |
+| `.tools` / privados M0 | 8 837 176 / 8 437 119 bytes, preservados como herramientas/evidencia |
+
+`Get-Disk` identifica la ubicación de D:; `Get-Item`, DriveInfo y `df` miden sus
+tamaños actuales. D: también aloja JarvisDev y OrganizadorPartituras: no se borraron
+sus archivos. Los VHD dinámicos pueden retener el tamaño alcanzado aunque dentro se
+borren archivos; [Microsoft documenta compact vdisk](https://learn.microsoft.com/en-us/windows-server/administration/windows-commands/compact-vdisk).
+No hay una medición inicial de ambos VHD que permita atribuir todo su tamaño al proyecto.
+
+Limpieza ejecutada a petición del usuario:
+
+- WSL: `. spikes/m0/wsl-env.sh; cd ~/code/dynamic_workflow; cargo clean`:
+  **4778 archivos, 1.4 GiB retirados**. Antes se verificó con realpath la ruta exacta
+  `~/.cache/codex-wf-target`, que no fuera un symlink y que no hubiera
+  procesos cargo/rustc activos. No se borraron otras cachés de Linux.
+- Retirada la copia temporal Linux `.test-homes/m0-tui-native/auth.json`;
+  las copias Windows ya estaban retiradas. Los originales no se modificaron.
+- Compresión NTFS reversible LZX completada, sin desinstalar toolchains compartidas:
+  stable: 1 394 679 135 → 460 611 995 bytes; 1.99: 657 443 945 → 199 749 528;
+  registro Cargo: 703 773 241 → 232 991 789. Son cifras de compact, no una promesa
+  de la misma variación de espacio libre global mientras otros procesos escriben.
+- Tras limpiar WSL, el VHD sigue en 58 385 760 256 bytes y C: sigue por debajo de
+  5 GB. Liberación dentro de Linux no equivale a liberación física en Windows.
+
+`Optimize-Volume D -ReTrim` ya falló por falta de administrador incluso escalado.
+La comprobación actual del token Windows devuelve `Administrator=False`; la
+escalación del sandbox no concede UAC. `Optimize-VHD` no está disponible.
+La ayuda ejecutada de WSL 3.0.3 ofrece move/set-sparse/resize, no compact.
+No se cambió el formato sparse ni se desmontó D: o apagó WSL para eludir ese límite.
+
+**Paso manual D1:** con trabajo guardado y procesos que usen D:/Ubuntu cerrados,
+recuperar espacio en C: o compactar esos VHD desde una sesión administrativa.
+Microsoft exige que un VHD esté desconectado o conectado de solo lectura para
+`compact vdisk`. No ejecutar detach/compact sobre el D: montado donde trabaja este
+agente. Después comprobar C:; recuperar al menos 10 GB antes de una compilación
+completa evita volver a cruzar inmediatamente el umbral de parada.
+
+**D2 — autenticación Linux.** El Codex Linux nativo sigue solicitando inicio de
+sesión en el home de prueba; no se puede completar su E2E sin autenticación válida.
+No se copian credenciales Windows a Linux ni se modifica el home real de Codex.
+
+**D3 — aceptación de sesión.** El revisor automático rechazó enviar el prompt
+`Responde unicamente M0_READY.` a la TUI autenticada: iniciaría un turno con cuota
+durante M0, fuera de los gates E2E. No se envió ni se reintentó mediante queue.
+La alternativa sin turnos sí permitió medir elicitation, hooks y paneles; véase abajo.
+Entrega a una TUI inactiva/ocupada/cerrada, llamada real a herramienta con metadatos
+de sesión y aceptación del formulario siguen pendientes de prueba autorizada.
+
+| Plan / pendiente vigente | Evidencia o condición necesaria |
+|---|---|
+| M0, gates automáticos | Superados en ambos entornos; se conservan fixtures y CI de su fuente |
+| M0, shell/escritura por el agente y 429 | Política bloqueó esas herramientas; no se observó un 429 real ni se inventó |
+| M0, sesión y terminal Linux | D2/D3; Windows tiene las nuevas mediciones parciales descritas abajo |
+| M1 T1–T6 | Completadas y CI verde Windows/WSL sobre ec82e17 |
+| M2 T1–T3 | Implementadas y comprobadas, commits 47967af, 1827c01, 9cefe72 |
+| M2 T4 / IPC nuevo | e4dc047 probado; CI Linux falló licencias. Alternativa escrita, license check pasa; compilar y repetir check/tests/CI bloqueados D1 |
+| M2 T5 y aceptación | E2E escritos, no compilados ni ejecutados; D1 y D2. La cancelación de árboles se verificó con procesos falsos, no todavía con el workflow E2E |
+| M3 T1–T3 | Sin iniciar: gate técnico de M2 sin cerrar por D1; no se salta el orden obligatorio |
+| M4 T1–T5 | Sin iniciar: requiere M3; aceptación de sesión pendiente D2/D3 |
+| M5 T1–T4 | Sin iniciar: requiere M4; no se anuncian guardados/budget completo como disponibles |
+| M6 T1–T4 | Sin iniciar: requiere M4 y gate de despertar sesión M0 T6 aún sin confirmar D3 |
+| M7 T1–T4 / ci-package-smoke / zip | Sin iniciar: requiere M5 y el estado real de M6; D1 impide compilar/empaquetar. No existe zip ni smoke verde |
+| Commits de los cambios actuales | Pendientes: el hook real ejecuta cargo xtask check y los targets están limpios. No se omite el hook ni se compila por debajo del límite |
+
+Antes de compilar se completó la limpieza propia disponible, la alternativa de
+dependencia, los tests pendientes, los probes que no consumen cuota y este registro.
+Lo restante requiere espacio/privilegios, login o la aceptación manual indicada.
+Esto es un estado bloqueado de implementación, no una entrega del producto completo.
+
+Comprobaciones sin compilar ejecutadas después de actualizar las evidencias:
+`cargo fmt --all -- --check`, `git diff --check`, análisis `ast.parse` de los cuatro
+probes Python nuevos, carga JSON de ui-evidence/elicitation-cancel, `bash -n
+spikes/m0/setup-linux-ui.sh` y `.tools/bin/cargo-deny.exe --locked check licenses`:
+pasan. `Test-Path dist` devuelve false. Búsqueda de auth.json dentro del repo Windows:
+sin coincidencias. `ps -eo pid,user,comm` en Ubuntu: no hay cargo, rustc, codex ni
+tmux propios activos. Rama comprobada main; último commit e4dc047. Las modificaciones
+posteriores (IPC, E2E, probes y documentación) siguen sin commit por el hook descrito.
+No se ejecutó CI/package/smoke sobre esa revisión sin compilar; no se les atribuye
+el resultado de revisiones anteriores.
+
+Revalidación de la continuación automática posterior a la limpieza: C:
+3 683 209 216 bytes libres, main sigue en e4dc047 y no existen target ni dist.
+`whoami /priv` ejecutado fuera del sandbox no contiene SeManageVolumePrivilege;
+el token no tiene privilegios de mantenimiento de volúmenes. No se reintentó ReTrim
+ya denegado ni se desmontó el Dev Drive. La documentación de
+[CompactVirtualDisk](https://learn.microsoft.com/en-us/windows/win32/api/virtdisk/nf-virtdisk-compactvirtualdisk)
+no ofrece una compactación segura del D: conectado para escritura: contempla
+desconexión o conexión de solo lectura. No se usó una API alternativa para eludir
+el requisito ni se afirmó haber compactado. El bloqueo D1 persiste tras la limpieza;
+no hay proceso propio vivo del que esperar una liberación adicional.
+
+Tercera comprobación consecutiva: C: 3 538 571 264 bytes libres; main sigue en
+e4dc047e033e09ad02d2c086f4c2efc075c00694; target/dist ausentes; cero procesos
+cargo/rustc activos. El turno anterior revalidó D1 sin avanzar implementación; la
+limpieza del turno previo sí retiró artefactos, pero no levantó el mismo bloqueo.
+No se puede ejecutar el gate técnico de M2 ni su hook de commit; M3–M7 dependen de
+ese gate por el orden obligatorio. La limpieza propia y las comprobaciones sin
+compilar están agotadas; los datos ajenos se preservan. Se marca el objetivo como
+bloqueado, sin declarar éxito, hasta que cambie el espacio/privilegios disponibles.
+
+## M0: nuevas pruebas reales sin turno de modelo
+
+Evidencia exportada sin credenciales: `spikes/m0/ui-evidence.json` y
+`elicitation-cancel.json`; scripts de desarrollo adjuntos. Codex Windows 0.166.0
+nativo, CODEX_HOME temporal, read-only/on-request, sin actualizar Codex ni tocar su
+configuración real. Todas las TUI y panes propios de estas pruebas se cerraron;
+también se detuvo el servidor tmux privado de Linux.
+
+- MCP inicializado en una TUI real; `wt.exe` new-tab, split-pane y move-focus
+  devolvieron 0. Los hijos registraron WT_SESSION distintos. No se inspeccionó
+  visualmente el foco ni un panel de producto: es un probe de desarrollo.
+- El proceso heartbeat del MCP con fallback sin breakaway murió al cerrar Codex,
+  antes de su timeout; los dos procesos lanzados mediante WT siguieron escribiendo.
+  Se detuvieron con su marcador propio. No se promete supervivencia del runner
+  Rust en ese fallback: la degradación observada debe resolverse o exponerse en M4.
+- El cliente anunció elicitation form/url y mostró un formulario real solicitado
+  por el MCP. Esc produjo `result.action=cancel`; no se probó accept ni se inició
+  ningún workflow. M4 debe conservar la vía de elicitation y probar también accept.
+- Tras confiar hooks mediante el flujo normal `/hooks`, SessionEnd produjo tres
+  payloads con session_id coincidente con la TUI. SessionStart no se observó en
+  inicio/resume sin turno; UserPromptSubmit no se ensayó. No se elude hook trust.
+- CODEX_THREAD_ID/CODEX_SESSION_ID heredados correspondían al hilo exterior, no a
+  la nueva TUI. Al quitarlos eran null; tools/list solo llevaba progressToken.
+  No usarlos como asociación segura MCP→sesión. tools/call queda sin medir.
+- Codex Linux en tmux privado quedó en la selección de login; MCP no arrancó.
+
+Se aplicó la skill computer-use.
+Su guía `docs/guidance.md` dice: "Do not automate terminal applications such as
+Windows Terminal, Command Prompt, or Windows PowerShell." También prohíbe automatizar
+la UI de Codex. No se usó automatización GUI: las mediciones se hicieron mediante
+CLI/PTY. La inspección visual queda manual. Para contrastar hooks se consultó la
+skill openai-docs y
+la [documentación oficial de hooks](https://learn.chatgpt.com/docs/hooks);
+no se extrapoló documentación a pruebas no ejecutadas.
+
 ## M2 en curso: backend y runner
+
+**Actualización posterior a e4dc047 (trabajo aún sin cerrar):** CI WSL ejecutado sobre
+e4dc047 pasó lint, 88 pruebas y docs, pero **falló en licencias**: interprocess traía
+doctest-file y recvmsg bajo 0BSD, fuera de la lista permitida. Se ha escrito una
+sustitución por Tokio nativo y windows-acl (MIT), sin cambiar deny.toml. El comando
+directo `.tools/bin/cargo-deny.exe --locked check licenses` pasa con el lock nuevo.
+`cargo fmt --all` y `git diff --check` también pasan. Esto **no equivale a CI verde**.
+
+La primera prueba Windows del sustituto falló con `Windows ACL error 87`: GetSecurityInfo
+requiere SE_KERNEL_OBJECT para este pipe. Probe real sin compilar ni usar Codex:
+GetSecurityInfo tipo 1 => 87, tipo 6 => 0; SetSecurityInfo con DACL protegida => 0.
+Se corrigió a `ACL::from_object_handle`, todavía pendiente de compilar y probar.
+El pipe pide WRITE_DAC, comprueba que su DACL final solo concede al propietario y
+descarta cualquier conexión anterior a terminar de aplicar permisos. Linux usa 0600
+dentro de un directorio IPC 0700. No hay unsafe propio ni dependencia IPC 0BSD restante.
+
+**Espacio:** una compilación arrancada con 5 584 990 208 bytes libres consumió el margen
+y se detuvo al observar C: por debajo de 5 GB. `cargo clean` retiró 1.3 GiB; la liberación
+de D: no devolvió el espacio físico equivalente en C:, que aloja el disco virtual.
+La siguiente invocación de test se había lanzado al medir ya menos de 5 GB: fue un error
+de secuenciación; se cancelaron ese cargo y sus rustc. No se han lanzado más compilaciones.
+Se completó la compresión reversible de toolchains/caché Rust en C:, sin borrar datos.
+Lectura histórica durante la recuperación: 3 920 044 032 bytes. ReTrim ya había fallado por
+falta de privilegios administrativos incluso con escalación, sin insistir ni apagar WSL.
+
+Los dos E2E de M2 y su fixture ya están escritos como tests ignorados y exigen
+CODEX_WF_E2E=1 y CODEX_HOME dentro de CODEX_WF_E2E_ROOT. Aún **no están compilados ni
+ejecutados**: no se ha consumido cuota ni se ha afirmado su éxito. Autenticación Linux
+caducada sigue requiriendo login; no se modifica la configuración real de Codex.
+M3–M7 siguen pendientes detrás del gate técnico M2; no se han saltado los hitos ni
+presentado esas funcionalidades como implementadas.
 
 T1–T3: commits 47967af, 1827c01 y 9cefe72. CI nativo WSL pasa sobre 9cefe72:
 normalización de fixtures reales, stdin grande Unicode, cwd con espacios, cancelación y
@@ -20,12 +230,13 @@ detección de interrupción, reanudación sin otra llamada al backend y aviso de
 
 Decisión de entorno M2: `CREATE_BREAKAWAY_FROM_JOB` falló con acceso denegado dentro y fuera
 del sandbox. Se usa la alternativa de proceso desacoplado sin breakaway y un aviso persistente.
-La prueba de devolución rápida con runner aún activo pasa; supervivencia al cierre completo
-del anfitrión Windows queda como paso manual, sin prometerla. El sandbox también puede detener
+La prueba de devolución rápida con runner aún activo pasa; el probe posterior de MCP
+observó que un hijo con ese fallback muere al cerrar la TUI. El runner de producto
+no se ha medido en ese cierre, por lo que no se promete supervivencia. El sandbox también puede detener
 el lanzamiento de helpers compilados sin devolver error inmediato: la suite escalada terminó
 en segundos y pasó; el intento atascado se detuvo, sin contar su resultado como verde.
 
-Última medida de C: 5 468 299 264 bytes. Se mantiene el veto a nuevas compilaciones por debajo
+Medida histórica de C: 5 468 299 264 bytes. Se mantiene el veto a nuevas compilaciones por debajo
 de 5 GB y se limpiarán targets propios antes del siguiente hito. No se borran cachés ajenas.
 
 ## M1: implementación y gate cerrado

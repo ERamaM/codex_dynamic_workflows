@@ -10,7 +10,11 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 **Objetivo:** ejecutar workflows reales con `codex exec` desde `codex-wf run`, desacoplados y reanudables.
 
 Progreso: T1 normalizador (47967af), T2 backend (1827c01), T3 worktrees (9cefe72)
-verificados y comprometidos. T4 implementada y verificada en Windows; T5 y cierre pendientes.
+verificados y comprometidos. T4 (e4dc047) implementada y verificada en Windows;
+CI WSL pasó 88 tests y falló en licencias de interprocess. Sustitución por IPC nativo
+ya compilada: check, 88 tests y CI completo Windows pasan, sin relajar licencias.
+T5 compilada como E2E ignorados; ejecución autorizada Windows en curso. Faltan CI
+del cambio en WSL y cierre E2E; detalles vigentes en `verificacion-final.md`.
 Normalizador distingue mensaje final de `turn.completed`; no trata texto intermedio como éxito.
 No hubo 429 real en M0: el caso unitario está etiquetado como sintético, no como fixture capturada.
 
