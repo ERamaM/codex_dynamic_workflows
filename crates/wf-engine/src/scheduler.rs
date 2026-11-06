@@ -18,11 +18,7 @@ use wf_core::{
     AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSpec, Limits, RunEvent, agent_key,
 };
 
-pub trait EventSink: Send + Sync {
-    /// # Errors
-    /// Returns a persistence error; the scheduler must fail rather than lose events.
-    fn emit(&self, event: &RunEvent) -> Result<(), String>;
-}
+pub use wf_core::EventSink;
 
 #[derive(Debug, Default)]
 struct State {

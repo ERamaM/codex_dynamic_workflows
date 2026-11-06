@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codex-wf", "crates/wf-core", "crates/wf-engine", "xtask", "spikes/m0/mcp"]
+members = ["crates/codex-wf", "crates/wf-core", "crates/wf-engine", "crates/wf-store", "xtask", "spikes/m0/mcp"]
 
 [workspace.package]
 version = "0.0.0"
@@ -27,3 +27,12 @@ dbg_macro = "deny"
 lto = "thin"
 codegen-units = 1
 strip = true
+
+# Bound disk use on the Windows and WSL development volumes. Release is unchanged.
+[profile.dev]
+debug = 0
+incremental = false
+
+[profile.test]
+debug = 0
+incremental = false

@@ -7,7 +7,7 @@ mod limits;
 mod types;
 
 pub use backend::AgentBackend;
-pub use events::{RunEvent, RunStatus};
+pub use events::{EventSink, RunEvent, RunStatus};
 
 #[cfg(feature = "test-support")]
 pub mod fake;

@@ -1,0 +1,105 @@
+//! Persist scheduler observations and logical agent outcomes under one run lease.
+use crate::{Journal, JournalEntry, RunDir, RunLock, StoreError, append_event};
+use std::{collections::BTreeMap, sync::Mutex};
+use wf_core::{AgentEvent, EventSink, RunEvent};
+
+#[derive(Debug)]
+struct SinkState {
+    journal: Journal,
+    seq: u64,
+    tokens: BTreeMap<String, u64>,
+}
+
+#[derive(Debug)]
+pub struct RunSink {
+    dir: RunDir,
+    _lock: RunLock,
+    state: Mutex<SinkState>,
+}
+
+impl RunSink {
+    /// # Errors
+    /// Returns `AlreadyRunning`, corruption or filesystem errors before any runner writes.
+    pub fn acquire(dir: RunDir) -> Result<Self, StoreError> {
+        let lock = RunLock::acquire(&dir)?;
+        let journal = Journal::open(dir.journal_path())?;
+        let seq = journal
+            .read_all()?
+            .iter()
+            .filter_map(|entry| match entry {
+                JournalEntry::AgentStarted { seq, .. }
+                | JournalEntry::AgentFinished { seq, .. } => Some(*seq),
+                JournalEntry::ScriptRevision { .. } => None,
+            })
+            .max()
+            .unwrap_or(0);
+        Ok(Self {
+            dir,
+            _lock: lock,
+            state: Mutex::new(SinkState {
+                journal,
+                seq,
+                tokens: BTreeMap::new(),
+            }),
+        })
+    }
+
+    /// # Errors
+    /// Reports a poisoned lock or unsuccessful durable journal append.
+    pub fn record_revision(&self, revision: u32, sha256: String) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
+        state
+            .journal
+            .append(&JournalEntry::ScriptRevision { revision, sha256 })
+            .map_err(|error| error.to_string())
+    }
+
+    fn emit_locked(&self, state: &mut SinkState, event: &RunEvent) -> Result<(), StoreError> {
+        let next = state
+            .seq
+            .checked_add(1)
+            .ok_or_else(|| StoreError::Corrupt {
+                line: 0,
+                message: "journal sequence exhausted".into(),
+            })?;
+        match event {
+            RunEvent::AgentStarted { id, key, spec, .. } => {
+                state.journal.append(&JournalEntry::AgentStarted {
+                    seq: next,
+                    agent_id: id.clone(),
+                    key: key.clone(),
+                    sandbox: spec.sandbox,
+                    isolated: spec.isolation.is_some(),
+                })?;
+                state.seq = next;
+                state.tokens.insert(id.clone(), 0);
+            }
+            RunEvent::AgentUpdate {
+                id,
+                event: AgentEvent::Tokens { input, output },
+            } => {
+                let tokens = state.tokens.entry(id.clone()).or_default();
+                *tokens = tokens.saturating_add(input.saturating_add(*output));
+            }
+            RunEvent::AgentFinished { id, outcome } => {
+                state.journal.append(&JournalEntry::AgentFinished {
+                    seq: next,
+                    agent_id: id.clone(),
+                    outcome: outcome.clone(),
+                    tokens: state.tokens.remove(id).unwrap_or(0),
+                })?;
+                state.seq = next;
+            }
+            _ => {}
+        }
+        append_event(&self.dir, event)
+    }
+}
+
+impl EventSink for RunSink {
+    fn emit(&self, event: &RunEvent) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
+        self.emit_locked(&mut state, event)
+            .map_err(|error| error.to_string())
+    }
+}

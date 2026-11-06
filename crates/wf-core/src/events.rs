@@ -1,5 +1,11 @@
 //! Durable, terminal-independent workflow observations.
 use crate::{AgentEvent, AgentKey, AgentOutcome, AgentSpec};
+
+pub trait EventSink: Send + Sync {
+    /// # Errors
+    /// Returns a persistence error; callers must fail rather than lose events.
+    fn emit(&self, event: &RunEvent) -> Result<(), String>;
+}
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
