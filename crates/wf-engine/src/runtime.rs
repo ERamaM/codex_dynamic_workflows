@@ -10,7 +10,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Instant,
 };
-use wf_core::{AgentSpec, Limits, SandboxMode};
+use wf_core::{AgentSpec, Limits, RunStatus, SandboxMode};
 
 pub trait EngineHost: Send + Sync {
     fn start_agent(
@@ -26,6 +26,9 @@ pub trait EngineHost: Send + Sync {
     fn stopped(&self) -> bool {
         false
     }
+    fn failure(&self) -> Option<String> {
+        None
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -34,15 +37,6 @@ pub struct RunInput {
     pub args: Value,
     pub budget_total: Option<u64>,
     pub limits: Limits,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
-pub enum RunStatus {
-    Completed,
-    Failed { message: String },
-    Stopped,
-    Interrupted,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -126,6 +120,12 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
 /// Run a script without ambient process, filesystem or network capabilities.
 pub async fn run_workflow(input: RunInput, host: Arc<dyn EngineHost>) -> RunOutput {
     let result = execute(input, host.clone()).await;
+    if let Some(message) = host.failure() {
+        return RunOutput {
+            result: Value::Null,
+            status: RunStatus::Failed { message },
+        };
+    }
     if host.stopped() {
         return RunOutput {
             result: Value::Null,

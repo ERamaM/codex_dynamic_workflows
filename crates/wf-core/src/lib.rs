@@ -1,11 +1,16 @@
 //! Shared types and process-independent backend boundary.
 
 mod backend;
+mod events;
 mod key;
 mod limits;
 mod types;
 
 pub use backend::AgentBackend;
+pub use events::{RunEvent, RunStatus};
+
+#[cfg(feature = "test-support")]
+pub mod fake;
 pub use key::{AgentKey, agent_key};
 pub use limits::{Limits, default_concurrency};
 pub use types::{

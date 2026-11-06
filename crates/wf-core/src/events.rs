@@ -1,0 +1,55 @@
+//! Durable, terminal-independent workflow observations.
+use crate::{AgentEvent, AgentKey, AgentOutcome, AgentSpec};
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunStatus {
+    Completed,
+    Failed { message: String },
+    Stopped,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunEvent {
+    RunStarted {
+        run_id: String,
+        name: String,
+        phases: Vec<String>,
+    },
+    Phase {
+        title: String,
+    },
+    AgentStarted {
+        id: String,
+        key: AgentKey,
+        spec: AgentSpec,
+        attempt: u32,
+    },
+    AgentUpdate {
+        id: String,
+        event: AgentEvent,
+    },
+    AgentFinished {
+        id: String,
+        outcome: AgentOutcome,
+    },
+    Retry {
+        id: String,
+        attempt: u32,
+        reason: String,
+    },
+    Log {
+        message: String,
+    },
+    Limit {
+        message: String,
+    },
+    RunFinished {
+        status: RunStatus,
+        result: Option<Value>,
+    },
+}

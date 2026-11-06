@@ -10,7 +10,7 @@ publish.workspace = true
 workspace = true
 
 [features]
-test-support = []
+test-support = ["tokio/time", "tokio/macros"]
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

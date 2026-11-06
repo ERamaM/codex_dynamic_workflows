@@ -18,6 +18,10 @@ oxc_parser = "0.157"
 oxc_ast = "0.157"
 oxc_span = "0.157"
 rquickjs = { version = "0.14", features = ["futures"] }
+jsonschema = { version = "0.60", default-features = false }
+tokio = { version = "1", features = ["sync", "time", "macros"] }
+tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
-tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
+tokio = { version = "1", features = ["macros", "rt", "time", "sync", "test-util"] }
+wf-core = { path = "../wf-core", features = ["test-support"] }

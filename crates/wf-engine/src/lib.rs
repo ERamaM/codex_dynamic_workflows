@@ -3,10 +3,16 @@
 mod meta;
 pub use meta::{ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script};
 mod runtime;
-pub use runtime::{EngineHost, RunInput, RunOutput, RunStatus, run_workflow};
+pub use runtime::{EngineHost, RunInput, RunOutput, run_workflow};
+pub use wf_core::RunStatus;
+mod scheduler;
+pub use scheduler::{EventSink, Scheduler};
 
 #[cfg(test)]
 mod meta_tests;
 
 #[cfg(test)]
 mod runtime_tests;
+
+#[cfg(test)]
+mod scheduler_tests;
