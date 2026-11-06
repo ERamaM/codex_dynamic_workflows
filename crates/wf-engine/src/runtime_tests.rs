@@ -11,6 +11,7 @@ use wf_core::{AgentSpec, Limits};
 #[derive(Default)]
 struct Host {
     calls: Mutex<Vec<String>>,
+    logs: Mutex<Vec<String>>,
 }
 
 impl EngineHost for Host {
@@ -41,7 +42,9 @@ impl EngineHost for Host {
         })
     }
     fn phase(&self, _: &str) {}
-    fn log(&self, _: &str) {}
+    fn log(&self, message: &str) {
+        self.logs.lock().unwrap().push(message.into());
+    }
     fn spent(&self) -> u64 {
         7
     }
@@ -110,6 +113,30 @@ async fn list_above_4096_is_an_explicit_error() {
         let out = run(body).await;
         assert!(matches!(out.status, RunStatus::Failed{message} if message.contains("4096")));
     }
+}
+
+#[tokio::test]
+async fn caught_list_limit_still_appears_in_run_log() {
+    let host = Arc::new(Host::default());
+    let script=parse_script("export const meta={name:'limit',description:'Test'};try{await parallel(Array(4097).fill(()=>1));}catch{}return 'handled';").unwrap();
+    let out = run_workflow(
+        RunInput {
+            script,
+            args: Value::Null,
+            budget_total: None,
+            limits: Limits::default(),
+        },
+        host.clone(),
+    )
+    .await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert!(
+        host.logs
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|message| message.contains("4096"))
+    );
 }
 
 #[tokio::test]

@@ -3,12 +3,14 @@ const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
 const __phase = globalThis.__wfPhase;
 const __log = globalThis.__wfLog;
+const __limit = globalThis.__wfLimit;
 const args = JSON.parse(globalThis.__wfArgs);
 const __total = JSON.parse(globalThis.__wfBudget);
 delete globalThis.__wfAgent;
 delete globalThis.__wfSpent;
 delete globalThis.__wfPhase;
 delete globalThis.__wfLog;
+delete globalThis.__wfLimit;
 delete globalThis.__wfArgs;
 delete globalThis.__wfBudget;
 
@@ -28,7 +30,10 @@ const phase = title => __phase(String(title));
 const log = message => __log(String(message));
 const __listLimit = items => {
   if (!Array.isArray(items)) throw new TypeError('expected an array');
-  if (items.length > 4096) throw new RangeError('list exceeds 4096 items');
+  if (items.length > 4096) {
+    __limit('list exceeds 4096 items');
+    throw new RangeError('list exceeds 4096 items');
+  }
 };
 const parallel = async thunks => {
   __listLimit(thunks);

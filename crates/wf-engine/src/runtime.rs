@@ -106,6 +106,8 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
         globals.set("__wfSpent", Function::new(ctx.clone(), move || spent_host.spent()).map_err(convert)?).map_err(convert)?;
         let phase_host = host.clone();
         globals.set("__wfPhase", Function::new(ctx.clone(), move |title: String| phase_host.phase(&title)).map_err(convert)?).map_err(convert)?;
+        let limit_host=host.clone();
+        globals.set("__wfLimit",Function::new(ctx.clone(),move|message:String|limit_host.limit(&message)).map_err(convert)?).map_err(convert)?;
         globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| host.log(&message)).map_err(convert)?).map_err(convert)?;
         globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
         globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
