@@ -15,6 +15,7 @@ const CHECK: &[(&str, &[&str])] = &[
             "clippy",
             "--workspace",
             "--all-targets",
+            "--all-features",
             "--locked",
             "--",
             "-D",
@@ -24,7 +25,10 @@ const CHECK: &[(&str, &[&str])] = &[
 ];
 
 const CI_EXTRA: &[(&str, &[&str])] = &[
-    ("cargo", &["test", "--workspace", "--locked"]),
+    (
+        "cargo",
+        &["test", "--workspace", "--all-features", "--locked"],
+    ),
     (
         "cargo",
         &[

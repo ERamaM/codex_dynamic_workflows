@@ -1,0 +1,224 @@
+use crate::{ParsedLine, build_command, parse_event_line, process};
+use std::{
+    future::Future,
+    io::{self, Write},
+    path::PathBuf,
+    pin::Pin,
+    sync::atomic::{AtomicU64, Ordering},
+};
+use tokio::{
+    io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
+    sync::mpsc,
+};
+use tokio_util::sync::CancellationToken;
+use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec};
+
+#[derive(Debug, Clone)]
+pub struct CodexBackend {
+    pub program: PathBuf,
+    pub cwd: PathBuf,
+    pub run_dir: PathBuf,
+}
+
+static TRACE: AtomicU64 = AtomicU64::new(0);
+const MAX_LINE: usize = 8 * 1024 * 1024;
+const TAIL: usize = 64 * 1024;
+
+#[derive(Debug, Default)]
+struct Output {
+    final_text: Option<String>,
+    completed: bool,
+    failure: Option<(String, bool)>,
+}
+
+async fn stdout(
+    mut pipe: impl AsyncRead + Unpin,
+    mut raw: std::fs::File,
+    events: mpsc::Sender<AgentEvent>,
+) -> io::Result<Output> {
+    let mut output = Output::default();
+    let mut pending = Vec::new();
+    let mut buf = [0; 8192];
+    loop {
+        let n = pipe.read(&mut buf).await?;
+        if n == 0 {
+            break;
+        }
+        raw.write_all(&buf[..n])?;
+        for byte in &buf[..n] {
+            if *byte == b'\n' {
+                let line = String::from_utf8_lossy(&pending);
+                match parse_event_line(&line) {
+                    ParsedLine::Event(event) => {
+                        let _ = events.send(event).await;
+                    }
+                    ParsedLine::Final(text) => output.final_text = Some(text),
+                    ParsedLine::Completed { tokens } => {
+                        output.completed = true;
+                        let event = tokens.map_or_else(|| AgentEvent::Diagnostic { message: "Codex completed without token usage; budget cannot be measured for this agent".into() }, |(input,output)| AgentEvent::Tokens { input, output });
+                        let _ = events.send(event).await;
+                    }
+                    ParsedLine::Failure { reason, retryable } => {
+                        output.failure = Some((reason, retryable));
+                    }
+                    ParsedLine::Ignored(reason) => {
+                        let _ = events
+                            .send(AgentEvent::Diagnostic {
+                                message: format!("ignored Codex event: {reason:?}"),
+                            })
+                            .await;
+                    }
+                }
+                pending.clear();
+            } else {
+                if pending.len() >= MAX_LINE {
+                    return Err(io::Error::other(
+                        "Codex JSONL line exceeds the explicit 8 MiB limit; see raw trace",
+                    ));
+                }
+                pending.push(*byte);
+            }
+        }
+    }
+    if !pending.is_empty() {
+        return Err(io::Error::other(
+            "Codex ended with an incomplete JSONL line; see raw trace",
+        ));
+    }
+    Ok(output)
+}
+
+async fn stderr(mut pipe: impl AsyncRead + Unpin, mut raw: std::fs::File) -> io::Result<Vec<u8>> {
+    let mut tail = Vec::new();
+    let mut buf = [0; 8192];
+    loop {
+        let n = pipe.read(&mut buf).await?;
+        if n == 0 {
+            return Ok(tail);
+        }
+        raw.write_all(&buf[..n])?;
+        tail.extend_from_slice(&buf[..n]);
+        if tail.len() > TAIL {
+            tail.drain(..tail.len() - TAIL);
+        }
+    }
+}
+
+impl CodexBackend {
+    async fn execute(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Result<AgentOutcome, String> {
+        if cancel.is_cancelled() {
+            return Ok(AgentOutcome::Stopped);
+        }
+        let agents = self.run_dir.join("agents");
+        std::fs::create_dir_all(&agents).map_err(|e| e.to_string())?;
+        let id = spec
+            .agent_id
+            .clone()
+            .unwrap_or_else(|| format!("direct-{}", TRACE.fetch_add(1, Ordering::Relaxed)));
+        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+            return Err("invalid internal agent trace id".into());
+        }
+        let mut schema = spec
+            .schema
+            .as_ref()
+            .map(|value| -> Result<_, String> {
+                let mut file =
+                    tempfile::NamedTempFile::new_in(&agents).map_err(|e| e.to_string())?;
+                serde_json::to_writer(&mut file, value).map_err(|e| e.to_string())?;
+                file.flush().map_err(|e| e.to_string())?;
+                Ok(file)
+            })
+            .transpose()?;
+        let command = build_command(self, &spec, schema.as_mut().map(|s| s.path()));
+        let open = |extension: &str| {
+            std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(agents.join(format!("{id}.{extension}")))
+                .map_err(|e| e.to_string())
+        };
+        let raw = open("jsonl")?;
+        let errors = open("stderr")?;
+        let mut tree = process::spawn(&command)
+            .map_err(|e| format!("cannot launch Codex {}: {e}", self.program.display()))?;
+        let mut input = tree.child.stdin().take().ok_or("Codex stdin unavailable")?;
+        let out = tree
+            .child
+            .stdout()
+            .take()
+            .ok_or("Codex stdout unavailable")?;
+        let err = tree
+            .child
+            .stderr()
+            .take()
+            .ok_or("Codex stderr unavailable")?;
+        let writer = async move {
+            input.write_all(command.stdin.as_bytes()).await?;
+            input.shutdown().await
+        };
+        // Poll all pipes concurrently: a 1 MiB stdin must not deadlock a chatty child.
+        let operation = async {
+            tokio::try_join!(
+                writer,
+                stdout(out, raw, events),
+                stderr(err, errors),
+                tree.child.wait()
+            )
+        };
+        let result = tokio::select! {
+            biased;
+            () = cancel.cancelled() => None,
+            result = operation => Some(result),
+        };
+        match result {
+            None => {
+                Pin::from(tree.child.kill())
+                    .await
+                    .map_err(|e| format!("cannot stop Codex tree: {e}"))?;
+                tree.active = false;
+                Ok(AgentOutcome::Stopped)
+            }
+            Some(Err(error)) => Err(format!("Codex stream/process error: {error}")),
+            Some(Ok(((), output, errors, status))) => {
+                tree.active = false;
+                if let Some((reason, retryable)) = output.failure {
+                    return Ok(AgentOutcome::Failed { reason, retryable });
+                }
+                if !status.success() || !output.completed || output.final_text.is_none() {
+                    return Err(format!(
+                        "Codex exited {status} without successful final completion: {}",
+                        String::from_utf8_lossy(&errors)
+                    ));
+                }
+                Ok(AgentOutcome::Completed {
+                    text: output.final_text.unwrap_or_default(),
+                    value: None,
+                    worktree: None,
+                })
+            }
+        }
+    }
+}
+
+impl AgentBackend for CodexBackend {
+    fn run(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
+        Box::pin(async move {
+            Box::pin(self.execute(spec, events, cancel))
+                .await
+                .unwrap_or_else(|reason| AgentOutcome::Failed {
+                    reason,
+                    retryable: false,
+                })
+        })
+    }
+}

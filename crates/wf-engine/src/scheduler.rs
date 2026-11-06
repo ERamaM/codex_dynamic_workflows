@@ -415,6 +415,7 @@ impl Scheduler {
             })
             .transpose()?;
         let (id, key) = self.reserve(&mut spec)?;
+        spec.agent_id = Some(id.clone());
         let reused = {
             let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
             if let Some(policy) = reuse.as_mut() {

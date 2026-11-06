@@ -22,6 +22,9 @@ pub enum Isolation {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentSpec {
+    /// Internal trace identity; scripts cannot choose filesystem names.
+    #[serde(skip)]
+    pub agent_id: Option<String>,
     pub prompt: String,
     pub label: Option<String>,
     pub phase: Option<String>,
@@ -43,6 +46,7 @@ impl AgentSpec {
     #[must_use]
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
+            agent_id: None,
             prompt: prompt.into(),
             label: None,
             phase: None,
@@ -77,6 +81,7 @@ pub enum AgentEvent {
     Started { session_id: Option<String> },
     ToolCall { name: String, status: ToolStatus },
     Tokens { input: u64, output: u64 },
+    Diagnostic { message: String },
     Heartbeat,
 }
 
