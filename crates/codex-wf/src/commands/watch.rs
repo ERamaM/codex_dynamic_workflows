@@ -1,0 +1,174 @@
+use crate::{commands, control, runner};
+use std::{
+    path::{Path, PathBuf},
+    time::{Duration, SystemTime},
+};
+use wf_core::{ControlCommand, RunEvent, RunStatus};
+use wf_store::RunDir;
+use wf_tui::{App, EventReader, RunModel, terminal::Session};
+
+#[derive(Debug)]
+struct Entry {
+    id: String,
+    dir: RunDir,
+    reader: EventReader,
+    index: usize,
+    created: Option<SystemTime>,
+}
+#[derive(Debug)]
+pub struct WatchState {
+    pub app: App,
+    root: PathBuf,
+    only: Option<String>,
+    entries: Vec<Entry>,
+}
+impl WatchState {
+    /// # Errors
+    /// Reports invalid run selection, complete corrupt logs and filesystem failures.
+    pub fn open(root: &Path, only: Option<&str>) -> Result<Self, String> {
+        let mut state = Self {
+            app: App::new(vec![]),
+            root: root.into(),
+            only: only.map(str::to_owned),
+            entries: vec![],
+        };
+        state.poll()?;
+        Ok(state)
+    }
+    fn discover(&mut self) -> Result<(), String> {
+        let dirs = if let Some(id) = &self.only {
+            vec![commands::select_run(&self.root, Some(id))?]
+        } else {
+            commands::list_runs(&self.root)?
+        };
+        let mut models = vec![];
+        for dir in dirs {
+            let id = commands::run_id(&dir)?;
+            if self.entries.iter().any(|entry| entry.id == id) {
+                continue;
+            }
+            let mut model = RunModel {
+                run_id: id.clone(),
+                name: id.clone(),
+                ..RunModel::default()
+            };
+            let meta = dir.path().join("meta.json");
+            if meta.is_file() {
+                let meta: serde_json::Value = runner::read_json(&meta)?;
+                if let Some(name) = meta.get("name").and_then(serde_json::Value::as_str) {
+                    name.clone_into(&mut model.name);
+                }
+                if let Some(phases) = meta.get("phases").and_then(serde_json::Value::as_array) {
+                    model.phases = phases
+                        .iter()
+                        .filter_map(|p| p.get("title").and_then(serde_json::Value::as_str))
+                        .map(str::to_owned)
+                        .collect();
+                }
+            }
+            self.entries.push(Entry {
+                id,
+                reader: EventReader::open(dir.events_path()),
+                dir,
+                index: self.app.models.len() + models.len(),
+                created: None,
+            });
+            models.push(model);
+        }
+        self.app.extend_runs(models);
+        Ok(())
+    }
+    /// # Errors
+    /// Waits for missing/partial event files; rejects corrupt complete data and mismatched run ids.
+    pub fn poll(&mut self) -> Result<(), String> {
+        self.discover()?;
+        for entry in &mut self.entries {
+            let model = self
+                .app
+                .models
+                .get_mut(entry.index)
+                .ok_or("panel model missing")?;
+            for event in entry.reader.poll().map_err(|e| e.to_string())? {
+                if let RunEvent::RunStarted { run_id, .. } = &event
+                    && *run_id != entry.id
+                {
+                    return Err("event log run id does not match selected directory".into());
+                }
+                model.apply(&event);
+            }
+            if entry.created.is_none() {
+                entry.created = std::fs::metadata(entry.dir.events_path())
+                    .ok()
+                    .and_then(|m| m.created().ok());
+            }
+            let state = runner::status(&entry.dir)?;
+            let alive = matches!(state.status.as_str(), "running" | "paused");
+            model.paused = state.paused;
+            if alive {
+                model.started = true;
+            } else if model.terminal.is_none() {
+                model.terminal = match state.status.as_str() {
+                    "completed" => Some(RunStatus::Completed),
+                    "stopped" => Some(RunStatus::Stopped),
+                    "interrupted" => Some(RunStatus::Interrupted),
+                    "failed" => Some(RunStatus::Failed {
+                        message: "El runner informó un fallo; falta el evento final.".into(),
+                    }),
+                    _ => None,
+                };
+            }
+            let controls_ready = alive && model.terminal.is_none();
+            self.app.set_alive(&entry.id, controls_ready);
+        }
+        self.app.reconcile_selection();
+        Ok(())
+    }
+    /// # Errors
+    /// Sends only to the run captured by the input action, never a subsequently selected row.
+    pub async fn send(&mut self, command: &ControlCommand) -> Result<(), String> {
+        let id = self
+            .app
+            .command_run_id()
+            .ok_or("no control action selected")?;
+        let dir = self
+            .entries
+            .iter()
+            .find(|e| e.id == id)
+            .ok_or("selected execution disappeared")?
+            .dir
+            .clone();
+        control::send(&dir, command).await?;
+        Ok(())
+    }
+    fn elapsed(&self) -> Option<Duration> {
+        let id = self.app.selected_run_id()?;
+        SystemTime::now()
+            .duration_since(self.entries.iter().find(|e| e.id == id)?.created?)
+            .ok()
+    }
+}
+/// Follow persistent state and send explicitly requested control messages.
+/// # Errors
+/// Reports terminal and state failures; dropping the panel never stops the runner.
+pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
+    let mut watch = WatchState::open(root, only)?;
+    let mut session = Session::enter().map_err(|e| e.to_string())?;
+    while !watch.app.quit {
+        watch.poll()?;
+        let (width, height) = session.viewport().map_err(|e| e.to_string())?;
+        watch.app.set_viewport(width, height);
+        let mut state = watch.app.render_state();
+        state.elapsed = watch.elapsed();
+        state.monochrome = std::env::var_os("NO_COLOR").is_some();
+        session.draw(&state).map_err(|e| e.to_string())?;
+        if let Some(key) = session
+            .next_key(Duration::from_millis(100))
+            .map_err(|e| e.to_string())?
+            && let Some(command) = watch.app.handle_key(key)
+            && let Err(error) = watch.send(&command).await
+        {
+            watch.app.notice = Some(error);
+        }
+    }
+    session.finish().map_err(|e| e.to_string())
+}

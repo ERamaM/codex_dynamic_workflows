@@ -35,6 +35,32 @@ pub enum AgentFilter {
 }
 impl AgentFilter {
     #[must_use]
+    pub const fn next(self) -> Self {
+        match self {
+            Self::All => Self::Running,
+            Self::Running => Self::Completed,
+            Self::Completed => Self::Failed,
+            Self::Failed => Self::Stopped,
+            Self::Stopped => Self::All,
+        }
+    }
+    #[must_use]
+    pub fn matches_run(self, model: &RunModel, alive: bool) -> bool {
+        use wf_core::RunStatus;
+        match self {
+            Self::All => true,
+            Self::Running => model.terminal.is_none() && (!model.started || alive),
+            Self::Completed => matches!(model.terminal, Some(RunStatus::Completed)),
+            Self::Failed => {
+                matches!(
+                    model.terminal,
+                    Some(RunStatus::Failed { .. } | RunStatus::Interrupted)
+                ) || (model.started && model.terminal.is_none() && !alive)
+            }
+            Self::Stopped => matches!(model.terminal, Some(RunStatus::Stopped)),
+        }
+    }
+    #[must_use]
     pub fn matches(self, agent: &AgentModel) -> bool {
         match self {
             Self::All => true,
@@ -68,10 +94,11 @@ pub struct RenderState<'a> {
     pub run: usize,
     pub selected: usize,
     pub filter: AgentFilter,
-    pub scroll: u16,
+    pub scroll: usize,
     pub expanded: bool,
     pub alive: Vec<bool>,
     pub dialog: Dialog,
+    pub confirm_target: Option<&'a str>,
     pub notice: Option<&'a str>,
     pub monochrome: bool,
     pub elapsed: Option<Duration>,
@@ -89,6 +116,7 @@ impl<'a> RenderState<'a> {
             expanded: false,
             alive: Vec::new(),
             dialog: Dialog::None,
+            confirm_target: None,
             notice: None,
             monochrome: false,
             elapsed: None,
@@ -98,7 +126,26 @@ impl<'a> RenderState<'a> {
 impl RenderState<'_> {
     #[must_use]
     pub fn read_only(&self) -> bool {
+        if matches!(self.view, View::Runs) && self.models.len() > 1 {
+            return !self
+                .run_indices()
+                .get(self.selected)
+                .and_then(|index| self.alive.get(*index))
+                .copied()
+                .unwrap_or(false);
+        }
         !self.alive.get(self.run).copied().unwrap_or(false)
+    }
+    pub(crate) fn run_indices(&self) -> Vec<usize> {
+        self.models
+            .iter()
+            .enumerate()
+            .filter(|(index, model)| {
+                self.filter
+                    .matches_run(model, self.alive.get(*index).copied().unwrap_or(false))
+            })
+            .map(|(index, _)| index)
+            .collect()
     }
     pub(crate) fn tag(&self, index: usize, model: &RunModel) -> (&'static str, Color) {
         if model.started
@@ -110,6 +157,14 @@ impl RenderState<'_> {
             theme::run_tag(model)
         }
     }
+}
+pub(crate) fn detail_scroll_limit(
+    agent: &AgentModel,
+    expanded: bool,
+    width: u16,
+    height: u16,
+) -> usize {
+    detail::max_scroll(agent, expanded, width, height)
 }
 pub(crate) fn list(
     frame: &mut Frame<'_>,
@@ -169,7 +224,16 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
 }
 fn footer(state: &RenderState<'_>, view: &View, width: u16) -> String {
     if state.dialog == Dialog::ConfirmStop {
-        return "¿Parar ejecución? y confirma · n/Esc cancela".into();
+        if width < 60 {
+            return "¿Parar? y/n · q salir".into();
+        }
+        let name = state
+            .models
+            .iter()
+            .find(|m| Some(m.run_id.as_str()) == state.confirm_target)
+            .map_or("esta ejecución", |m| m.name.as_str());
+        let name = theme::line(name).chars().take(30).collect::<String>();
+        return format!("¿Parar {name}?\ny confirma · n/Esc cancela · q cerrar panel");
     }
     if let Some(notice) = state.notice {
         return theme::line(notice);
@@ -210,7 +274,9 @@ pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {
         let heading = if matches!(effective, View::Runs) {
             vec![
                 Line::raw(format!("Ejecuciones ({})", state.models.len())),
-                Line::raw(if state.read_only() {
+                Line::raw(if state.run_indices().is_empty() {
+                    "Sin coincidencias"
+                } else if state.read_only() {
                     "Seleccionada: solo lectura"
                 } else {
                     "Seleccionada: controles activos"

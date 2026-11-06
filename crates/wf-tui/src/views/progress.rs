@@ -50,7 +50,7 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
                 .agent_order
                 .iter()
                 .filter_map(|id| model.agents.get(id))
-                .filter(|a| a.phase == *phase)
+                .filter(|a| a.phase == *phase && state.filter.matches(a))
             {
                 let mut line = theme::agent_line(agent, state.monochrome);
                 line.spans.insert(0, Span::raw("  "));
@@ -64,7 +64,11 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
         layout[0],
         items,
         state.selected,
-        "Fases".into(),
+        if state.filter == super::AgentFilter::All {
+            "Fases".into()
+        } else {
+            format!("Fases · {}", state.filter.label())
+        },
         state.monochrome,
     );
     if log_height > 0 {

@@ -34,6 +34,9 @@ pub enum Command {
         run_id: Option<String>,
     },
     List,
+    Watch {
+        run_id: Option<String>,
+    },
     Stop {
         run_id: Option<String>,
     },
@@ -102,6 +105,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 );
             }
         }
+        Command::Watch { run_id } => commands::watch::run(&root, run_id.as_deref()).await?,
         Command::Status { run_id } => {
             let dir = commands::select_run(&root, run_id.as_deref())?;
             println!(

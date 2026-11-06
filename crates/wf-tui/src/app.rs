@@ -1,0 +1,366 @@
+use crate::{
+    AgentFilter, AgentModel, AgentState, Dialog, RenderState, RunModel, View,
+    input::{self, Action},
+};
+use crossterm::event::KeyEvent;
+use wf_core::ControlCommand;
+
+#[derive(Debug)]
+pub struct App {
+    pub models: Vec<RunModel>,
+    pub view: View,
+    pub selected: usize,
+    pub filter: AgentFilter,
+    pub scroll: usize,
+    pub expanded: bool,
+    pub dialog: Dialog,
+    pub quit: bool,
+    pub notice: Option<String>,
+    run: usize,
+    alive: Vec<bool>,
+    history: Vec<(View, usize)>,
+    confirm_target: Option<String>,
+    command_target: Option<String>,
+    scroll_limit: Option<usize>,
+}
+impl App {
+    #[must_use]
+    pub fn new(models: Vec<RunModel>) -> Self {
+        let view = if models.len() == 1 {
+            View::Progress
+        } else {
+            View::Runs
+        };
+        let alive = vec![false; models.len()];
+        Self {
+            models,
+            view,
+            selected: 0,
+            filter: AgentFilter::All,
+            scroll: 0,
+            expanded: false,
+            dialog: Dialog::None,
+            quit: false,
+            notice: None,
+            run: 0,
+            alive,
+            history: vec![],
+            confirm_target: None,
+            command_target: None,
+            scroll_limit: None,
+        }
+    }
+    pub fn extend_runs(&mut self, models: Vec<RunModel>) {
+        let empty = self.models.is_empty();
+        self.models.extend(models);
+        self.alive.resize(self.models.len(), false);
+        if empty && self.models.len() == 1 {
+            self.view = View::Progress;
+        }
+    }
+    pub fn set_alive(&mut self, id: &str, alive: bool) {
+        if let Some(index) = self.models.iter().position(|model| model.run_id == id) {
+            self.alive[index] = alive;
+        }
+    }
+    fn run_indices(&self) -> Vec<usize> {
+        self.models
+            .iter()
+            .enumerate()
+            .filter(|(index, model)| {
+                self.filter
+                    .matches_run(model, self.alive.get(*index).copied().unwrap_or(false))
+            })
+            .map(|(index, _)| index)
+            .collect()
+    }
+    fn selected_run_index(&self) -> Option<usize> {
+        if matches!(self.view, View::Runs) {
+            self.run_indices().get(self.selected).copied()
+        } else {
+            self.models.get(self.run).map(|_| self.run)
+        }
+    }
+    #[must_use]
+    pub fn selected_run_id(&self) -> Option<&str> {
+        self.selected_run_index()
+            .and_then(|i| self.models.get(i))
+            .map(|m| m.run_id.as_str())
+    }
+    #[must_use]
+    pub fn read_only(&self) -> bool {
+        !self
+            .selected_run_index()
+            .and_then(|i| self.alive.get(i))
+            .copied()
+            .unwrap_or(false)
+    }
+    #[must_use]
+    pub fn command_run_id(&self) -> Option<&str> {
+        self.command_target.as_deref()
+    }
+    fn model(&self) -> Option<&RunModel> {
+        self.selected_run_index().and_then(|i| self.models.get(i))
+    }
+    #[must_use]
+    pub fn visible_agent_ids(&self) -> Vec<String> {
+        let Some(model) = self.model() else {
+            return vec![];
+        };
+        let View::Agents { phase } = &self.view else {
+            return vec![];
+        };
+        model
+            .agent_order
+            .iter()
+            .filter(|id| {
+                model
+                    .agents
+                    .get(*id)
+                    .is_some_and(|a| a.phase == *phase && self.filter.matches(a))
+            })
+            .cloned()
+            .collect()
+    }
+    fn selected_agent(&self) -> Option<&AgentModel> {
+        let id = match &self.view {
+            View::Detail { agent } => Some(agent.clone()),
+            View::Agents { .. } => self.visible_agent_ids().get(self.selected).cloned(),
+            _ => None,
+        }?;
+        self.model()?.agents.get(&id)
+    }
+    fn writable(&mut self) -> bool {
+        if self.read_only() {
+            self.notice = Some("Solo lectura: no hay un runner activo para esta ejecución.".into());
+            false
+        } else {
+            true
+        }
+    }
+    fn move_selection(&mut self, down: bool) {
+        let count = match &self.view {
+            View::Runs => self.run_indices().len(),
+            View::Progress => self.model().map_or(0, |m| m.phases.len()),
+            View::Agents { .. } => self.visible_agent_ids().len(),
+            View::Detail { .. } => {
+                self.scroll_by(down);
+                return;
+            }
+        };
+        self.selected = if down {
+            self.selected.saturating_add(1).min(count.saturating_sub(1))
+        } else {
+            self.selected.saturating_sub(1)
+        };
+    }
+    pub fn reconcile_selection(&mut self) {
+        let count = match &self.view {
+            View::Runs => self.run_indices().len(),
+            View::Progress => self.model().map_or(0, |m| m.phases.len()),
+            View::Agents { .. } => self.visible_agent_ids().len(),
+            View::Detail { .. } => return,
+        };
+        self.selected = self.selected.min(count.saturating_sub(1));
+    }
+    pub fn set_viewport(&mut self, width: u16, height: u16) {
+        self.scroll_limit = if matches!(self.view, View::Detail { .. }) {
+            self.selected_agent()
+                .map(|agent| crate::views::detail_scroll_limit(agent, self.expanded, width, height))
+        } else {
+            None
+        };
+        if let Some(limit) = self.scroll_limit {
+            self.scroll = self.scroll.min(limit);
+        }
+    }
+    fn scroll_by(&mut self, down: bool) {
+        self.scroll = if down {
+            self.scroll
+                .saturating_add(1)
+                .min(self.scroll_limit.unwrap_or(usize::MAX))
+        } else {
+            self.scroll.saturating_sub(1)
+        };
+    }
+    fn enter(&mut self) {
+        let next = match &self.view {
+            View::Runs => {
+                let Some(index) = self.run_indices().get(self.selected).copied() else {
+                    return;
+                };
+                self.run = index;
+                View::Progress
+            }
+            View::Progress => {
+                let Some(phase) = self
+                    .model()
+                    .and_then(|m| m.phases.get(self.selected))
+                    .cloned()
+                else {
+                    return;
+                };
+                View::Agents { phase }
+            }
+            View::Agents { .. } => {
+                let Some(agent) = self.visible_agent_ids().get(self.selected).cloned() else {
+                    return;
+                };
+                View::Detail { agent }
+            }
+            View::Detail { .. } => {
+                self.expanded = !self.expanded;
+                self.scroll = 0;
+                return;
+            }
+        };
+        self.history.push((self.view.clone(), self.selected));
+        self.view = next;
+        self.selected = 0;
+        self.scroll = 0;
+        self.expanded = false;
+    }
+    fn back(&mut self) {
+        if let Some((view, selected)) = self.history.pop() {
+            self.view = view;
+            self.selected = selected;
+        } else {
+            self.view = if self.models.len() > 1 {
+                View::Runs
+            } else {
+                View::Progress
+            };
+            self.selected = 0;
+        }
+        self.scroll = 0;
+        self.expanded = false;
+    }
+    fn stop(&mut self) -> Option<ControlCommand> {
+        if !self.writable() {
+            return None;
+        }
+        if matches!(self.view, View::Agents { .. } | View::Detail { .. }) {
+            if let Some(agent) = self.selected_agent()
+                && matches!(agent.state, AgentState::Running | AgentState::Queued)
+            {
+                return Some(ControlCommand::StopAgent {
+                    id: agent.id.clone(),
+                });
+            }
+            self.notice = Some("El agente no está activo.".into());
+        } else {
+            self.confirm_target = self.selected_run_id().map(str::to_owned);
+            self.dialog = Dialog::ConfirmStop;
+        }
+        None
+    }
+    fn restart(&mut self) -> Option<ControlCommand> {
+        if !self.writable() {
+            return None;
+        }
+        if let Some(agent) = self.selected_agent()
+            && agent.state == AgentState::Running
+        {
+            return Some(ControlCommand::RestartAgent {
+                id: agent.id.clone(),
+            });
+        }
+        self.notice = Some("Selecciona un agente activo para reiniciarlo.".into());
+        None
+    }
+    /// Translate input without terminal, filesystem, process or network access.
+    pub fn handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
+        let action = input::action(key)?;
+        self.notice = None;
+        self.command_target = None;
+        if action == Action::Quit {
+            self.quit = true;
+            self.dialog = Dialog::None;
+            self.confirm_target = None;
+            return None;
+        }
+        if self.dialog == Dialog::ConfirmStop {
+            return self.answer_confirmation(action);
+        }
+        let command = self.apply_action(action);
+        if command.is_some() {
+            self.command_target = self.selected_run_id().map(str::to_owned);
+        }
+        command
+    }
+    fn answer_confirmation(&mut self, action: Action) -> Option<ControlCommand> {
+        match action {
+            Action::Confirm => {
+                self.dialog = Dialog::None;
+                if let Some(id) = self.confirm_target.take()
+                    && self.models.iter().enumerate().any(|(index, model)| {
+                        model.run_id == id
+                            && model.terminal.is_none()
+                            && self.alive.get(index) == Some(&true)
+                    })
+                {
+                    self.command_target = Some(id);
+                    return Some(ControlCommand::Stop);
+                }
+                self.notice = Some("La ejecución ya no tiene un runner activo.".into());
+            }
+            Action::Cancel | Action::Back => {
+                self.dialog = Dialog::None;
+                self.confirm_target = None;
+            }
+            _ => {}
+        }
+        None
+    }
+    fn apply_action(&mut self, action: Action) -> Option<ControlCommand> {
+        match action {
+            Action::Up => self.move_selection(false),
+            Action::Down => self.move_selection(true),
+            Action::ScrollUp if matches!(self.view, View::Detail { .. }) => {
+                self.scroll_by(false);
+            }
+            Action::ScrollDown if matches!(self.view, View::Detail { .. }) => {
+                self.scroll_by(true);
+            }
+            Action::Enter => self.enter(),
+            Action::Back => self.back(),
+            Action::Filter => {
+                if matches!(self.view, View::Detail { .. }) {
+                    self.back();
+                }
+                self.filter = self.filter.next();
+                self.selected = 0;
+            }
+            Action::Pause => {
+                if self.writable() {
+                    return Some(if self.model().is_some_and(|m| m.paused) {
+                        ControlCommand::Continue
+                    } else {
+                        ControlCommand::Pause
+                    });
+                }
+            }
+            Action::Stop => return self.stop(),
+            Action::Restart => return self.restart(),
+            Action::Save => {
+                self.notice = Some("Guardar workflows no está disponible todavía.".into());
+            }
+            _ => {}
+        }
+        None
+    }
+    #[must_use]
+    pub fn render_state(&self) -> RenderState<'_> {
+        let mut state = RenderState::new(&self.models, &self.view);
+        state.run = self.selected_run_index().unwrap_or(0);
+        state.selected = self.selected;
+        state.filter = self.filter;
+        state.scroll = self.scroll;
+        state.expanded = self.expanded;
+        state.alive.clone_from(&self.alive);
+        state.dialog = self.dialog;
+        state.confirm_target = self.confirm_target.as_deref();
+        state.notice = self.notice.as_deref();
+        state
+    }
+}

@@ -16,7 +16,13 @@ en rojo y corrigió una fase fantasma cuando el agente declara su propia fase.
 T2 implementada: cuatro vistas, ocho snapshots revisados a 60/120 columnas y nueve
 tests de render, incluyendo 20x5/resize, Unicode, monocromo, uso desconocido, ausencia
 de runner y escape de controles de terminal. Regresiones rojas/verdes para la barra
-de teclas cortada a 60 columnas y la fase con agentes activos. T3 pendiente.
+de teclas cortada a 60 columnas y la fase con agentes activos.
+T3 implementada: watch incremental, navegación, filtros, controles IPC y restauración
+de terminal. 13 tests de teclado, 11 de render y 8 de watch pasan en Windows;
+check, tests del workspace y CI completo pasan. CI WSL pendiente de sincronización.
+La confirmación queda ligada al runId original, incluso si cambia la selección.
+El detalle expandido permite más de 65.535 filas y limita el scroll al contenido.
+Ratatui 0.30.2 sustituye 0.29 para eliminar paste sin relajar cargo-deny.
 M2 tiene CI Windows/WSL verde; sus E2E Linux requieren login (D2), excepción humana
 documentada en `verificacion-final.md` para continuar sin saltar un gate técnico.
 

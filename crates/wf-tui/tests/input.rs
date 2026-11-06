@@ -1,0 +1,257 @@
+#![allow(clippy::unwrap_used)] // Test assertions only.
+use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
+use wf_core::{AgentKey, AgentSpec, ControlCommand, RunEvent};
+use wf_tui::{AgentFilter, App, Dialog, RunModel, View};
+
+fn app() -> App {
+    let mut model = RunModel::default();
+    model.apply(&RunEvent::RunStarted {
+        run_id: "run-test".into(),
+        name: "test".into(),
+        phases: vec!["Review".into()],
+    });
+    for id in ["agent-1", "agent-2"] {
+        let mut spec = AgentSpec::new(id);
+        spec.phase = Some("Review".into());
+        model.apply(&RunEvent::AgentStarted {
+            id: id.into(),
+            key: AgentKey(id.into()),
+            spec,
+            attempt: 1,
+        });
+    }
+    model.apply(&RunEvent::AgentFinished {
+        id: "agent-2".into(),
+        outcome: wf_core::AgentOutcome::Failed {
+            reason: "test failure".into(),
+            retryable: false,
+        },
+    });
+    App::new(vec![model])
+}
+fn key(code: KeyCode) -> KeyEvent {
+    KeyEvent::new(code, KeyModifiers::NONE)
+}
+fn press(app: &mut App, ch: char) -> Option<ControlCommand> {
+    app.handle_key(key(KeyCode::Char(ch)))
+}
+
+#[test]
+fn navigation_moves_between_levels() {
+    let mut app = app();
+    assert_eq!(app.view, View::Progress);
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.view,
+        View::Agents {
+            phase: "Review".into()
+        }
+    );
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.view,
+        View::Detail {
+            agent: "agent-1".into()
+        }
+    );
+    app.handle_key(key(KeyCode::Esc));
+    assert!(matches!(app.view, View::Agents { .. }));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.view, View::Progress);
+    let mut second = app.models[0].clone();
+    second.run_id = "run-second".into();
+    let mut app = App::new(vec![app.models[0].clone(), second]);
+    assert_eq!(app.view, View::Runs);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.selected_run_id(), Some("run-second"));
+    app.handle_key(key(KeyCode::Right));
+    assert_eq!(app.view, View::Progress);
+}
+#[test]
+fn filter_cycles_statuses() {
+    let mut app = app();
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    for filter in [
+        AgentFilter::Running,
+        AgentFilter::Completed,
+        AgentFilter::Failed,
+        AgentFilter::Stopped,
+        AgentFilter::All,
+    ] {
+        press(&mut app, 'f');
+        assert_eq!(app.filter, filter);
+        if filter == AgentFilter::Running {
+            assert_eq!(app.visible_agent_ids(), vec!["agent-1"]);
+        }
+        if filter == AgentFilter::Failed {
+            assert_eq!(app.visible_agent_ids(), vec!["agent-2"]);
+        }
+    }
+}
+#[test]
+fn p_toggles_pause_command() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    assert_eq!(press(&mut app, 'p'), Some(ControlCommand::Pause));
+    app.models[0].apply(&RunEvent::Paused { paused: true });
+    assert_eq!(press(&mut app, 'p'), Some(ControlCommand::Continue));
+}
+#[test]
+fn r_restarts_selected_active_agent() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    assert_eq!(
+        press(&mut app, 'r'),
+        Some(ControlCommand::RestartAgent {
+            id: "agent-1".into()
+        })
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(press(&mut app, 'r'), None);
+}
+#[test]
+fn x_on_run_requires_confirmation() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    assert_eq!(press(&mut app, 'x'), None);
+    assert_eq!(app.dialog, Dialog::ConfirmStop);
+    assert_eq!(press(&mut app, 'p'), None);
+    assert_eq!(press(&mut app, 'n'), None);
+    assert_eq!(app.dialog, Dialog::None);
+    press(&mut app, 'x');
+    assert_eq!(press(&mut app, 'y'), Some(ControlCommand::Stop));
+}
+#[test]
+fn x_on_agent_needs_no_confirmation() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    assert_eq!(
+        press(&mut app, 'x'),
+        Some(ControlCommand::StopAgent {
+            id: "agent-1".into()
+        })
+    );
+    assert_eq!(app.dialog, Dialog::None);
+}
+#[test]
+fn read_only_when_runner_dead_sends_no_commands() {
+    let mut app = app();
+    for ch in ['p', 'r', 'x', 'y'] {
+        assert_eq!(press(&mut app, ch), None);
+    }
+    assert_eq!(app.dialog, Dialog::None);
+    app.set_alive("run-test", true);
+    press(&mut app, 'x');
+    app.set_alive("run-test", false);
+    assert_eq!(press(&mut app, 'y'), None);
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    assert_eq!(press(&mut app, 'x'), None);
+}
+#[test]
+fn q_and_control_c_close_only_the_panel() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    press(&mut app, 'x');
+    assert_eq!(press(&mut app, 'q'), None);
+    assert!(app.quit);
+    assert_eq!(app.models[0].terminal, None);
+    let mut other = self::app();
+    assert_eq!(
+        other.handle_key(KeyEvent::new(KeyCode::Char('c'), KeyModifiers::CONTROL)),
+        None
+    );
+    assert!(other.quit);
+}
+#[test]
+fn detail_expands_and_scrolls_and_save_is_explicitly_unavailable() {
+    let mut app = app();
+    app.view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    app.handle_key(key(KeyCode::Enter));
+    assert!(app.expanded);
+    press(&mut app, 'j');
+    assert_eq!(app.scroll, 1);
+    press(&mut app, 'k');
+    assert_eq!(app.scroll, 0);
+    assert_eq!(press(&mut app, 's'), None);
+    assert!(
+        app.notice
+            .as_deref()
+            .unwrap()
+            .contains("no está disponible")
+    );
+}
+#[test]
+fn release_and_repeat_do_not_duplicate_control_actions() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    let mut event = key(KeyCode::Char('p'));
+    event.kind = KeyEventKind::Release;
+    assert_eq!(app.handle_key(event), None);
+    event.kind = KeyEventKind::Repeat;
+    assert_eq!(app.handle_key(event), None);
+}
+
+#[test]
+fn confirmation_stays_bound_to_the_original_run() {
+    let mut original = app();
+    let mut second = original.models[0].clone();
+    second.run_id = "run-second".into();
+    original.extend_runs(vec![second]);
+    original.view = View::Runs;
+    original.set_alive("run-test", true);
+    original.set_alive("run-second", true);
+    press(&mut original, 'x');
+    original.selected = 1;
+    assert_eq!(press(&mut original, 'y'), Some(ControlCommand::Stop));
+    assert_eq!(original.command_run_id(), Some("run-test"));
+}
+
+#[test]
+fn detail_scroll_stops_at_the_end_and_moves_back_immediately() {
+    let mut app = app();
+    app.models[0].agents.get_mut("agent-1").unwrap().spec.prompt = "line\n".repeat(100);
+    app.view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    app.expanded = true;
+    app.set_viewport(60, 10);
+    for _ in 0..200 {
+        press(&mut app, 'j');
+    }
+    let end = app.scroll;
+    assert!(end > 0 && end < 200);
+    press(&mut app, 'k');
+    assert_eq!(app.scroll, end - 1);
+}
+#[test]
+fn run_filters_keep_commands_bound_to_the_visible_selection() {
+    let mut app = app();
+    let mut done = app.models[0].clone();
+    done.run_id = "run-done".into();
+    done.apply(&RunEvent::RunFinished {
+        status: wf_core::RunStatus::Completed,
+        result: None,
+    });
+    app.extend_runs(vec![done]);
+    app.view = View::Runs;
+    app.set_alive("run-test", true);
+    press(&mut app, 'f');
+    assert_eq!(app.selected_run_id(), Some("run-test"));
+    assert_eq!(press(&mut app, 'p'), Some(ControlCommand::Pause));
+    assert_eq!(app.command_run_id(), Some("run-test"));
+    press(&mut app, 'f');
+    assert_eq!(app.selected_run_id(), Some("run-done"));
+    assert_eq!(press(&mut app, 'p'), None);
+}

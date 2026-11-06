@@ -245,3 +245,47 @@ fn key_bar_keeps_controls_visible_at_sixty_columns() {
         }
     }
 }
+
+#[test]
+fn expanded_detail_can_scroll_beyond_sixteen_bit_rows() {
+    let mut models = fixture();
+    models[0].agents.get_mut("agent-1").unwrap().spec.prompt = "line\n".repeat(70_000) + "THE_END";
+    let view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    let mut state = RenderState::new(&models, &view);
+    state.expanded = true;
+    state.scroll = 70_004;
+    let mut terminal = Terminal::new(TestBackend::new(60, 20)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(text.contains("THE_END"));
+}
+
+#[test]
+fn same_terminal_resizes_repeatedly_without_losing_controls() {
+    let models = fixture();
+    let view = View::Progress;
+    let state = RenderState::new(&models, &view);
+    let mut terminal = Terminal::new(TestBackend::new(20, 5)).unwrap();
+    for (width, height) in [(60, 20), (0, 0), (120, 32), (20, 5), (60, 20)] {
+        terminal.backend_mut().resize(width, height);
+        terminal.draw(|frame| render(frame, &state)).unwrap();
+        if width >= 60 {
+            let text = terminal
+                .backend()
+                .buffer()
+                .content
+                .iter()
+                .map(ratatui::buffer::Cell::symbol)
+                .collect::<String>();
+            assert!(text.contains("q cerrar panel"));
+        }
+    }
+}

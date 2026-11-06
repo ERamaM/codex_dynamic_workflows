@@ -21,7 +21,36 @@ agentes activos; ambos se fijaron con regresiones rojas/verdes. Los avisos y pre
 indican si muestran solo los últimos elementos o requieren expandir. No se modifica
 el contenido guardado. Nuevas licencias comprobadas con cargo-deny: pasan.
 Check y tests de workspace pasan con actualización de snapshots desactivada.
-Todavía falta watch/controles; no se declara M3 cerrado ni aceptación visual nativa.
+T3 implementada: `codex-wf watch [runId]`, navegación, filtros, pausa/continuación,
+parada individual, reinicio, confirmación de parada global y salida que solo cierra
+el panel. La confirmación y el envío IPC conservan el runId capturado por la acción.
+Sin lease vivo o después del evento final no se envían controles. Restauración de
+raw mode/cursor/pantalla al salir o fallar; salida capturada rechazada antes de raw.
+13 tests de teclado y 8 de watch pasan; render ampliado a 11 tests, incluyendo
+resize en la misma terminal y scroll de más de 65.535 filas. Los fallos de API,
+confirmación, scroll y estado terminal tuvieron regresiones rojas antes de corregir.
+La prueba IPC con dos agentes falsos verifica que parar uno deja al otro activo y
+que reiniciarlo produce una tercera petición real al FakeBackend, sin red/procesos.
+
+PTY Windows con procesos auxiliares locales, sin cuota Codex: run
+`run-1794000493136-27ee904752e2425da35956ff5a47e082` en `.test-homes/m3-pty`.
+Pausa confirmada en state.json; q restauró terminal y el runner siguió pausado;
+al reabrir reconstruyó ambos agentes. Reinicio produjo Retry; parada global
+confirmada produjo dos AgentFinished stopped y RunFinished stopped. Estado final
+sin PID/endpoint, sin auxiliares activos en la comprobación posterior. No se da
+por comprobada la parada individual en esa PTY: la prueba IPC de dos agentes sí
+la comprueba. No equivale a inspección visual Windows Terminal ni ejecución Codex.
+
+`cargo xtask check`, `cargo test --workspace --locked` y **cargo xtask ci pasan en
+Windows** (sesión de validación 77960, exit 0, All checks passed). El CI con
+redirección `*>` de PowerShell reprodujo tres fallos de temporización en auxiliares;
+la misma suite directa pasó y el CI sin esa redirección pasó sin modificar tests,
+límites ni implementación. Los dos logs de intentos fallidos se conservan bajo
+`.test-homes`; no son evidencia verde. Se cerró solo el auxiliar fake huérfano
+identificado por ruta y comando. La causa interna de la diferencia no está probada.
+La política de dependencias detectó paste no mantenido con Ratatui 0.29: se actualizó
+a 0.30.2/Crossterm 0.29; los ocho snapshots siguen iguales y cargo-deny pasa sin
+excepciones nuevas. Falta validar este código en WSL y aceptación visual/manual.
 
 ## Cierre vigente de M2
 

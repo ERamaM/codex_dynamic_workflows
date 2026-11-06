@@ -13,8 +13,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         std::io::stdin().read_to_string(&mut prompt)?;
         println!("{{\"type\":\"thread.started\",\"thread_id\":\"controlled-test\"}}");
         std::io::stdout().flush()?;
-        if prompt == "slow" {
-            tokio::time::sleep(Duration::from_secs(4)).await;
+        if matches!(prompt.as_str(), "slow" | "panel-wait") {
+            tokio::time::sleep(Duration::from_secs(if prompt == "panel-wait" {
+                60
+            } else {
+                4
+            }))
+            .await;
         }
         println!(
             "{}",

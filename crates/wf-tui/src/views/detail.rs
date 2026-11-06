@@ -1,10 +1,10 @@
 use super::RenderState;
-use crate::{RunModel, theme};
+use crate::{AgentModel, RunModel, theme};
 use ratatui::{
     Frame,
     layout::Rect,
     text::Line,
-    widgets::{Block, Borders, Paragraph, Wrap},
+    widgets::{Block, Borders, Paragraph},
 };
 use wf_core::{AgentOutcome, ToolStatus};
 fn preview(text: &str, expanded: bool) -> String {
@@ -18,25 +18,15 @@ fn preview(text: &str, expanded: bool) -> String {
         )
     }
 }
-pub(super) fn render(
-    frame: &mut Frame<'_>,
-    area: Rect,
-    state: &RenderState<'_>,
-    model: &RunModel,
-    id: &str,
-) {
-    let Some(agent) = model.agents.get(id) else {
-        frame.render_widget(Paragraph::new("Agente no disponible"), area);
-        return;
-    };
+fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'static>> {
     let mut lines = vec![
-        theme::agent_line(agent, state.monochrome),
+        theme::agent_line(agent, monochrome),
         Line::raw(format!("Intento {}", agent.attempt)),
         Line::raw(""),
         Line::raw("Prompt"),
     ];
     lines.extend(
-        preview(&agent.spec.prompt, state.expanded)
+        preview(&agent.spec.prompt, expanded)
             .lines()
             .map(|s| Line::raw(s.to_owned())),
     );
@@ -68,7 +58,7 @@ pub(super) fn render(
         None => "Esperando resultado…".into(),
     };
     lines.extend(
-        preview(&result, state.expanded)
+        preview(&result, expanded)
             .lines()
             .map(|s| Line::raw(s.to_owned())),
     );
@@ -87,15 +77,66 @@ pub(super) fn render(
     for message in &agent.diagnostics {
         lines.push(Line::raw(theme::line(message)));
     }
-    frame.render_widget(
-        Paragraph::new(lines)
-            .block(
-                Block::default()
-                    .borders(Borders::ALL)
-                    .title(theme::line(agent.label())),
-            )
-            .wrap(Wrap { trim: false })
-            .scroll((state.scroll, 0)),
-        area,
-    );
+    lines
+}
+fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> Vec<Line<'static>> {
+    let mut output = vec![];
+    let options = textwrap::Options::new(usize::from(width.max(1)))
+        .break_words(true)
+        .word_splitter(textwrap::WordSplitter::NoHyphenation);
+    for (index, line) in content(agent, expanded, monochrome).into_iter().enumerate() {
+        let text = line.to_string();
+        let chunks = textwrap::wrap(&text, &options);
+        let style = if index == 0 {
+            theme::style(theme::agent_tag(agent).1, monochrome)
+        } else {
+            line.style
+        };
+        if chunks.is_empty() {
+            output.push(Line::raw(""));
+        } else {
+            for chunk in chunks {
+                output.push(Line::styled(chunk.into_owned(), style));
+            }
+        }
+    }
+    output
+}
+pub(super) fn max_scroll(agent: &AgentModel, expanded: bool, width: u16, height: u16) -> usize {
+    let footer = if height > 5 && width >= 60 { 2 } else { 1 };
+    let visible = usize::from(height.saturating_sub(2 + footer + 2));
+    if visible == 0 {
+        return 0;
+    }
+    wrapped(agent, expanded, true, width.saturating_sub(2))
+        .len()
+        .saturating_sub(visible)
+}
+pub(super) fn render(
+    frame: &mut Frame<'_>,
+    area: Rect,
+    state: &RenderState<'_>,
+    model: &RunModel,
+    id: &str,
+) {
+    if area.is_empty() {
+        return;
+    }
+    let Some(agent) = model.agents.get(id) else {
+        frame.render_widget(Paragraph::new("Agente no disponible"), area);
+        return;
+    };
+    let block = Block::default()
+        .borders(Borders::ALL)
+        .title(theme::line(agent.label()));
+    let inner = block.inner(area);
+    if inner.is_empty() {
+        frame.render_widget(block, area);
+        return;
+    }
+    let lines = wrapped(agent, state.expanded, state.monochrome, inner.width)
+        .into_iter()
+        .skip(state.scroll)
+        .collect::<Vec<_>>();
+    frame.render_widget(Paragraph::new(lines).block(block), area);
 }
