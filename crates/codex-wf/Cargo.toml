@@ -25,6 +25,7 @@ sha2 = "0.11"
 process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-session", "creation-flags"] }
 
 [target.'cfg(windows)'.dependencies]
+win-handles-sys = "0.1.1"
 windows-acl = "0.3"
 windows = { version = "0.62", features = ["Win32_System_Threading"] }
 

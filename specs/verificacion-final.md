@@ -40,12 +40,26 @@ El cambio posterior del comando MCP todavía requiere sincronizar y validar Linu
 E2E Windows `e2e_three_agents_with_schema`: **pasa**, Codex 0.167.0, tres resultados
 validados {index:1/2/3}, 48 813 tokens observados. Evidencia privada en
 `.test-homes/m2-e2e/m2-e0da43b2-0a64-41b7-afb1-ac174b1964d4/state/runs/`.
-`e2e_stop_and_resume_reuses_completed` falló inicialmente al esperar thread.started:
-para cuando se envió stop, el turno pequeño ya había terminado. Se añadió un test
-sin cuota con CodexBackend y proceso controlado que emite Started y espera cuatro
-segundos: la parada funciona antes de terminar (verde). El E2E ahora observa el
-inicio del scheduler, exige que el segundo no haya terminado, su outcome Stopped,
-y reutilización del primero. Solo se repite el E2E fallido, no el de tres agentes.
+`e2e_stop_and_resume_reuses_completed` encontró otro fallo real: la CLI salía, pero
+el runner heredaba sus pipes Windows y `Command::output()` esperaba al último hijo.
+La hipótesis inicial de una carrera al observar thread.started se descartó:
+el probe sin cuota midió runId a 0.031 s, CLI terminada a 0.2 s y EOF a 4.094 s.
+`captured_cli_returns_before_background_agent_finishes` reprodujo el fallo en rojo;
+el fix usa win-handles-sys (MIT) para quitar INHERIT de los handles estándar antes
+de lanzar descendientes, sin cerrar streams ni añadir unsafe propio. Ahora pasa.
+También pasa un test con CodexBackend y proceso controlado que emite Started y espera
+cuatro segundos: el canal acepta stop mientras el proceso sigue activo.
+
+El E2E mantiene la exigencia de **thread.started real**, primer resultado durable,
+segundo sin terminar, outcome Stopped y reutilización del primero. Tras la corrección
+**pasa** en Windows: evidencia en
+`.test-homes/m2-e2e/m2-523ab27f-4fd3-48bc-9a0c-f1949305a339/state/runs/`.
+Solo se repitió el E2E fallido, no el de tres agentes. `cargo test --workspace
+--locked --offline` y CI Windows completos pasan después del fix (91 tests con todas
+las features; los dos E2E siguen ignorados en CI). Se retiró auth.json temporal.
+Consulta CIM tras el cierre: cero codex.exe con rutas de esquema del E2E M2 en su
+command line. Esto complementa las pruebas de JobObject/grupos con descendiente;
+no se interpreta como inventario global de procesos Codex ajenos.
 
 ## Bloqueos vigentes y limpieza de artefactos
 

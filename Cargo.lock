@@ -284,6 +284,7 @@ dependencies = [
  "wf-core",
  "wf-engine",
  "wf-store",
+ "win-handles-sys",
  "windows",
  "windows-acl",
 ]
@@ -2242,6 +2243,15 @@ name = "widestring"
 version = "0.4.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c168940144dd21fd8046987c16a46a33d5fc84eec29ef9dcddc2ac9e31526b7c"
+
+[[package]]
+name = "win-handles-sys"
+version = "0.1.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a6cc5af90e594f9bcafad8fbe66c5c254885b6e70aeff3d84d58479274cb2b4b"
+dependencies = [
+ "windows-sys",
+]
 
 [[package]]
 name = "winapi"

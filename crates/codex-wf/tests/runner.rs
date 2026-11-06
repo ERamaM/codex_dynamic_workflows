@@ -13,8 +13,84 @@ use wf_store::RunDir;
 
 const SCRIPT: &str =
     "export const meta={name:'test',description:'runner test'}; return await agent('test');";
+
+#[cfg(feature = "test-runner")]
+#[tokio::test]
+async fn real_backend_streams_started_and_accepts_stop_before_process_finishes() {
+    tokio::task::LocalSet::new().run_until(async {
+        let root = tempfile::tempdir().unwrap();
+        let source = "export const meta={name:'control',description:'process control'}; await agent('fast'); return await agent('slow');";
+        let dir = prepare_run(root.path(), source, &config(root.path())).unwrap();
+        let backend = wf_codex::CodexBackend {
+            program: env!("CARGO_BIN_EXE_wf-runner-test").into(),
+            cwd: root.path().into(), run_dir: dir.path().into(),
+        };
+        let run_dir = dir.clone();
+        let task = tokio::task::spawn_local(async move { execute(run_dir, Arc::new(backend)).await });
+        tokio::time::timeout(Duration::from_secs(3), async {
+            loop {
+                let events = wf_store::read_events(&dir).unwrap();
+                if events.iter().any(|event| matches!(event, wf_core::RunEvent::AgentUpdate { id, event: wf_core::AgentEvent::Started { .. } } if id=="agent-2")) { break; }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        }).await.unwrap();
+        control::send(&dir, &ControlCommand::Stop).await.unwrap();
+        let output = tokio::time::timeout(Duration::from_secs(2), task).await.unwrap().unwrap().unwrap();
+        assert_eq!(output.status, RunStatus::Stopped);
+    }).await;
+}
 fn config(root: &std::path::Path) -> RunConfig {
     RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
+}
+
+#[cfg(feature = "test-runner")]
+#[tokio::test]
+async fn captured_cli_returns_before_background_agent_finishes() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("workflow.js");
+    std::fs::write(
+        &script,
+        "export const meta={name:'detach',description:'captured CLI'}; return await agent('slow');",
+    )
+    .unwrap();
+    let state_root = root.path().join("state");
+    let mut command = std::process::Command::new(env!("CARGO_BIN_EXE_codex-wf"));
+    command
+        .arg("run")
+        .arg(script)
+        .arg("--yes")
+        .arg("--cwd")
+        .arg(root.path())
+        .env("CODEX_WF_HOME", &state_root)
+        .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_wf-runner-test"));
+    let mut task = tokio::task::spawn_blocking(move || command.output().unwrap());
+    let result = tokio::time::timeout(Duration::from_secs(2), &mut task).await;
+    if result.is_err() {
+        // The fixture finishes after four seconds, so a failure also reaps the CLI.
+        task.await.unwrap();
+        assert!(
+            result.is_ok(),
+            "captured run CLI waited for its background agent"
+        );
+        return;
+    }
+    let output = result.unwrap().unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let id = String::from_utf8(output.stdout).unwrap();
+    let dir = RunDir::open(state_root, id.trim()).unwrap();
+    assert_eq!(status(&dir).unwrap().status, "running");
+    control::send(&dir, &ControlCommand::Stop).await.unwrap();
+    for _ in 0..100 {
+        if status(&dir).unwrap().status == "stopped" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(status(&dir).unwrap().status, "stopped");
 }
 
 #[tokio::test]

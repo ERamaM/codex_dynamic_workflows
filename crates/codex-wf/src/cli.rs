@@ -55,6 +55,8 @@ pub enum Command {
 /// # Errors
 /// Reports validation, approval, runner or control failures.
 pub async fn dispatch(cli: Cli) -> Result<(), String> {
+    #[cfg(windows)]
+    crate::process_env::prepare()?;
     let root = state_root().map_err(|e| e.to_string())?;
     match cli.command {
         Command::Run {
