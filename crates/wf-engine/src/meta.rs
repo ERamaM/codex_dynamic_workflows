@@ -56,6 +56,37 @@ impl fmt::Display for ScriptError {
 
 impl std::error::Error for ScriptError {}
 
+fn check_runtime_syntax(source: &str, body: &str) -> Result<(), ScriptError> {
+    let runtime = rquickjs::Runtime::new().map_err(|cause| error(source, 0, cause.to_string()))?;
+    runtime.set_memory_limit(64 * 1024 * 1024);
+    let context =
+        rquickjs::Context::full(&runtime).map_err(|cause| error(source, 0, cause.to_string()))?;
+    context.with(|ctx| {
+        // Module::declare compiles but does not evaluate the function or its body.
+        rquickjs::Module::declare(
+            ctx.clone(),
+            "workflow.js",
+            format!("async function __workflow(){{{body}\n}}"),
+        )
+        .map(|_| ())
+        .map_err(|cause| {
+            let message = rquickjs::CaughtError::from_error(&ctx, cause).to_string();
+            let line = message
+                .lines()
+                .find_map(|text| {
+                    text.split("workflow.js:")
+                        .nth(1)?
+                        .split(':')
+                        .next()?
+                        .parse()
+                        .ok()
+                })
+                .or(Some(1));
+            ScriptError { message, line }
+        })
+    })
+}
+
 fn error(source: &str, offset: usize, message: impl Into<String>) -> ScriptError {
     let line = source
         .as_bytes()
@@ -206,5 +237,6 @@ pub fn parse_script(source: &str) -> Result<ParsedScript, ScriptError> {
     let mut body = source.to_owned();
     let start = export.span.start as usize;
     body.replace_range(start..start + "export".len(), "");
+    check_runtime_syntax(source, &body)?;
     Ok(ParsedScript { meta, body })
 }

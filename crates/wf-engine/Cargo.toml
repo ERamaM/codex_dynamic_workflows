@@ -17,3 +17,7 @@ oxc_allocator = "0.157"
 oxc_parser = "0.157"
 oxc_ast = "0.157"
 oxc_span = "0.157"
+rquickjs = { version = "0.14", features = ["futures"] }
+
+[dev-dependencies]
+tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
