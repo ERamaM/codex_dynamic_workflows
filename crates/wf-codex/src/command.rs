@@ -31,7 +31,8 @@ pub fn build_command(
         "--sandbox",
         sandbox,
         "-c",
-        "mcp_servers.codex-wf.enabled=false",
+        // A disabled entry still needs a valid transport when the user has not installed it.
+        "mcp_servers.codex-wf={command=\"codex-wf\",args=[\"mcp\"],enabled=false}",
     ]
     .into_iter()
     .map(Into::into)

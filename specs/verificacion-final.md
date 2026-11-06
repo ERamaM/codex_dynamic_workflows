@@ -25,8 +25,27 @@ No se modificó la configuración real de Codex. Los dos E2E fallaron antes de t
 `mcp_servers.codex-wf.enabled=false` crea un servidor sin transporte en un home que
 no lo tiene registrado y Codex 0.167 rechaza la configuración (`invalid transport`).
 Esto expone un fallo no cubierto por el proceso falso, no un éxito del workflow.
-Se corrige con regresión específica; el IPC ya tiene CI Windows verde independiente
-de ese fallo. WSL y el E2E corregido siguen pendientes.
+Regresión `disabled_mcp_has_transport_even_before_installation`: rojo con el comando
+anterior y verde con un transporte stdio válido y enabled=false. `cargo xtask check`
+y `cargo test --workspace --locked --offline` pasan. La comprobación real sin cuota
+`codex mcp list --json` acepta servidor ausente y el stdio del producto; un servidor
+HTTP ajeno que use el nombre reservado codex-wf colisiona con ese transporte y deberá
+diagnosticarse como conflicto en install/doctor, sin sobrescribirlo silenciosamente.
+Se contrastaron campos con la [documentación oficial MCP](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+
+IPC sobre **7b38a09**: `cargo xtask ci` pasa también en WSL nativo, incluidas las
+licencias que fallaban con interprocess. Sin remotos añadidos: fetch local de main.
+El cambio posterior del comando MCP todavía requiere sincronizar y validar Linux.
+
+E2E Windows `e2e_three_agents_with_schema`: **pasa**, Codex 0.167.0, tres resultados
+validados {index:1/2/3}, 48 813 tokens observados. Evidencia privada en
+`.test-homes/m2-e2e/m2-e0da43b2-0a64-41b7-afb1-ac174b1964d4/state/runs/`.
+`e2e_stop_and_resume_reuses_completed` falló inicialmente al esperar thread.started:
+para cuando se envió stop, el turno pequeño ya había terminado. Se añadió un test
+sin cuota con CodexBackend y proceso controlado que emite Started y espera cuatro
+segundos: la parada funciona antes de terminar (verde). El E2E ahora observa el
+inicio del scheduler, exige que el segundo no haya terminado, su outcome Stopped,
+y reutilización del primero. Solo se repite el E2E fallido, no el de tres agentes.
 
 ## Bloqueos vigentes y limpieza de artefactos
 

@@ -29,7 +29,7 @@ fn command_sends_prompt_only_by_stdin_and_disables_own_mcp() {
     );
     assert!(
         args.iter()
-            .any(|s| s == "mcp_servers.codex-wf.enabled=false")
+            .any(|s| s.starts_with("mcp_servers.codex-wf={") && s.contains("enabled=false"))
     );
     assert!(
         args.windows(2)
@@ -46,6 +46,27 @@ fn rejects_codex_from_mnt_in_wsl() {
         override_program: Some(PathBuf::from("/mnt/c/bin/codex")),
     };
     assert!(resolve_codex(&env).unwrap_err().contains("native Linux"));
+}
+
+#[test]
+fn disabled_mcp_has_transport_even_before_installation() {
+    let cmd = build_command(
+        &backend(std::path::Path::new(".")),
+        &AgentSpec::new("test"),
+        None,
+    );
+    let entry = cmd.args.iter().find_map(|arg| {
+        arg.to_str()
+            .and_then(|s| s.strip_prefix("mcp_servers.codex-wf="))
+    });
+    assert!(
+        entry.is_some(),
+        "a disabled server still requires a transport"
+    );
+    let entry = entry.unwrap();
+    assert!(entry.contains("command="));
+    assert!(entry.contains("enabled=false"));
+    assert!(!cmd.args.iter().any(|a| a == "mcp_servers={}"));
 }
 
 #[tokio::test]
