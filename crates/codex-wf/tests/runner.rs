@@ -50,6 +50,41 @@ async fn real_backend_streams_started_and_accepts_stop_before_process_finishes()
 fn config(root: &std::path::Path) -> RunConfig {
     RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
 }
+#[tokio::test]
+async fn declined_cli_resume_preserves_original_script_metadata_and_result() {
+    let root = tempfile::tempdir().unwrap();
+    let source_path = root.path().join("editable.js");
+    let original = "export const meta={name:'original',description:'before'}; return 1;";
+    std::fs::write(&source_path, original).unwrap();
+    let mut cfg = config(root.path());
+    cfg.source_path = Some(source_path.clone());
+    let dir = prepare_run(root.path(), original, &cfg).unwrap();
+    execute(dir.clone(), Arc::new(FakeBackend::new(vec![])))
+        .await
+        .unwrap();
+    let meta = std::fs::read(dir.path().join("meta.json")).unwrap();
+    let result = std::fs::read(dir.result_path()).unwrap();
+    std::fs::write(
+        &source_path,
+        "export const meta={name:'edited',description:'after'}; return 2;",
+    )
+    .unwrap();
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    let output = std::process::Command::new(env!("CARGO_BIN_EXE_codex-wf"))
+        .args(["resume", &id, "--force"])
+        .env("CODEX_WF_HOME", root.path())
+        .env("CODEX_HOME", root.path().join("codex-home"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(!output.status.success());
+    assert_eq!(
+        std::fs::read_to_string(dir.script_path()).unwrap(),
+        original
+    );
+    assert_eq!(std::fs::read(dir.path().join("meta.json")).unwrap(), meta);
+    assert_eq!(std::fs::read(dir.result_path()).unwrap(), result);
+}
 
 #[cfg(unix)]
 #[tokio::test]

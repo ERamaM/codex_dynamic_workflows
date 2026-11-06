@@ -193,27 +193,26 @@ fn resume_cli(
     yes: bool,
 ) -> Result<(), String> {
     let dir = commands::select_run(root, run_id)?;
-    commands::validate_resume(&dir, force)?;
-    let cfg = RunConfig::load(&dir)?;
-    let edited = cfg
-        .source_path
-        .as_ref()
-        .map(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
-        .transpose()?;
-    if let Some(source) = &edited {
-        wf_engine::parse_script(source).map_err(|e| e.to_string())?;
-    }
-    // Approval uses the candidate revision's metadata, then the journal retains each revision.
-    if let Some(source) = edited {
-        let meta = wf_engine::parse_script(&source)
-            .map_err(|e| e.to_string())?
-            .meta;
-        std::fs::write(dir.script_path(), source).map_err(|e| e.to_string())?;
-        runner::write_json(&dir.path().join("meta.json"), &meta)?;
-    }
-    commands::approve(&commands::preview(&dir, true)?, yes)?;
-    commands::launch_runner(&dir)?;
-    println!("{}", commands::run_id(&dir)?);
+    let mut service = crate::mcp::WorkflowService::new(root.into());
+    let request = crate::mcp::PrepareRequest {
+        script: None,
+        script_path: None,
+        name: None,
+        args: None,
+        cwd: None,
+        budget: None,
+        resume_from: Some(commands::run_id(&dir)?),
+        force,
+    };
+    let prepared = service.prepare(request)?;
+    commands::approve(&prepared.preview, yes)?;
+    let pending = service.take(
+        &prepared.token,
+        &prepared.preview,
+        std::time::Instant::now(),
+    )?;
+    let id = pending.launch(true, commands::launch_runner)?;
+    println!("{id}");
     Ok(())
 }
 

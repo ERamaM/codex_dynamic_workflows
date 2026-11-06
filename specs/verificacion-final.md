@@ -24,6 +24,12 @@ Windows y tests workspace pasan. Sin cuota ni configuración real.
 
 ## Evidencia del cierre M4
 
+Corrección detectada al recorrer la guía M5: CLI resume escribía la revisión
+editada en el run antes de aprobar. Regresión con stdin cerrado (rechazo),
+script/meta/result comparados byte a byte falló; se usa el mismo candidato y
+token fingerprint de MCP, sin tocar el origen hasta aprobar y obtener lease.
+Regresión, check y workspace Windows pasan. No se invocó Codex en ese test.
+
 M5 T3: clean por defecto es preview, edad 30 días; --apply explícito. Conserva
 runs activos/leases, cualquier worktree retenido, links/reparse y contenido Git.
 Windows no renombra carpeta con lock abierto (fallo reproducido escalado); se
