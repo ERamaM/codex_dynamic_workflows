@@ -1968,6 +1968,14 @@ dependencies = [
 ]
 
 [[package]]
+name = "wf-codex"
+version = "0.0.0"
+dependencies = [
+ "serde_json",
+ "wf-core",
+]
+
+[[package]]
 name = "wf-core"
 version = "0.0.0"
 dependencies = [
