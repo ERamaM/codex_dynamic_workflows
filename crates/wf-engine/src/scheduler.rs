@@ -1,5 +1,5 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
-use crate::EngineHost;
+use crate::{EngineHost, ReuseDecision, ReusePolicy};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -23,6 +23,7 @@ pub use wf_core::EventSink;
 #[derive(Debug, Default)]
 struct State {
     count: usize,
+    next_id: usize,
     occurrences: BTreeMap<AgentKey, u32>,
     phase: Option<String>,
 }
@@ -39,6 +40,7 @@ pub struct Scheduler {
     events: Mutex<Vec<RunEvent>>,
     sink: Option<Arc<dyn EventSink>>,
     failure: Mutex<Option<String>>,
+    reuse: Mutex<Option<ReusePolicy>>,
 }
 
 impl fmt::Debug for Scheduler {
@@ -53,12 +55,63 @@ impl fmt::Debug for Scheduler {
 
 #[derive(Debug)]
 struct NoExternalSchemas;
-impl jsonschema::Retrieve for NoExternalSchemas {
-    fn retrieve(
+
+fn validate_local_references(schema: &Value) -> Result<(), String> {
+    let mut pending = vec![schema];
+    while let Some(value) = pending.pop() {
+        match value {
+            Value::Object(object) => {
+                for (key, value) in object {
+                    if matches!(key.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef")
+                        && let Some(reference) = value.as_str()
+                        && !reference.starts_with('#')
+                    {
+                        return Err("external schema retrieval is unavailable; use local fragment references".into());
+                    }
+                    match key.as_str() {
+                        "properties" | "patternProperties" | "definitions" | "$defs"
+                        | "dependentSchemas" | "dependencies" => {
+                            if let Value::Object(schemas) = value {
+                                pending.extend(schemas.values());
+                            }
+                        }
+                        "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
+                            if let Value::Array(schemas) = value {
+                                pending.extend(schemas);
+                            }
+                        }
+                        "items"
+                        | "additionalItems"
+                        | "additionalProperties"
+                        | "unevaluatedProperties"
+                        | "unevaluatedItems"
+                        | "contains"
+                        | "propertyNames"
+                        | "not"
+                        | "if"
+                        | "then"
+                        | "else"
+                        | "contentSchema" => pending.push(value),
+                        _ => {}
+                    }
+                }
+            }
+            Value::Array(array) => pending.extend(array),
+            _ => {}
+        }
+    }
+    Ok(())
+}
+impl jsonschema::SchemaResolver for NoExternalSchemas {
+    fn resolve(
         &self,
-        uri: &jsonschema::Uri<String>,
-    ) -> Result<Value, Box<dyn std::error::Error + Send + Sync>> {
-        Err(format!("external schema retrieval is unavailable: {uri}").into())
+        _root: &Value,
+        uri: &url::Url,
+        _reference: &str,
+    ) -> Result<Arc<Value>, jsonschema::SchemaResolverError> {
+        Err(jsonschema::SchemaResolverError::msg(format!(
+            "external schema retrieval is unavailable: {uri}"
+        )))
     }
 }
 
@@ -89,6 +142,7 @@ impl Scheduler {
             events: Mutex::new(vec![]),
             sink: None,
             failure: Mutex::new(None),
+            reuse: Mutex::new(None),
         })
     }
 
@@ -96,6 +150,18 @@ impl Scheduler {
     pub fn with_sink(mut self, sink: Arc<dyn EventSink>) -> Self {
         self.sink = Some(sink);
         self
+    }
+
+    /// # Errors
+    /// Reports poisoned scheduler state; callers must configure reuse before running.
+    pub fn with_reuse(self, policy: ReusePolicy) -> Result<Self, String> {
+        self.spent.store(policy.spent(), Ordering::SeqCst);
+        self.state
+            .lock()
+            .map_err(|_| "scheduler lock poisoned")?
+            .next_id = policy.next_agent_id();
+        *self.reuse.lock().map_err(|_| "reuse lock poisoned")? = Some(policy);
+        Ok(self)
     }
 
     pub fn pause(&self) {
@@ -217,14 +283,18 @@ impl Scheduler {
         let occurrence = state.occurrences.entry(agent_key(spec, 0)).or_default();
         let key = agent_key(spec, *occurrence);
         *occurrence += 1;
-        Ok((format!("agent-{}", state.count), key))
+        state.next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or("agent id counter exhausted")?;
+        Ok((format!("agent-{}", state.next_id), key))
     }
 
     async fn run_attempts(
         &self,
         id: &str,
         mut spec: AgentSpec,
-        validator: Option<&jsonschema::Validator>,
+        validator: Option<&jsonschema::JSONSchema>,
     ) -> Result<AgentOutcome, String> {
         let original_prompt = spec.prompt.clone();
         let mut retryable_failures = 0_u32;
@@ -247,10 +317,14 @@ impl Scheduler {
                             Ok,
                         );
                         match parsed.and_then(|value| {
-                            validator
-                                .validate(&value)
-                                .map(|()| value.clone())
-                                .map_err(|error| error.to_string())
+                            validator.validate(&value).map(|()| value.clone()).map_err(
+                                |mut errors| {
+                                    errors.next().map_or_else(
+                                        || "validation failed".into(),
+                                        |error| error.to_string(),
+                                    )
+                                },
+                            )
                         }) {
                             Ok(value) => {
                                 break AgentOutcome::Completed {
@@ -301,6 +375,30 @@ impl Scheduler {
         })
     }
 
+    fn outcome_value(outcome: &AgentOutcome) -> Result<Value, String> {
+        match outcome {
+            AgentOutcome::Completed {
+                text,
+                value,
+                worktree,
+            } => {
+                let result = value.clone().unwrap_or_else(|| Value::String(text.clone()));
+                if let Some(worktree) = worktree {
+                    let mut wrapper = serde_json::Map::new();
+                    wrapper.insert("result".into(), result);
+                    wrapper.insert(
+                        "worktree".into(),
+                        serde_json::to_value(worktree).map_err(|error| error.to_string())?,
+                    );
+                    Ok(Value::Object(wrapper))
+                } else {
+                    Ok(result)
+                }
+            }
+            _ => Ok(Value::Null),
+        }
+    }
+
     async fn agent(&self, mut spec: AgentSpec) -> Result<Value, String> {
         if self.cancel.is_cancelled() {
             return Ok(Value::Null);
@@ -309,19 +407,44 @@ impl Scheduler {
             .schema
             .as_ref()
             .map(|schema| {
-                jsonschema::options()
-                    .with_retriever(NoExternalSchemas)
-                    .build(schema)
+                validate_local_references(schema)?;
+                jsonschema::JSONSchema::options()
+                    .with_resolver(NoExternalSchemas)
+                    .compile(schema)
                     .map_err(|error| format!("invalid schema: {error}"))
             })
             .transpose()?;
+        let (id, key) = self.reserve(&mut spec)?;
+        let reused = {
+            let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
+            if let Some(policy) = reuse.as_mut() {
+                match policy.decide(&key, &spec) {
+                    ReuseDecision::Reuse(outcome) => Some((
+                        policy.source_id(&key).ok_or("cache origin missing")?,
+                        outcome,
+                    )),
+                    ReuseDecision::Run => None,
+                }
+            } else {
+                None
+            }
+        };
+        if let Some((source_id, outcome)) = reused {
+            let value = Self::outcome_value(&outcome)?;
+            self.record(RunEvent::AgentReused {
+                id: source_id,
+                key,
+                outcome,
+            })?;
+            return Ok(value);
+        }
         if self.budget.is_some_and(|total| self.spent() >= total) {
             self.record(RunEvent::Limit {
                 message: "token budget exhausted".into(),
             })?;
             return Err("token budget exhausted".into());
         }
-        let (id, key) = self.reserve(&mut spec)?;
+
         let permit = loop {
             if !self.unpaused().await {
                 return Ok(Value::Null);
@@ -345,21 +468,7 @@ impl Scheduler {
             attempt: 1,
         })?;
         let final_outcome = self.run_attempts(&id, spec, validator.as_ref()).await?;
-        let value = match &final_outcome {
-            AgentOutcome::Completed {
-                text,
-                value,
-                worktree,
-            } => {
-                let result = value.clone().unwrap_or_else(|| Value::String(text.clone()));
-                if let Some(worktree) = worktree {
-                    serde_json::json!({"result":result,"worktree":worktree})
-                } else {
-                    result
-                }
-            }
-            _ => Value::Null,
-        };
+        let value = Self::outcome_value(&final_outcome)?;
         self.record(RunEvent::AgentFinished {
             id,
             outcome: final_outcome,

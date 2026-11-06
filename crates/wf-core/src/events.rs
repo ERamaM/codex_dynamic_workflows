@@ -43,6 +43,11 @@ pub enum RunEvent {
         id: String,
         outcome: AgentOutcome,
     },
+    AgentReused {
+        id: String,
+        key: AgentKey,
+        outcome: AgentOutcome,
+    },
     Retry {
         id: String,
         attempt: u32,

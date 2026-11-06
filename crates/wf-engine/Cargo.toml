@@ -10,7 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-wf-core = { path = "../wf-core" }
+wf-core = { path = "../wf-core", version = "0.0.0" }
+wf-store = { path = "../wf-store", version = "0.0.0" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 oxc_allocator = "0.157"
@@ -18,10 +19,13 @@ oxc_parser = "0.157"
 oxc_ast = "0.157"
 oxc_span = "0.157"
 rquickjs = { version = "0.14", features = ["futures"] }
-jsonschema = { version = "0.60", default-features = false }
+jsonschema = { version = "0.18.3", default-features = false, features = ["draft201909", "draft202012"] }
+url = "2.5"
 tokio = { version = "1", features = ["sync", "time", "macros"] }
 tokio-util = { version = "0.7", features = ["rt"] }
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "time", "sync", "test-util"] }
-wf-core = { path = "../wf-core", features = ["test-support"] }
+wf-core = { path = "../wf-core", version = "0.0.0", features = ["test-support"] }
+tempfile = "3"
+proptest = { version = "1", default-features = false, features = ["std"] }

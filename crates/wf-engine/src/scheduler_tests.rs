@@ -240,3 +240,18 @@ async fn queued_agents_recheck_budget_before_launch() {
     assert_eq!(successes, 1);
     assert_eq!(b.requests().unwrap().len(), 1);
 }
+
+#[tokio::test(start_paused = true)]
+async fn schema_const_data_named_ref_is_not_a_reference() {
+    let (s, _) = setup(
+        vec![completed(r#"{"$ref":"literal-data"}"#)],
+        Limits::default(),
+        None,
+    );
+    let mut spec = AgentSpec::new("schema data");
+    spec.schema = Some(json!({"const":{"$ref":"literal-data"}}));
+    assert_eq!(
+        s.start_agent(spec).await.unwrap(),
+        json!({"$ref":"literal-data"})
+    );
+}

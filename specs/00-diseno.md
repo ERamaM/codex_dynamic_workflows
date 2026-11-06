@@ -245,6 +245,7 @@ codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
 - **Agentes `workspace-write` sin worktree:** comparten el árbol de trabajo, así que su resultado depende de lo ocurrido antes. Tras la primera ejecución real de uno de ellos, ningún agente de este tipo iniciado después reutiliza resultados.
 - **Agentes con worktree:** se reutilizan por clave si su worktree sigue existiendo y sin cambios desde el resultado guardado.
 - Un agente interrumpido a medias con `workspace-write` puede dejar ediciones parciales. Antes de reanudar, la vista previa debe avisar si el árbol tiene cambios sin confirmar.
+  Si el journal conserva un inicio sin final de una escritura compartida, se invalida conservadoramente la reutilización de escrituras compartidas desde el principio, incluso si el script nuevo omite esa llamada. Así no se reutilizan resultados anteriores sobre un árbol posiblemente alterado.
 - Un mismo script con los mismos `args` y sin fallos debe dar un 100 % de aciertos.
 - Si no hay journal, el error es `nothing to resume`.
 
