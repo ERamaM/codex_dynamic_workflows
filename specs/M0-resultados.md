@@ -1,8 +1,18 @@
 # M0: resultados y límites de la evidencia
 
 Fecha: 2026-11-05/06. Codex Windows `0.166.0`; Rust `1.99.0`.
-M0 **bloqueado**, no aceptado: falta la toolchain y Codex nativo en WSL.
-No se inició M1, conforme al gate de `specs/README.md`.
+M0 **verificado automáticamente**, con pasos interactivos pendientes documentados.
+El bloqueo inicial de toolchain WSL se resolvió con instalación local sin sudo.
+
+## Reanudación (2026-11-06, evidencia posterior al registro inicial)
+
+Rust 1.99.0, GCC y musl funcionan en WSL desde el sysroot del usuario. CI completo
+sobre 9f28bc1 pasa en Linux; el spike musl release es estático según ldd y ejecuta QuickJS.
+Codex Linux 0.166.0 y cargo-deny 0.20.2 se descargaron de releases oficiales verificando
+sus SHA-256. Las capturas Linux reales muestran autenticación caducada: login status no
+garantiza que exec funcione. Se requiere login para E2E, no para el motor sin procesos/red.
+Scripts y fixtures están versionados por separado por entorno. El bloqueo técnico de M0
+queda superado; las secciones siguientes conservan la evidencia inicial y sus limitaciones.
 
 Los comandos y salidas revisadas están en `spikes/m0/evidence.json`.
 Las capturas JSONL reales están en `crates/wf-codex/tests/fixtures/windows/`.

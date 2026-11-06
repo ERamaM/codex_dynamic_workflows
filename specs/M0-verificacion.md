@@ -1,6 +1,6 @@
 # M0: Verificación
 
-**Estado:** bloqueado (CI WSL; evidencia Windows recogida) · **Rama:** `main` · **Diseño:** §4, §7, §9, §10
+**Estado:** verificación automatizada completada; pasos manuales documentados · **Rama:** `main` · **Diseño:** §4, §7, §9, §10
 
 Todas las casillas sin marcar tienen justificación en `M0-resultados.md` y `verificacion-final.md`; no indican resultados positivos.
 
@@ -107,4 +107,4 @@ Es la prueba de la que depende M6. Usa una sesión interactiva real de la TUI, i
 - [x] Todas las preguntas de §4 tienen respuesta o constan como "no comprobado" con motivo.
 - [x] Las fixtures están versionadas y sin datos sensibles.
 - [x] `00-diseno.md` y los planes M1 a M5 reflejan las decisiones, incluida la versión mínima de Codex.
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [x] `cargo xtask ci` pasa en Windows y WSL (base M0 9f28bc1).

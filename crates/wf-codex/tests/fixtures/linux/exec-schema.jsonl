@@ -1,0 +1,5 @@
+{"type":"thread.started","thread_id":"01a1afce-9c69-75e3-a8ba-616cc201eeed"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Code Mode is unavailable because failed to spawn code-mode host ~/.local/bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`."}}
+{"type":"turn.started"}
+{"type":"error","message":"Your access token could not be refreshed. Please log out and sign in again."}
+{"type":"turn.failed","error":{"message":"Your access token could not be refreshed. Please log out and sign in again."}}

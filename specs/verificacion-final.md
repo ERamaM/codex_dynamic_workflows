@@ -1,10 +1,34 @@
 ﻿# Verificación final
 
-**Resultado: bloqueado en M0. No hay producto funcional ni zip.**
-Fecha: 2026-11-06. Rama `main`; sin ramas nuevas, push ni reescrituras.
-El gate técnico impide empezar M1 según specs/README.md: no empezar un hito hasta
-cumplir la aceptación del anterior, excepto comprobaciones exclusivamente humanas.
-Se agotaron las comprobaciones M0 independientes de los requisitos Linux y la aprobación interactiva.
+**Estado actual: implementación retomada; M0 automatizado superado, M1 en curso.**
+Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
+
+## Reanudación: el bloqueo de toolchain está resuelto
+
+La conclusión anterior de que se habían agotado las alternativas fue incorrecta.
+Se instaló Rust 1.99.0 y se extrajeron paquetes oficiales Ubuntu en un sysroot del usuario,
+con GCC, binutils, glibc y musl. Sin sudo, cambios del sistema ni relajación de políticas.
+Los scripts reproducibles están en `spikes/m0/bootstrap-wsl.sh` y `wsl-env.sh`.
+
+- `wsl.exe -d Ubuntu -e bash $CODEX_WF_WINDOWS_REPO/spikes/m0/bootstrap-wsl.sh`: pasa,
+  incluyendo compilación/ejecución de un programa C normal y estático musl.
+- CI Linux sobre 9f28bc1, con wsl-env.sh: **cargo xtask ci pasa**, cuatro tests, docs y deny.
+- `check-linux-static.sh`: build release x86_64-unknown-linux-musl pasa; ldd: statically linked;
+  el binario devuelve undefined,undefined,undefined con --quickjs.
+- Codex Linux 0.166.0 y cargo-deny 0.20.2 nativos instalados en ~/.local/bin desde
+  releases oficiales con sus digests SHA-256 verificados. No se invoca Codex Windows desde Linux.
+- Capturas Linux reales recogidas: la autenticación Linux existente está caducada
+  (turn.failed: access token could not be refreshed). Requiere iniciar sesión para E2E;
+  no impide implementar ni probar el motor con backend falso. No se comparten homes entre entornos.
+- Los ensayos de TUI, aprobación, cierre y entrega real siguen siendo pasos manuales.
+- M1 T1: tests rojos por símbolos ausentes, luego cinco tests verdes; check y tests workspace
+  pasan en Windows. AgentBackend usa Future boxed explícito: async-trait generaba un atributo
+  double_must_use que falla con los lints de Rust 1.99; no se relajó el lint.
+
+El resto de este documento conserva el registro anterior **como historial**, no como matriz
+vigente de bloqueo. B1 y la conclusión de que M1–M7 no pueden iniciarse están superados.
+
+## Registro histórico de la primera ejecución
 
 ## Comprobaciones ejecutadas
 

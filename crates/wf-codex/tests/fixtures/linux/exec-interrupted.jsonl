@@ -1,0 +1,3 @@
+{"type":"thread.started","thread_id":"01a1afce-c8d7-7b30-8c31-dbfc0846300d"}
+{"type":"item.completed","item":{"id":"item_0","type":"error","message":"Code Mode is unavailable because failed to spawn code-mode host ~/.local/bin/codex-code-mode-host: host executable was not found. Code mode will fail closed; enable `features.code_mode_host` and install `codex-code-mode-host`."}}
+{"type":"turn.started"}

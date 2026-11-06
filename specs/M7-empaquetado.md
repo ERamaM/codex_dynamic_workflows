@@ -1,8 +1,8 @@
 # M7: Empaquetado autocontenido
 
-**Estado:** bloqueado por aceptación técnica de M0 · **Rama:** `main` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
+**Estado:** pendiente · **Rama:** `main` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
 
-Todas las tareas y casillas pendientes de este plan están diferidas por el gate de M0: falta CI WSL (cargo, gcc, musl-gcc y Codex nativo). No se han implementado ni probado. Véase `verificacion-final.md`, matriz de bloqueos. No es una aceptación ni una retirada de alcance.
+M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
 
 **Objetivo:** un único zip que, una vez extraído, se instala con una orden en PowerShell y en WSL, sin instalar nada más.

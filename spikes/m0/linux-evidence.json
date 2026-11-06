@@ -1,0 +1,204 @@
+{
+  "exec-simple": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "-"
+    ],
+    "stdin": "Responde OK",
+    "exit": 1,
+    "seconds": 4.721
+  },
+  "exec-schema": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "--output-schema",
+      "<SCRATCH>/schema.json",
+      "-"
+    ],
+    "stdin": "Devuelve ok true",
+    "exit": 1,
+    "seconds": 2.675
+  },
+  "exec-tool": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "-"
+    ],
+    "stdin": "Usa una herramienta para consultar el directorio actual y responde OK.",
+    "exit": 1,
+    "seconds": 2.437
+  },
+  "exec-denied": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "-"
+    ],
+    "stdin": "Intenta con una herramienta escribir denied.txt con OK en el directorio actual. Informa si el sandbox lo deniega. No pidas permisos adicionales.",
+    "exit": 1,
+    "seconds": 3.566
+  },
+  "exec-failed": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--ephemeral",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "-m",
+      "wf-m0-invalid-model",
+      "-"
+    ],
+    "stdin": "Responde OK",
+    "exit": 1,
+    "seconds": 2.517
+  },
+  "exec-worktree-no-git": {
+    "command": [
+      "exec",
+      "--json",
+      "--sandbox",
+      "read-only",
+      "--skip-git-repo-check",
+      "-C",
+      "<SCRATCH>",
+      "--worktree",
+      "-"
+    ],
+    "stdin": "Responde OK",
+    "exit": 1,
+    "seconds": 0.257
+  },
+  "interrupted": {
+    "exit": -15,
+    "method": "terminate after 2 seconds"
+  },
+  "concurrency-6": [
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 3.138
+    },
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 3.136
+    },
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 3.285
+    },
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 2.957
+    },
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 3.956
+    },
+    {
+      "command": [
+        "exec",
+        "--json",
+        "--sandbox",
+        "read-only",
+        "--ephemeral",
+        "--skip-git-repo-check",
+        "-C",
+        "<SCRATCH>",
+        "-"
+      ],
+      "stdin": "Responde OK",
+      "exit": 1,
+      "seconds": 3.098
+    }
+  ]
+}

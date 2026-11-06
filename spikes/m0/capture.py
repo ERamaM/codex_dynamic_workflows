@@ -18,7 +18,7 @@ def main():
     root = Path(__file__).resolve().parents[2]
     private = root / "spikes/m0/private"
     private.mkdir(parents=True, exist_ok=True)
-    fixtures = root / "crates/wf-codex/tests/fixtures/windows"
+    fixtures = root / "crates/wf-codex/tests/fixtures" / ("windows" if sys.platform == "win32" else "linux")
     fixtures.mkdir(parents=True, exist_ok=True)
     env = dict(os.environ, CODEX_HOME=home)
     results = {}
