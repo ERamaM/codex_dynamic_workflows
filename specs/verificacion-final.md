@@ -5,6 +5,18 @@ Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M5 en curso
 
+T4: guía PowerShell/WSL, troubleshooting y dos ejemplos JS. Test parse_script
+rojo con examples ausente, luego verde. Recorrido Windows desde home nuevo sin
+auth: --help, install, doctor, run con args [1,2,3]/budget1000, status, list,
+resume --force con aprobación por stdin, clean preview/apply de edad30 (sin
+candidatos) y uninstall, todos exit0. Resultados args/budget comprobados.
+Watch nativo PTY mostró archivo terminado, s/2 guardó script personal en estado
+temporal y q cerró; se verificó el archivo. No se guardó workflow en repo real.
+Script privado bloqueado por firma en sandbox, repetido escalado sin relajar
+política; pasó. Una compilación falló porque watch tenía el exe abierto: se
+cerró nuestro panel antes de repetir, sin atribuirlo al sandbox. WSL pendiente
+de sincronizar este commit; CI/E2E M5 se ejecutan al cierre del hito.
+
 T1 implementada: Workflows encuentra proyecto más cercano hasta la raíz Git y
 después personal; guardar no sigue links/reparse ni sobrescribe, publica con
 persist_noclobber. Nombre portable de meta.name, sin rutas/dispositivos/puntos.

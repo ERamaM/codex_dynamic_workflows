@@ -90,11 +90,11 @@ pendiente CI WSL al cerrar el hito. No se limpió estado real del usuario.
 
 **Archivos:** modifica `README.md`; crea `docs/guia.md`, `docs/solucion-de-problemas.md` y un script de ejemplo en `examples/`.
 
-- [ ] Documenta el uso, los permisos, los costes, la reanudación y la desinstalación, en PowerShell y WSL. La instalación se completa en M7.
-- [ ] Indica las limitaciones reales que dejó M0.
-- [ ] Prueba cada comando documentado desde cero.
-- [ ] Comprueba `examples/` en un test con `parse_script`.
-- [ ] Si el usuario añade un remoto, confirma que el CI pasa en Windows y Ubuntu.
+- [x] Guía PowerShell/WSL: uso, permisos, costes, reanudación/desinstalación; instalación final M7.
+- [x] Limitaciones reales M0 y diagnóstico de login, panel y procesos documentados.
+- [ ] Comandos desde cero: Windows pasa con home nuevo sin auth; WSL al cerrar el hito.
+- [x] Todos los JS de examples pasan parse_script; test rojo con carpeta ausente, luego verde.
+- [x] CI remoto no aplicable: no hay remoto autorizado; CI local en ambos sistemas al cerrar.
 
 **Commit:** `docs: add user guide and examples`
 

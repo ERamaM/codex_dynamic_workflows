@@ -1,0 +1,128 @@
+# Guía de uso
+
+## Instalar la versión de desarrollo
+
+Compila desde la raíz con `cargo build --locked -p codex-wf`. El paquete sin
+herramientas de desarrollo se completa en M7; todavía no hay zip. Hace falta
+Codex nativo (mínimo comprobado 0.166.0); Git, Windows Terminal y tmux son opcionales.
+
+PowerShell, desde la raíz:
+
+```powershell
+$wf = (Resolve-Path .\target\debug\codex-wf.exe).Path
+& $wf --help
+& $wf install
+& $wf doctor
+```
+
+WSL bash, desde la copia en su filesystem Linux:
+
+```bash
+wf="$PWD/target/debug/codex-wf"
+"$wf" --help
+"$wf" install
+"$wf" doctor
+```
+
+`install` respalda config.toml, registra MCP y copia la skill workflow; conserva
+comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
+No reutiliza codex-dynamic-workflows. Reinicia Codex para cargar la instalación.
+`doctor` no ejecuta modelos ni comprueba la renovación del token de login.
+Config seleccionada: CODEX_HOME o home Codex del sistema. Estado: CODEX_WF_HOME
+o ~/.codex-wf. Las pruebas usan siempre homes temporales. No compartas auth/config
+entre Windows y WSL; cada sistema necesita Codex nativo y login propios.
+
+## Primer workflow sin cuota
+
+El ejemplo no lanza agentes ni llama a Codex. Revisa el preview y responde y para
+aprobar. Devuelve runId sin esperar al final. El array JSON evita las comillas
+interiores problemáticas de Windows PowerShell 5.
+
+```powershell
+$id = & $wf run .\examples\primer-workflow.js --args '[1,2,3]' --budget 1000
+& $wf status $id
+& $wf list
+& $wf watch $id
+```
+
+```bash
+id=$("$wf" run ./examples/primer-workflow.js --args '[1,2,3]' --budget 1000)
+"$wf" status "$id"
+"$wf" list
+"$wf" watch "$id"
+```
+
+Watch requiere terminal interactiva: flechas/Enter navegan, j/k desplazan, f
+filtra, p pausa/continúa, x para (con confirmación al parar todo), r reinicia el
+agente activo y q cierra solo el panel. El runner sigue. Un run archivado permite
+consultar/guardar, sin controles de procesos vivos.
+
+## Agentes desde Codex
+
+Pide explícitamente `$workflow` con alcance y criterio de terminación. Ejemplo:
+«$workflow revisa el módulo X en solo lectura y contrasta omisiones; dos agentes
+y presupuesto de 50000 tokens». Se escribe JS, workflow_prepare devuelve preview
+y workflow_start pide elicitation con nombre, descripción, permisos, script, cwd,
+fases, presupuesto y reutilización. Rechazar no ejecuta nada ni autoriza reintentos.
+
+Los agentes consumen cuota. Budget cuenta tokens conocidos, no dinero: detiene
+agentes nuevos al alcanzar el tope; los activos pueden superarlo. Uso ausente
+significa total/restante desconocidos. El script no tiene red, archivos, procesos,
+imports ni temporizadores; el backend hace las operaciones bajo el sandbox aprobado.
+Read-only es el techo por defecto; las escrituras requieren autorización y pueden
+aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos.
+
+La sesión queda libre mientras corre. Si falla el panel, se devuelve comando
+manual. Solicita workflow_result para el informe: incluye fallos, límites, uso y
+worktrees conservados; por encima de 64 KiB usa resultPath durable. Esta versión
+todavía no entrega avisos automáticos: M6 integrará el transporte de sesión.
+
+## Guardar y reanudar
+
+Pulsa s y elige 1 proyecto o 2 personal, o pide workflow_save con runId y scope
+project/personal. Guarda el script, sin resultados ni credenciales. Meta.name
+admite letras, números, guion y guion bajo; no rutas, puntos o nombres de dispositivo.
+No sobrescribe: usa otro nombre para una versión nueva. Se busca desde cwd hasta
+la raíz Git en .codex-wf/workflows; gana el más cercano, después el personal en
+~/.codex-wf/workflows. En otra sesión workflow_prepare con name/cwd/args vuelve a
+exigir aprobación. examples/revision.js requiere args.scope y consume dos agentes:
+revisa contenido/coste antes de autorizarlo.
+
+Para el run completado del ejemplo (force permite este caso, sigue pidiendo aprobación):
+
+```powershell
+& $wf resume $id --force
+```
+
+```bash
+"$wf" resume "$id" --force
+```
+
+Para uno interrumpido basta resume con id. Conserva el journal; se muestra la
+revisión del archivo original y máximo de aciertos de cache. Rechazar conserva
+copia/resultados anteriores. Por MCP usa prepare con resume_from y start;
+workflow_continue solo quita una pausa viva. Cambios en prompts, opciones o
+resultados de dependencias invalidan sus claves; escrituras compartidas y
+worktrees modificados tienen reutilización conservadora.
+
+## Limpiar y desinstalar
+
+La limpieza es manual, por defecto preview de más de 30 días. Examina rutas antes
+de apply; dry-run y apply se excluyen.
+
+```powershell
+& $wf clean --older-than 30 --dry-run
+& $wf clean --older-than 30 --apply
+& $wf uninstall
+```
+
+```bash
+"$wf" clean --older-than 30 --dry-run
+"$wf" clean --older-than 30 --apply
+"$wf" uninstall
+```
+
+Conserva ejecuciones activas/bloqueadas y cualquier worktree retenido, además de
+links, contenido Git y datos ilegibles. Uninstall retira solo entradas/skills
+propias sin modificaciones; conserva runs, workflows guardados y archivos ajenos.
+El ejecutable de desarrollo permanece en target.

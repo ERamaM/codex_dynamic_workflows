@@ -274,3 +274,52 @@ fn e2e_mcp_prepare_start_result() {
     assert!(events.iter().any(|event|matches!(event,RunEvent::AgentUpdate {event:wf_core::AgentEvent::Started {session_id:Some(id)},..} if id!="controlled-test")));
     eprintln!("E2E MCP evidence: {}", session.root.display());
 }
+#[test]
+#[ignore = "consumes Codex quota; authorized M5 gate and temporary CODEX_HOME only"]
+fn e2e_saved_workflow_after_mcp_restart_with_args_and_budget() {
+    use serde_json::json;
+    let source = "export const meta={name:'saved-e2e',description:'M5 saved workflow with args and budget',sandbox:'read-only'}; const response=await agent('Return exactly JSON {\"answer\":'+args.answer+'}. No tools, files or commands.',{schema:{type:'object',properties:{answer:{const:42}},required:['answer'],additionalProperties:false}}); return {response,total:budget.total};";
+    let session = Session::new_for("m5", source);
+    let mut client = mcp_client::McpClient::open(&session.root, &session.home);
+    let prepared = client.call(
+        "workflow_prepare",
+        &json!({"script":source,"cwd":session.root.join("cwd café space")}),
+        None,
+    );
+    assert_ne!(prepared["isError"], true, "{prepared}");
+    let saved = client.call(
+        "workflow_save",
+        &json!({"runId":prepared["structuredContent"]["runId"],"scope":"personal"}),
+        None,
+    );
+    assert_ne!(saved["isError"], true, "{saved}");
+    drop(client);
+    let mut client = mcp_client::McpClient::open(&session.root, &session.home);
+    let prepared = client.call("workflow_prepare", &json!({"name":"saved-e2e","cwd":session.root.join("cwd café space"),"args":{"answer":42},"budget":50000}), None);
+    assert_ne!(prepared["isError"], true, "{prepared}");
+    let preview = &prepared["structuredContent"];
+    assert!(preview["preview"].as_str().unwrap().contains("50000"));
+    let started = client.call(
+        "workflow_start",
+        &json!({"token":preview["token"],"preview":preview["preview"]}),
+        Some(true),
+    );
+    assert_ne!(started["isError"], true, "{started}");
+    let run_id = started["structuredContent"]["runId"].as_str().unwrap();
+    let dir = RunDir::open(session.root.join("state"), run_id).unwrap();
+    assert_eq!(wait(&dir, 0).status, "completed");
+    let response = client.call("workflow_result", &json!({"runId":run_id}), None);
+    let envelope = &response["structuredContent"];
+    assert_eq!(
+        envelope["result"],
+        json!({"response":{"answer":42},"total":50000})
+    );
+    assert_eq!(envelope["agents"]["completed"], 1);
+    assert!(envelope["tokens"]["total"].as_u64().unwrap() > 0);
+    std::fs::write(
+        session.root.join("envelope.json"),
+        serde_json::to_vec_pretty(envelope).unwrap(),
+    )
+    .unwrap();
+    eprintln!("E2E M5 saved workflow evidence: {}", session.root.display());
+}
