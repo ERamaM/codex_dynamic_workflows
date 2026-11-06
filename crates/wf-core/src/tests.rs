@@ -1,0 +1,70 @@
+use crate::{AgentSpec, SandboxMode, agent_key, default_concurrency};
+use serde_json::json;
+
+#[test]
+fn agent_key_ignores_display_fields() {
+    let original = AgentSpec::new("Review a file");
+    let mut displayed = original.clone();
+    displayed.label = Some("A label".into());
+    displayed.phase = Some("Review".into());
+    displayed.stall_ms = Some(500);
+    assert_eq!(agent_key(&original, 0), agent_key(&displayed, 0));
+}
+
+#[test]
+fn agent_key_changes_with_prompt_schema_sandbox_and_occurrence() {
+    let original = AgentSpec::new("Review a file");
+    let key = agent_key(&original, 0);
+    let mut changed = original.clone();
+    changed.prompt.push('!');
+    assert_ne!(key, agent_key(&changed, 0));
+    changed = original.clone();
+    changed.schema = Some(json!({"type":"object"}));
+    assert_ne!(key, agent_key(&changed, 0));
+    changed = original.clone();
+    changed.sandbox = SandboxMode::WorkspaceWrite;
+    assert_ne!(key, agent_key(&changed, 0));
+    assert_ne!(key, agent_key(&original, 1));
+    changed = original.clone();
+    changed.model = Some("a-different-model".into());
+    assert_ne!(key, agent_key(&changed, 0));
+    changed = original.clone();
+    changed.effort = Some("high".into());
+    assert_ne!(key, agent_key(&changed, 0));
+}
+
+#[test]
+fn agent_key_is_order_independent_for_schema_keys() {
+    let mut a = AgentSpec::new("Review");
+    a.schema = Some(
+        serde_json::from_str(
+            r#"{"properties":{"b":{"type":"string"},"a":{"type":"number"}},"type":"object"}"#,
+        )
+        .unwrap(),
+    );
+    let mut b = a.clone();
+    b.schema = Some(
+        serde_json::from_str(
+            r#"{"type":"object","properties":{"a":{"type":"number"},"b":{"type":"string"}}}"#,
+        )
+        .unwrap(),
+    );
+    assert_eq!(agent_key(&a, 0), agent_key(&b, 0));
+}
+
+#[test]
+fn default_concurrency_respects_cpu_headroom() {
+    for (cpus, expected) in [(0, 1), (1, 1), (2, 1), (3, 1), (8, 6), (32, 6)] {
+        assert_eq!(default_concurrency(cpus), expected);
+    }
+}
+
+#[test]
+fn sandbox_rejects_unknown_and_unrestricted_modes() {
+    assert!(serde_json::from_str::<SandboxMode>(r#""danger-full-access""#).is_err());
+    assert!(serde_json::from_str::<SandboxMode>(r#""unknown""#).is_err());
+    assert_eq!(
+        serde_json::to_value(SandboxMode::ReadOnly).unwrap(),
+        json!("read-only")
+    );
+}
