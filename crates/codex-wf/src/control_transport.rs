@@ -96,13 +96,33 @@ mod platform {
     pub(crate) struct Listener {
         inner: tokio::net::UnixListener,
         path: PathBuf,
+        _directory: Option<tempfile::TempDir>,
     }
     impl Listener {
         pub(crate) fn bind(endpoint: String) -> io::Result<Self> {
+            Self::bind_owned(endpoint, None)
+        }
+        fn bind_owned(endpoint: String, directory: Option<tempfile::TempDir>) -> io::Result<Self> {
             let path = PathBuf::from(endpoint);
             let inner = tokio::net::UnixListener::bind(&path)?;
             std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
-            Ok(Self { inner, path })
+            Ok(Self {
+                inner,
+                path,
+                _directory: directory,
+            })
+        }
+        pub(crate) fn bind_temporary() -> io::Result<(Self, String)> {
+            let directory = tempfile::Builder::new().prefix("wf-ipc-").tempdir()?;
+            std::fs::set_permissions(directory.path(), std::fs::Permissions::from_mode(0o700))?;
+            let endpoint = directory
+                .path()
+                .join("control.sock")
+                .to_str()
+                .ok_or_else(|| io::Error::other("IPC directory must be UTF-8"))?
+                .to_owned();
+            let listener = Self::bind_owned(endpoint.clone(), Some(directory))?;
+            Ok((listener, endpoint))
         }
         pub(crate) async fn accept(&mut self) -> io::Result<Stream> {
             Ok(Box::new(self.inner.accept().await?.0))

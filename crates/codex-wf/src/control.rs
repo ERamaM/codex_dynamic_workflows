@@ -35,6 +35,13 @@ pub(crate) fn listen(dir: &RunDir) -> Result<(Listener, String), String> {
             .ok_or("IPC path must be UTF-8")?
             .into()
     };
+    #[cfg(unix)]
+    if endpoint.len() >= 100 {
+        // Unix sockaddr paths are much shorter than ordinary filesystem paths.
+        // Keep state where requested and put only the private socket in a short directory.
+        return Listener::bind_temporary()
+            .map_err(|error| format!("cannot create private control channel: {error}"));
+    }
     let listener = Listener::bind(endpoint.clone())
         .map_err(|e| format!("cannot create private control channel: {e}"))?;
     Ok((listener, endpoint))

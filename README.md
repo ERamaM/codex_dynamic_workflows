@@ -4,7 +4,8 @@ Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes 
 
 **Estado:** motor y reanudación implementados (M1), con CI verde en Windows y WSL.
 Backend, worktrees y runner/CLI de M2 implementados; el cierre de M2 sigue pendiente.
-El IPC nativo pasa CI Windows; su validación WSL y los E2E de M2 están en curso.
+CI de M2 pasa en Windows y WSL; sus E2E Windows pasan y los de Linux requieren login.
+La implementación continúa por M3 (panel).
 Todavía no hay paquete instalable.
 Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
 

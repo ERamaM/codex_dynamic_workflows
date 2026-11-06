@@ -1,9 +1,35 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0 automatizado y M1 completados; cierre de M2 en curso.**
+**Estado actual: objetivo activo. M0–M2 implementados; aceptación E2E Linux pendiente de login. Continúa M3.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
-## Reanudación vigente
+## Cierre vigente de M2
+
+CI final completo pasa en **Windows (91 tests) y WSL (92 tests)** después de las
+correcciones. Logs privados persistentes: `.test-homes/m2-final-windows-ci.log`
+(Windows) y `.test-homes/m2-final-ci.log` (copia Linux). Tests con cuotas separados
+de CI; Windows tiene ambos E2E verdes, con las rutas de evidencia que se detallan abajo.
+
+E2E Linux ejecutados con Codex nativo 0.166.0 y home temporal propio: ambos fallan
+porque cada agente devuelve **Your access token could not be refreshed. Please log
+out and sign in again.** Esto es D2, requiere login de la persona; no se reintenta
+en bucle ni se copian credenciales Windows. Evidencia persistente Linux en
+`.test-homes/m2-e2e/e2e.log` y `failures.json`. Copia auth.json retirada por trap,
+comprobada después de CI. El ensayo anterior bajo /tmp falló, pero sus archivos ya
+no estaban disponibles en la siguiente llamada WSL: no se dedujo su causa sin eventos.
+
+También se reprodujo en rojo `path must be shorter than SUN_LEN` con una raíz de
+estado larga. Corrección: el estado sigue en su raíz solicitada; solo el socket
+usa un directorio temporal 0700 y modo 0600, guardado en el estado del runner.
+El test Unix comprueba ambos permisos y stop por ese canal; ahora pasa. No hay
+unsafe propio, rutas fijas, shell para el backend, cambios de lint o de licencias.
+
+M2 queda implementado y técnicamente validado; su E2E Linux se conserva como
+aceptación manual pendiente D2. Se continúa M3 por la excepción explícita de
+README para comprobaciones que requieren una persona. No se declara el E2E Linux
+verde ni se equipara el producto incompleto a la entrega M7.
+
+## Registro de la reanudación de M2
 
 El usuario reactivó el objetivo y ordenó ignorar el tamaño de almacenamiento.
 D1 deja de ser un bloqueo de esta ejecución; su registro inferior es histórico.

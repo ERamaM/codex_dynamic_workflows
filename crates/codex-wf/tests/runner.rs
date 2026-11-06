@@ -4,6 +4,8 @@ use codex_wf::{
     control::{self, ControlCommand},
     runner::{RunConfig, execute, status},
 };
+#[cfg(unix)]
+use std::os::unix::fs::PermissionsExt;
 use std::{sync::Arc, time::Duration};
 use wf_core::{
     AgentOutcome, RunStatus,
@@ -41,6 +43,59 @@ async fn real_backend_streams_started_and_accepts_stop_before_process_finishes()
 }
 fn config(root: &std::path::Path) -> RunConfig {
     RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn long_state_root_still_supports_private_control() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let state_root = root.path().join("long-state-directory-".repeat(8));
+            std::fs::create_dir_all(&state_root).unwrap();
+            let dir = prepare_run(&state_root, SCRIPT, &config(root.path())).unwrap();
+            let plan = FakePlan {
+                delay: Duration::from_secs(60),
+                events: vec![],
+                outcome: AgentOutcome::Stopped,
+            };
+            let task_dir = dir.clone();
+            let task = tokio::task::spawn_local(async move {
+                execute(task_dir, Arc::new(FakeBackend::new(vec![plan]))).await
+            });
+            for _ in 0..100 {
+                if task.is_finished() {
+                    let result = task.await.unwrap();
+                    assert!(result.is_ok(), "runner exited before control: {result:?}");
+                    return;
+                }
+                if status(&dir).unwrap().status == "running" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let endpoint = status(&dir).unwrap().endpoint.unwrap();
+            assert_eq!(
+                std::fs::metadata(&endpoint).unwrap().permissions().mode() & 0o777,
+                0o600
+            );
+            let parent = std::path::Path::new(&endpoint).parent().unwrap();
+            assert_eq!(
+                std::fs::metadata(parent).unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+            control::send(&dir, &ControlCommand::Stop).await.unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(2), task)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                RunStatus::Stopped
+            );
+        })
+        .await;
 }
 
 #[cfg(feature = "test-runner")]

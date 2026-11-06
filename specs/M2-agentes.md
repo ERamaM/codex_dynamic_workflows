@@ -1,6 +1,6 @@
 # M2: Agentes reales
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+**Estado:** implementado; E2E Linux pendiente de login · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -16,7 +16,9 @@ ya compilada: check, 88 tests y CI completo Windows pasan, sin relajar licencias
 T5: ambos E2E reales pasan en Windows. Corrigieron dos fallos no detectados por
 los helpers anteriores: transporte de MCP ausente y pipes heredados por el runner.
 CI Windows posterior pasa con 91 tests; IPC sobre 7b38a09 también pasa CI WSL.
-Falta sincronizar las últimas correcciones y cerrar E2E Linux; ver `verificacion-final.md`.
+CI final pasa en ambos entornos (91 Windows, 92 Linux). E2E Linux ejecutados:
+fallan por token no renovable y requieren login, D2 en `verificacion-final.md`.
+Se continúa M3 conforme a la excepción para comprobaciones que requieren persona.
 Normalizador distingue mensaje final de `turn.completed`; no trata texto intermedio como éxito.
 No hubo 429 real en M0: el caso unitario está etiquetado como sintético, no como fixture capturada.
 
@@ -116,12 +118,17 @@ Consume cuota: ejecútalo solo al cerrar el hito. El workflow tiene 3 agentes de
 - [ ] `e2e_three_agents_with_schema` en PowerShell y WSL.
 - [ ] `e2e_stop_and_resume_reuses_completed`: los agentes terminados no vuelven a gastar tokens.
 
-Ambos verdes en Windows con Codex 0.167.0 y home temporal; WSL todavía pendiente.
+Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Codex
+0.166.0: fallan por autenticación; casillas justificadas por D2, no marcadas como verdes.
 
 **Commit:** `test(e2e): cover real codex workflow`
 
 ## Aceptación
 
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [x] `cargo xtask ci` pasa en Windows y WSL.
 - [ ] Los fin a fin pasan en ambos entornos.
 - [ ] Parar un workflow no deja procesos de `codex` vivos.
+
+Pendientes de aceptación real Linux por D2. Windows: stop/resume y consulta posterior
+de procesos propios pasan; Job Objects y grupos con descendiente se probaron con
+helpers en ambos sistemas. No se deduce de ello un E2E Linux autenticado.
