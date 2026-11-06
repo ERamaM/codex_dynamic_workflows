@@ -1,0 +1,199 @@
+use crate::runner::{RunConfig, RunnerState, write_json};
+use std::fmt::Write as _;
+use std::{
+    fs,
+    io::{self, Write},
+    path::{Path, PathBuf},
+    process::{Command, Stdio},
+    time::{Duration, Instant, SystemTime, UNIX_EPOCH},
+};
+use wf_engine::parse_script;
+use wf_store::RunDir;
+
+/// # Errors
+/// Rejects invalid JavaScript or metadata before creating a runnable record.
+pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunDir, String> {
+    let script = parse_script(source).map_err(|e| e.to_string())?;
+    if !config.cwd.is_absolute() || !config.cwd.is_dir() {
+        return Err("cwd must be an existing absolute directory".into());
+    }
+    if config
+        .max_concurrent
+        .is_some_and(|n| !(1..=16).contains(&n))
+    {
+        return Err("concurrency must be between 1 and 16".into());
+    }
+    let millis = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_err(|e| e.to_string())?
+        .as_millis();
+    let id = format!("run-{millis}-{}", uuid::Uuid::new_v4().simple());
+    let dir = RunDir::create(root, &id).map_err(|e| e.to_string())?;
+    fs::write(dir.script_path(), source).map_err(|e| e.to_string())?;
+    write_json(&dir.path().join("meta.json"), &script.meta)?;
+    write_json(&dir.path().join("args.json"), &config.args)?;
+    write_json(&dir.path().join("run.json"), config)?;
+    RunnerState {
+        status: "prepared".into(),
+        pid: None,
+        paused: false,
+        endpoint: None,
+    }
+    .save(&dir)?;
+    Ok(dir)
+}
+
+/// # Errors
+/// Reports an invalid run directory name.
+pub fn run_id(dir: &RunDir) -> Result<String, String> {
+    dir.path()
+        .file_name()
+        .and_then(|s| s.to_str())
+        .map(str::to_owned)
+        .ok_or_else(|| "invalid run directory".into())
+}
+
+/// # Errors
+/// Reports saved metadata/configuration errors.
+pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
+    let meta: wf_engine::WorkflowMeta = crate::runner::read_json(&dir.path().join("meta.json"))?;
+    let cfg = RunConfig::load(dir)?;
+    let mut text = format!(
+        "{}\n{}\nSandbox ceiling: {:?}\nScript: {}\nWorking directory: {}\nBudget (tokens): {}\nPhases: {}\n",
+        meta.name,
+        meta.description,
+        meta.sandbox,
+        cfg.source_path
+            .as_ref()
+            .unwrap_or(&dir.script_path())
+            .display(),
+        cfg.cwd.display(),
+        cfg.budget
+            .map_or_else(|| "unlimited".into(), |v| v.to_string()),
+        meta.phases
+            .iter()
+            .map(|p| p.title.as_str())
+            .collect::<Vec<_>>()
+            .join(", ")
+    );
+    if resume {
+        let entries = wf_store::read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
+        let policy = wf_engine::ReusePolicy::from_journal(&entries)?;
+        writeln!(
+            text,
+            "Resume {}: at most {} cached agents",
+            run_id(dir)?,
+            policy.cached_count()
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(warning) = super::resume_warning(dir)? {
+            writeln!(text, "WARNING: {warning}").map_err(|e| e.to_string())?;
+        }
+    }
+    Ok(text)
+}
+/// # Errors
+/// Returns an error on input failure or refusal; never defaults to approval.
+pub fn approve(preview: &str, yes: bool) -> Result<(), String> {
+    eprintln!("{preview}");
+    if yes {
+        return Ok(());
+    }
+    eprint!("Start this workflow? [y/N] ");
+    io::stderr().flush().map_err(|e| e.to_string())?;
+    let mut answer = String::new();
+    io::stdin()
+        .read_line(&mut answer)
+        .map_err(|e| e.to_string())?;
+    if matches!(
+        answer.trim().to_ascii_lowercase().as_str(),
+        "y" | "yes" | "s" | "si" | "sí"
+    ) {
+        Ok(())
+    } else {
+        Err("workflow was not approved".into())
+    }
+}
+
+/// # Errors
+/// Reports detachment/startup failure and the path to the runner's diagnostic log.
+pub fn launch_runner(dir: &RunDir) -> Result<u32, String> {
+    launch_with_program(dir, &std::env::current_exe().map_err(|e| e.to_string())?)
+}
+
+/// Separate executable argument permits integration tests without a production fake backend.
+/// # Errors
+/// Reports startup or detachment errors.
+pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> {
+    let root: PathBuf = dir
+        .path()
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("invalid run directory")?
+        .into();
+    let log = fs::OpenOptions::new()
+        .create(true)
+        .append(true)
+        .open(dir.path().join("runner.log"))
+        .map_err(|e| e.to_string())?;
+    let mut command = Command::new(program);
+    command
+        .arg("runner")
+        .arg(run_id(dir)?)
+        .env("CODEX_WF_HOME", root)
+        .stdin(Stdio::null())
+        .stdout(log.try_clone().map_err(|e| e.to_string())?)
+        .stderr(log);
+    let mut command = process_wrap::std::CommandWrap::from(command);
+    #[cfg(windows)]
+    command.wrap(process_wrap::std::CreationFlags(
+        windows::Win32::System::Threading::CREATE_BREAKAWAY_FROM_JOB
+            | windows::Win32::System::Threading::DETACHED_PROCESS
+            | windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP,
+    ));
+    #[cfg(unix)]
+    command.wrap(process_wrap::std::ProcessSession);
+    let spawned = command.spawn();
+    #[cfg(windows)]
+    let spawned = match spawned {
+        Err(error) if error.kind() == io::ErrorKind::PermissionDenied => {
+            let warning = "Windows denied breakaway from the inherited process job. Runner starts in the background but can be interrupted when the host closes; use resume afterwards.";
+            write_json(&dir.path().join("detachment-warning.json"), &warning)?;
+            eprintln!("WARNING: {warning}");
+            // A repeated wrapper registration merges instead of replacing flags.
+            command = process_wrap::std::CommandWrap::from(command.into_command());
+            command.wrap(process_wrap::std::CreationFlags(
+                windows::Win32::System::Threading::DETACHED_PROCESS
+                    | windows::Win32::System::Threading::CREATE_NEW_PROCESS_GROUP,
+            ));
+            command.spawn()
+        }
+        other => other,
+    };
+    let mut child = spawned.map_err(|e| {
+        format!(
+            "cannot start background runner: {e}; log: {}",
+            dir.path().join("runner.log").display()
+        )
+    })?;
+    let pid = child.id();
+    let started = Instant::now();
+    loop {
+        if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
+            if !exit.success() {
+                return Err(format!(
+                    "runner exited {exit}; see {}",
+                    dir.path().join("runner.log").display()
+                ));
+            }
+            break;
+        }
+        if crate::runner::status(dir)?.status != "prepared"
+            || started.elapsed() > Duration::from_secs(1)
+        {
+            break;
+        }
+        std::thread::sleep(Duration::from_millis(10));
+    }
+    Ok(pid)
+}

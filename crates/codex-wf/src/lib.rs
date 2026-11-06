@@ -1,0 +1,5 @@
+//! CLI services shared by the detached runner, MCP server and tests.
+pub mod cli;
+pub mod commands;
+pub mod control;
+pub mod runner;

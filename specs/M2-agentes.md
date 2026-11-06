@@ -1,6 +1,6 @@
 # M2: Agentes reales
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M1 · **Diseño:** §5, §7, §8
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -8,6 +8,11 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 
 
 **Objetivo:** ejecutar workflows reales con `codex exec` desde `codex-wf run`, desacoplados y reanudables.
+
+Progreso: T1 normalizador (47967af), T2 backend (1827c01), T3 worktrees (9cefe72)
+verificados y comprometidos. T4 implementada y verificada en Windows; T5 y cierre pendientes.
+Normalizador distingue mensaje final de `turn.completed`; no trata texto intermedio como éxito.
+No hubo 429 real en M0: el caso unitario está etiquetado como sintético, no como fixture capturada.
 
 ## Tarea 1: Normalizar eventos
 

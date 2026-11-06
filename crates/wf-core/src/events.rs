@@ -21,6 +21,9 @@ pub enum RunStatus {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum RunEvent {
+    Paused {
+        paused: bool,
+    },
     RunStarted {
         run_id: String,
         name: String,

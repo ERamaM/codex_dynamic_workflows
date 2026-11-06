@@ -41,6 +41,29 @@ pub struct Scheduler {
     sink: Option<Arc<dyn EventSink>>,
     failure: Mutex<Option<String>>,
     reuse: Mutex<Option<ReusePolicy>>,
+    controls: Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentDirective {
+    None,
+    Stop,
+    Restart,
+}
+enum Attempt {
+    Outcome(AgentOutcome),
+    Restart,
+}
+struct ControlLease<'a> {
+    id: &'a str,
+    controls: &'a Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
+}
+impl Drop for ControlLease<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut controls) = self.controls.lock() {
+            controls.remove(self.id);
+        }
+    }
 }
 
 impl fmt::Debug for Scheduler {
@@ -143,6 +166,7 @@ impl Scheduler {
             sink: None,
             failure: Mutex::new(None),
             reuse: Mutex::new(None),
+            controls: Mutex::new(BTreeMap::new()),
         })
     }
 
@@ -166,9 +190,40 @@ impl Scheduler {
 
     pub fn pause(&self) {
         self.paused.send_replace(true);
+        if let Err(error) = self.record(RunEvent::Paused { paused: true }) {
+            self.fail(error);
+        }
     }
     pub fn continue_run(&self) {
         self.paused.send_replace(false);
+        if let Err(error) = self.record(RunEvent::Paused { paused: false }) {
+            self.fail(error);
+        }
+    }
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        *self.paused.borrow()
+    }
+    /// # Errors
+    /// Reports an inactive agent or unavailable scheduler state.
+    pub fn stop_agent(&self, id: &str) -> Result<(), String> {
+        self.direct_agent(id, AgentDirective::Stop)
+    }
+    /// # Errors
+    /// Reports an inactive agent or unavailable scheduler state.
+    pub fn restart_agent(&self, id: &str) -> Result<(), String> {
+        self.direct_agent(id, AgentDirective::Restart)
+    }
+    fn direct_agent(&self, id: &str, directive: AgentDirective) -> Result<(), String> {
+        let controls = self
+            .controls
+            .lock()
+            .map_err(|_| "agent control lock poisoned")?;
+        let sender = controls
+            .get(id)
+            .ok_or_else(|| format!("agent is not active: {id}"))?;
+        sender.send_replace(directive);
+        Ok(())
     }
     pub fn stop(&self) {
         self.cancel.cancel();
@@ -234,7 +289,16 @@ impl Scheduler {
         })
     }
 
-    async fn attempt(&self, id: &str, spec: AgentSpec) -> Result<AgentOutcome, String> {
+    async fn attempt(
+        &self,
+        id: &str,
+        spec: AgentSpec,
+        directive: &mut watch::Receiver<AgentDirective>,
+    ) -> Result<Attempt, String> {
+        match *directive.borrow_and_update() {
+            AgentDirective::Stop => return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
+            AgentDirective::Restart | AgentDirective::None => {}
+        }
         let stall = Duration::from_millis(spec.stall_ms.unwrap_or(600_000));
         let cancel = self.cancel.child_token();
         let _guard = cancel.clone().drop_guard();
@@ -246,16 +310,24 @@ impl Scheduler {
         loop {
             tokio::select! {
                 biased;
-                ()=self.cancel.cancelled()=>return Ok(AgentOutcome::Stopped),
+                ()=self.cancel.cancelled()=>return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
+                changed=directive.changed()=>{
+                    changed.map_err(|_|"agent control closed")?;
+                    match *directive.borrow_and_update() {
+                        AgentDirective::Stop=>return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
+                        AgentDirective::Restart=>return Ok(Attempt::Restart),
+                        AgentDirective::None=>{},
+                    }
+                },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{self.observe(id,event)?;timeout.as_mut().reset(tokio::time::Instant::now()+stall);},
                     None=>receiving=false,
                 },
                 outcome=&mut future=>{
                     while let Ok(event)=rx.try_recv(){self.observe(id,event)?;}
-                    return Ok(outcome);
+                    return Ok(Attempt::Outcome(outcome));
                 },
-                ()=&mut timeout=>return Ok(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true}),
+                ()=&mut timeout=>return Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true})),
             }
         }
     }
@@ -296,6 +368,15 @@ impl Scheduler {
         mut spec: AgentSpec,
         validator: Option<&jsonschema::JSONSchema>,
     ) -> Result<AgentOutcome, String> {
+        let (control, mut directive) = watch::channel(AgentDirective::None);
+        self.controls
+            .lock()
+            .map_err(|_| "agent control lock poisoned")?
+            .insert(id.into(), control);
+        let _lease = ControlLease {
+            id,
+            controls: &self.controls,
+        };
         let original_prompt = spec.prompt.clone();
         let mut retryable_failures = 0_u32;
         let mut schema_failures = 0_u32;
@@ -304,7 +385,18 @@ impl Scheduler {
             if !self.unpaused().await {
                 break AgentOutcome::Stopped;
             }
-            let outcome = self.attempt(id, spec.clone()).await?;
+            let outcome = match self.attempt(id, spec.clone(), &mut directive).await? {
+                Attempt::Outcome(outcome) => outcome,
+                Attempt::Restart => {
+                    attempt += 1;
+                    self.record(RunEvent::Retry {
+                        id: id.into(),
+                        attempt,
+                        reason: "restart requested by user".into(),
+                    })?;
+                    continue;
+                }
+            };
             let reason = match outcome {
                 AgentOutcome::Completed {
                     text,

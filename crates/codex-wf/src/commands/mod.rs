@@ -1,0 +1,18 @@
+mod resume;
+mod run;
+mod status;
+pub use resume::{resume_warning, validate_resume};
+pub use run::{approve, launch_runner, launch_with_program, prepare_run, preview, run_id};
+pub use status::{list_runs, select_run};
+
+#[must_use]
+pub fn digest(bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    const HEX: &[u8; 16] = b"0123456789abcdef";
+    let mut encoded = String::with_capacity(64);
+    for byte in Sha256::digest(bytes) {
+        encoded.push(char::from(HEX[usize::from(byte >> 4)]));
+        encoded.push(char::from(HEX[usize::from(byte & 15)]));
+    }
+    encoded
+}

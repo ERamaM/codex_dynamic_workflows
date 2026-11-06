@@ -3,6 +3,31 @@
 **Estado actual: M0 automatizado y M1 completados; continúa M2.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
+## M2 en curso: backend y runner
+
+T1–T3: commits 47967af, 1827c01 y 9cefe72. CI nativo WSL pasa sobre 9cefe72:
+normalización de fixtures reales, stdin grande Unicode, cwd con espacios, cancelación y
+destrucción del futuro que matan también al hijo, y worktrees Git temporales.
+T4: runner, CLI y canal local implementados; nueve pruebas de runner más la suite Windows
+pasan con `cargo test --workspace --all-features --locked` (escalación para helpers/Git).
+`cargo xtask check` pasa. Aún falta cerrar CI/E2E de M2 y los hitos M3–M7.
+
+El canal usa named pipe con DACL protegida de derechos exclusivos del propietario en Windows,
+y socket Unix 0600 en Linux; mensajes de hasta 64 KiB y timeout de cinco segundos.
+`status` usa el lease del kernel, no confía en que el PID siga perteneciendo al runner.
+Se verificaron pausa/continuación, parada/reinicio individual, exclusión de segundo runner,
+detección de interrupción, reanudación sin otra llamada al backend y aviso de ediciones parciales.
+
+Decisión de entorno M2: `CREATE_BREAKAWAY_FROM_JOB` falló con acceso denegado dentro y fuera
+del sandbox. Se usa la alternativa de proceso desacoplado sin breakaway y un aviso persistente.
+La prueba de devolución rápida con runner aún activo pasa; supervivencia al cierre completo
+del anfitrión Windows queda como paso manual, sin prometerla. El sandbox también puede detener
+el lanzamiento de helpers compilados sin devolver error inmediato: la suite escalada terminó
+en segundos y pasó; el intento atascado se detuvo, sin contar su resultado como verde.
+
+Última medida de C: 5 468 299 264 bytes. Se mantiene el veto a nuevas compilaciones por debajo
+de 5 GB y se limpiarán targets propios antes del siguiente hito. No se borran cachés ajenas.
+
 ## M1: implementación y gate cerrado
 
 Fuente validada: **ec82e17**. `cargo xtask ci` ejecutado y verde en **Windows y WSL**:

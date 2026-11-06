@@ -8,3 +8,34 @@ publish.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+wf-core = { path = "../wf-core", version = "0.0.0" }
+wf-engine = { path = "../wf-engine", version = "0.0.0" }
+wf-store = { path = "../wf-store", version = "0.0.0" }
+wf-codex = { path = "../wf-codex", version = "0.0.0" }
+clap = { version = "4.6", features = ["derive"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time", "sync", "io-util", "net"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+interprocess = { version = "2.4.7", features = ["tokio"] }
+uuid = { version = "1", features = ["v4"] }
+tempfile = "3"
+sha2 = "0.11"
+process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-session", "creation-flags"] }
+
+[target.'cfg(windows)'.dependencies]
+widestring = "1"
+windows = { version = "0.62", features = ["Win32_System_Threading"] }
+
+[dev-dependencies]
+wf-core = { path = "../wf-core", version = "0.0.0", features = ["test-support"] }
+
+[features]
+test-runner = ["wf-core/test-support"]
+
+[[bin]]
+name = "wf-runner-test"
+path = "tests/support/runner_process.rs"
+required-features = ["test-runner"]

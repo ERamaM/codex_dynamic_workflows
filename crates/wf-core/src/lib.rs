@@ -1,6 +1,8 @@
 //! Shared types and process-independent backend boundary.
 
 mod backend;
+mod control;
+pub use control::ControlCommand;
 mod events;
 mod key;
 mod limits;

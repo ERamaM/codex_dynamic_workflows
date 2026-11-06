@@ -1,0 +1,262 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Test assertions only.
+use codex_wf::{
+    commands::{prepare_run, validate_resume},
+    control::{self, ControlCommand},
+    runner::{RunConfig, execute, status},
+};
+use std::{sync::Arc, time::Duration};
+use wf_core::{
+    AgentOutcome, RunStatus,
+    fake::{FakeBackend, FakePlan},
+};
+use wf_store::RunDir;
+
+const SCRIPT: &str =
+    "export const meta={name:'test',description:'runner test'}; return await agent('test');";
+fn config(root: &std::path::Path) -> RunConfig {
+    RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
+}
+
+#[tokio::test]
+async fn second_runner_for_same_run_fails_clearly() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+    let _lease = wf_store::RunSink::acquire(dir.clone()).unwrap();
+    let error = execute(dir, Arc::new(FakeBackend::new(vec![])))
+        .await
+        .unwrap_err();
+    assert!(error.contains("already has a runner"), "{error}");
+}
+
+#[tokio::test]
+async fn dead_runner_is_reported_as_interrupted() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+    let mut state = status(&dir).unwrap();
+    state.status = "running".into();
+    state.pid = Some(u32::MAX);
+    state.save(&dir).unwrap();
+    assert_eq!(status(&dir).unwrap().status, "interrupted");
+}
+
+#[tokio::test]
+async fn pause_continue_stop_and_restart_work_over_control_channel() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+            let plan = FakePlan {
+                delay: Duration::from_secs(60),
+                events: vec![],
+                outcome: AgentOutcome::Stopped,
+            };
+            let backend = Arc::new(FakeBackend::new(vec![plan.clone(), plan]));
+            let task_dir = dir.clone();
+            let task = tokio::task::spawn_local(async move { execute(task_dir, backend).await });
+            for _ in 0..100 {
+                if status(&dir).unwrap().status == "running" {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+            let paused = control::send(&dir, &ControlCommand::Pause).await.unwrap();
+            assert_eq!(paused["paused"], true);
+            let resumed = control::send(&dir, &ControlCommand::Continue)
+                .await
+                .unwrap();
+            assert_eq!(resumed["paused"], false);
+            control::send(
+                &dir,
+                &ControlCommand::RestartAgent {
+                    id: "agent-1".into(),
+                },
+            )
+            .await
+            .unwrap();
+            control::send(&dir, &ControlCommand::Stop).await.unwrap();
+            assert_eq!(
+                tokio::time::timeout(Duration::from_secs(5), task)
+                    .await
+                    .unwrap()
+                    .unwrap()
+                    .unwrap()
+                    .status,
+                RunStatus::Stopped
+            );
+        })
+        .await;
+}
+
+#[test]
+fn resume_completed_requires_force() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+    let mut state = status(&dir).unwrap();
+    state.status = "completed".into();
+    state.save(&dir).unwrap();
+    assert!(
+        validate_resume(&dir, false)
+            .unwrap_err()
+            .contains("--force")
+    );
+    // Still requires a journal, rather than inventing a resumable run.
+    assert!(
+        validate_resume(&dir, true)
+            .unwrap_err()
+            .contains("nothing to resume")
+    );
+}
+
+#[test]
+fn saved_run_paths_are_portable_and_script_is_not_executed_during_prepare() {
+    let root = tempfile::Builder::new()
+        .prefix("wf café ")
+        .tempdir()
+        .unwrap();
+    let dir: RunDir = prepare_run(
+        root.path(),
+        "export const meta={name:'test',description:'runner test'}; throw Error('not executed');",
+        &config(root.path()),
+    )
+    .unwrap();
+    assert!(dir.script_path().exists());
+    assert_eq!(status(&dir).unwrap().status, "prepared");
+}
+
+#[cfg(feature = "test-runner")]
+#[tokio::test]
+async fn run_returns_run_id_while_runner_continues() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+    let started = std::time::Instant::now();
+    let pid = codex_wf::commands::launch_with_program(
+        &dir,
+        std::path::Path::new(env!("CARGO_BIN_EXE_wf-runner-test")),
+    )
+    .unwrap();
+    assert!(started.elapsed() < Duration::from_secs(3));
+    assert_ne!(pid, std::process::id());
+    assert_eq!(status(&dir).unwrap().status, "running");
+    control::send(&dir, &ControlCommand::Stop).await.unwrap();
+    for _ in 0..100 {
+        if status(&dir).unwrap().status == "stopped" {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert_eq!(status(&dir).unwrap().status, "stopped");
+}
+
+#[tokio::test]
+async fn completed_runner_resumes_without_another_backend_call() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![FakePlan {
+        delay: Duration::ZERO,
+        events: vec![wf_core::AgentEvent::Tokens {
+            input: 10,
+            output: 2,
+        }],
+        outcome: AgentOutcome::Completed {
+            text: "cached".into(),
+            value: None,
+            worktree: None,
+        },
+    }]));
+    let first = execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(first.status, RunStatus::Completed);
+    validate_resume(&dir, true).unwrap();
+    let second = execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(first, second);
+    assert_eq!(backend.requests().unwrap().len(), 1);
+    assert!(
+        wf_store::read_events(&dir)
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, wf_core::RunEvent::AgentReused { .. }))
+    );
+}
+
+#[test]
+fn resume_warns_about_dirty_tree_for_write_agents() {
+    let root = tempfile::tempdir().unwrap();
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .args(args)
+            .current_dir(root.path())
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    };
+    git(&["init", "--initial-branch=main"]);
+    std::fs::write(root.path().join("partial.txt"), "unfinished agent edit").unwrap();
+    let source = "export const meta={name:'test',description:'write test',sandbox:'workspace-write'}; return null;";
+    let dir = prepare_run(root.path(), source, &config(root.path())).unwrap();
+    wf_store::Journal::open(dir.journal_path()).unwrap();
+    assert!(
+        codex_wf::commands::resume_warning(&dir)
+            .unwrap()
+            .unwrap()
+            .contains("partial edits")
+    );
+}
+
+#[tokio::test]
+async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+            let plan = FakePlan {
+                delay: Duration::from_secs(60),
+                events: vec![],
+                outcome: AgentOutcome::Stopped,
+            };
+            let backend = Arc::new(FakeBackend::new(vec![plan.clone(), plan]));
+            let task_backend = backend.clone();
+            let task_dir = dir.clone();
+            let task =
+                tokio::task::spawn_local(async move { execute(task_dir, task_backend).await });
+            for _ in 0..200 {
+                if backend.requests().unwrap().len() == 1 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            control::send(
+                &dir,
+                &ControlCommand::RestartAgent {
+                    id: "agent-1".into(),
+                },
+            )
+            .await
+            .unwrap();
+            for _ in 0..200 {
+                if backend.requests().unwrap().len() == 2 {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+            assert_eq!(backend.requests().unwrap().len(), 2);
+            control::send(
+                &dir,
+                &ControlCommand::StopAgent {
+                    id: "agent-1".into(),
+                },
+            )
+            .await
+            .unwrap();
+            let output = tokio::time::timeout(Duration::from_secs(3), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(output.status, RunStatus::Completed);
+            assert_eq!(output.result, serde_json::Value::Null);
+        })
+        .await;
+}

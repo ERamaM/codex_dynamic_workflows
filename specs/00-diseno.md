@@ -82,7 +82,8 @@ Se acepta el mayor coste de desarrollo. Codex en WSL tampoco necesita nvm: las v
 ### Actualización M0 (2026-11-06)
 
 Ver `M0-resultados.md` y `verificacion-final.md`: Windows verificado con Codex 0.166.0
-(versión mínima comprobada). M0 sigue bloqueado por los requisitos Linux; M1–M7 no están aceptados.
+(versión mínima comprobada). La toolchain Linux ya está resuelta sin sudo y M1 pasa CI
+en ambos entornos; M2 está en implementación. Los gates interactivos siguen pendientes.
 Se mantienen exec y el presupuesto en tokens: se observaron eventos finales y uso real.
 `--worktree` no admite `--ephemeral` y no informa su ruta en JSONL: M2 gestionará árboles
 propios con Git y `-C`. La desactivación `mcp_servers.<nombre>.enabled=false` está probada.
@@ -254,6 +255,14 @@ codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
 **El runner está pensado para sobrevivir al cierre de Codex**, a confirmar en M0. Si el proceso muere, por ejemplo al apagarse WSL, la ejecución queda como `interrupted` y se reanuda desde el journal.
 
 Una ejecución `completed` solo se reanuda con `--force`, o `force: true` por MCP. Los worktrees de agentes sin cambios se eliminan; los que tengan cambios se conservan y se indican en el informe.
+
+Decisión M2 basada en ejecución real: Windows puede denegar `CREATE_BREAKAWAY_FROM_JOB`
+incluso fuera del sandbox. En ese caso se arranca con `DETACHED_PROCESS` y grupo propio,
+sin solicitar breakaway; queda un aviso persistente en eventos y resultado de que el job
+del anfitrión puede interrumpirlo. No se promete supervivencia al cierre de ese anfitrión.
+El runner se reanuda desde el journal. Los worktrees propios usan HEAD separado, sin crear
+ramas; conservan también commits aunque el árbol quede limpio. Su reutilización compara
+HEAD, diferencias de índice/árbol y contenido de archivos no seguidos, con snapshot persistido.
 
 ## 9. Integración con Codex
 
