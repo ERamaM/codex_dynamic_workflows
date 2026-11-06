@@ -147,7 +147,31 @@ No se lanzaron más de 16 simultáneos. Linux: no comprobado por T1.
 - Solo se verificaron rquickjs, rmcp y sus dependencias; no se afirma haber compilado las futuras
   dependencias de M1–M7 ni un producto estático terminado.
 
-## Aceptación y siguiente paso
+## Actualización posterior: toolchain y sesión (2026-11-06)
+
+Las limitaciones de toolchain citadas arriba son históricas: se resolvieron con
+Rust y sysroot locales, y CI de M0/M1 pasó en Windows y WSL. El spike también enlazó
+en musl. Véase el registro vigente en `verificacion-final.md`.
+
+Pruebas posteriores sin turno de modelo en TUI Windows nativa y home temporal:
+
+- `ui-evidence.json`: MCP real, WT new-tab/split/focus exit 0; sin inspección visual.
+- Hijo heartbeat con breakaway denegado/fallback murió al cerrar la TUI; hijos
+  abiertos mediante WT siguieron vivos y después se cerraron con su marcador.
+- Elicitation form/url anunciado y formulario mostrado. Esc devolvió cancel real,
+  guardado en `elicitation-cancel.json`. Accept e inicio de workflow no probados.
+- SessionEnd produjo tres payloads con el id correcto tras confianza normal de
+  hooks. SessionStart sin turno no observado; UserPromptSubmit pendiente.
+- Variables de id heredadas apuntaban al hilo exterior; quitándolas eran null.
+  tools/list solo llevó progressToken, no se inspeccionó tools/call.
+- TUI Linux detenida en login; tmux privado cerrado y copia temporal auth eliminada.
+- El revisor automático denegó enviar un prompt en M0 porque consumiría cuota fuera
+  de los gates E2E. No se reintentó por queue ni se simuló entrega.
+
+Estos scripts Python son probes de desarrollo, no el MCP/panel de producto.
+La aceptación visual, el despertar de sesión y Linux autenticado siguen pendientes.
+
+## Aceptación histórica de la primera ejecución
 
 Cada incógnita tiene evidencia o motivo de no comprobación. No está cerrado M0:
 CI Linux es un requisito técnico y falta la aceptación interactiva.

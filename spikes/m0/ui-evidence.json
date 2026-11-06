@@ -1,0 +1,156 @@
+{
+    "date_utc":  "2026-11-06T12:20:02.2798102Z",
+    "codex_version":  "0.166.0",
+    "mode":  "Windows native TUI via PTY, --no-daemon, read-only, on-request",
+    "model_turn_requested":  false,
+    "terminal":  {
+                     "available":  true,
+                     "window":  "codex-wf-m0-4966e5c5-00c2-4b73-80e3-379d4ccf9dcc",
+                     "commands":  [
+                                      {
+                                          "action":  "new-tab",
+                                          "exit":  0,
+                                          "stderr":  ""
+                                      },
+                                      {
+                                          "action":  "split-pane",
+                                          "exit":  0,
+                                          "stderr":  ""
+                                      },
+                                      {
+                                          "action":  "move-focus",
+                                          "exit":  0,
+                                          "stderr":  ""
+                                      },
+                                      {
+                                          "action":  "move-focus",
+                                          "exit":  0,
+                                          "stderr":  ""
+                                      }
+                                  ]
+                 },
+    "detachment":  {
+                       "after_tui_close":  {
+                                               "value":  [
+                                                             {
+                                                                 "Kind":  "heartbeat",
+                                                                 "Before":  1793966200083207600,
+                                                                 "After":  1793966200083207600,
+                                                                 "Advancing":  false,
+                                                                 "Pid":  35884,
+                                                                 "Alive":  false
+                                                             },
+                                                             {
+                                                                 "Kind":  "panel-main",
+                                                                 "Before":  1793966205343691000,
+                                                                 "After":  1793966208353925500,
+                                                                 "Advancing":  true,
+                                                                 "Pid":  11268,
+                                                                 "Alive":  true
+                                                             },
+                                                             {
+                                                                 "Kind":  "panel-split",
+                                                                 "Before":  1793966205274437000,
+                                                                 "After":  1793966208280380000,
+                                                                 "Advancing":  true,
+                                                                 "Pid":  20728,
+                                                                 "Alive":  true
+                                                             }
+                                                         ],
+                                               "Count":  3
+                                           },
+                       "child":  {
+                                     "pid":  35884,
+                                     "warning":  "breakaway denied; retry without breakaway",
+                                     "started_ns":  1793966179971773300
+                                 }
+                   },
+    "session_environment":  {
+                                "tool_list_metadata_keys":  [
+                                                                "progressToken"
+                                                            ],
+                                "unset_session_env_remains_null":  true,
+                                "inherited_id_different_from_tui":  true
+                            },
+    "elicitation":  {
+                        "capabilities":  {
+                                             "experimental":  {
+                                                                  "codex/auth-change":  {
+
+                                                                                        }
+                                                              },
+                                             "elicitation":  {
+                                                                 "form":  {
+
+                                                                          },
+                                                                 "url":  {
+
+                                                                         }
+                                                             }
+                                         },
+                        "response":  {
+                                         "jsonrpc":  "2.0",
+                                         "id":  "m0-elicitation",
+                                         "result":  {
+                                                        "action":  "cancel"
+                                                    }
+                                     }
+                    },
+    "lifecycle":  [
+                      {
+                          "session_id":  "01a1b0bc-b052-7562-867a-90c2d026aef8",
+                          "hook_event_name":  "SessionEnd",
+                          "model":  null,
+                          "source":  null,
+                          "reason":  "other",
+                          "permission_mode":  null,
+                          "input_keys":  [
+                                             "cwd",
+                                             "hook_event_name",
+                                             "reason",
+                                             "session_id",
+                                             "transcript_path"
+                                         ],
+                          "time_ns":  1793966704844173200
+                      },
+                      {
+                          "session_id":  "01a1b0bf-fdb4-7861-ac45-552acc90aa7e",
+                          "hook_event_name":  "SessionEnd",
+                          "model":  null,
+                          "source":  null,
+                          "reason":  "other",
+                          "permission_mode":  null,
+                          "input_keys":  [
+                                             "cwd",
+                                             "hook_event_name",
+                                             "reason",
+                                             "session_id",
+                                             "transcript_path"
+                                         ],
+                          "time_ns":  1793966836966542200
+                      },
+                      {
+                          "session_id":  "01a1b0bc-b052-7562-867a-90c2d026aef8",
+                          "hook_event_name":  "SessionEnd",
+                          "model":  null,
+                          "source":  null,
+                          "reason":  "other",
+                          "permission_mode":  null,
+                          "input_keys":  [
+                                             "cwd",
+                                             "hook_event_name",
+                                             "reason",
+                                             "session_id",
+                                             "transcript_path"
+                                         ],
+                          "time_ns":  1793967046537209900
+                      }
+                  ],
+    "linux":  "Native TUI stopped at sign-in selection; MCP not started; private tmux stopped",
+    "limitations":  [
+                        "No model turn; user prompt / queue wake-up test rejected by automatic approval review",
+                        "SessionStart not observed in empty startup/resume; UserPromptSubmit untested",
+                        "CLI split/focus exit codes and child WT_SESSION measured; visual focus not inspected",
+                        "Python probe is development-only, not production MCP or runner"
+                    ]
+}

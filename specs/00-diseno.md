@@ -87,11 +87,19 @@ en ambos entornos; M2 está en implementación. Los gates interactivos siguen pe
 Se mantienen exec y el presupuesto en tokens: se observaron eventos finales y uso real.
 `--worktree` no admite `--ephemeral` y no informa su ruta en JSONL: M2 gestionará árboles
 propios con Git y `-C`. La desactivación `mcp_servers.<nombre>.enabled=false` está probada.
-La aprobación normal de herramientas y elicitation requieren completar la prueba interactiva;
-no se autoaprueban. env_vars transmite las cuatro variables de terminal en el probe Windows.
+La TUI Windows mostró un formulario elicitation real y Esc devolvió cancel, sin turno
+de modelo. Falta probar accept e inicio autorizado; M4 conserva elicitation como vía
+preferida. No se autoaprueban herramientas. env_vars transmite las cuatro variables
+de terminal en el probe Windows.
+SessionEnd sí entrega el id real de la TUI tras confiar el hook por el flujo normal;
+SessionStart sin turno no se observó. Las variables CODEX_THREAD_ID/CODEX_SESSION_ID
+heredadas pueden pertenecer a otro hilo y no vinculan de forma segura al llamante.
+En el probe MCP Windows, el fallback sin breakaway murió al cerrar Codex; los hijos
+abiertos por Windows Terminal sobrevivieron. No se extrapola al runner Rust: M4
+debe probar ese ciclo y exponer la degradación si no puede garantizar desacoplamiento.
 queue/add despierta un hilo app-server, pero la entrega a una TUI y la asociación de sesión
 no se han verificado: M6 conserva su gate y M4 su alternativa de consulta del resultado.
-El spike rmcp/QuickJS enlaza estático en Windows; no se extrapola al futuro producto ni a musl.
+El spike rmcp/QuickJS enlaza estático en Windows y musl; no se extrapola al futuro producto.
 
 ### Comprobado
 - **QuickJS en Rust** (`rquickjs` 0.14, prueba desechable en Windows):

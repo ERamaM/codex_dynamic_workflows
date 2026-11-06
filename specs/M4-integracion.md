@@ -11,6 +11,12 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 
+Actualización M0: elicitation mostró formulario real en Windows y devolvió cancel;
+conservar esa vía y probar accept antes de dar aprobación por cerrada. SessionEnd
+entrega el id correcto, pero las variables de id heredadas no identifican al llamante.
+Un hijo MCP con fallback sin breakaway murió al cerrar Codex; los hijos abiertos
+por WT sobrevivieron. El runner de producto debe medir y mostrar esa degradación.
+
 ## Tarea 1: Servidor MCP
 
 **Archivos:** crea `crates/codex-wf/src/mcp/{mod,tools,preview,tokens}.rs`.
