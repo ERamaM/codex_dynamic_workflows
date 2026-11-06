@@ -1,0 +1,19 @@
+[package]
+name = "wf-engine"
+description = "Isolated JavaScript workflows and scheduling without processes or network"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wf-core = { path = "../wf-core" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+oxc_allocator = "0.157"
+oxc_parser = "0.157"
+oxc_ast = "0.157"
+oxc_span = "0.157"
