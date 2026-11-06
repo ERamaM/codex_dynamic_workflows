@@ -39,7 +39,7 @@ def main():
                 out = (error.stdout or b"").decode("utf-8", "replace")
                 err = (error.stderr or b"").decode("utf-8", "replace")
                 code = "timeout-killed"
-            for original, replacement in [(scratch, "<SCRATCH>"), (home, "<CODEX_HOME>"), (str(root), "<REPO>"), (os.environ.get("USERPROFILE", "__none__"), "<USERPROFILE>")]:
+            for original, replacement in [(scratch, "<SCRATCH>"), (home, "<CODEX_HOME>"), (str(root), "<REPO>"), (os.path.expanduser("~"), "<USERHOME>"), (os.environ.get("USERPROFILE", "__none__"), "<USERPROFILE>")]:
                 out = out.replace(original, replacement).replace(original.replace("\\", "\\\\"), replacement)
                 err = err.replace(original, replacement)
             (private / (name + ".stderr.txt")).write_text(err, encoding="utf-8")

@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
-. $CODEX_WF_WINDOWS_REPO/spikes/m0/wsl-env.sh
+script_dir="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+. "$script_dir/wsl-env.sh"
 cd "$HOME/code/dynamic_workflow"
 export CC="$wf_tool_root/usr/bin/musl-gcc"
 unset CFLAGS
