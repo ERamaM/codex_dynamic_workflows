@@ -16,12 +16,18 @@ use wf_store::RunDir;
 const SCRIPT: &str =
     "export const meta={name:'test',description:'runner test'}; return await agent('test');";
 
+// Native executable startup can include OS scanning on Windows. The fixture waits
+// for 60 seconds, so this still fails if the CLI inherits its captured pipes and
+// waits for agent completion. Product cancellation deadlines remain unchanged.
+#[cfg(feature = "test-runner")]
+const NATIVE_STARTUP_TIMEOUT: Duration = Duration::from_secs(30);
+
 #[cfg(feature = "test-runner")]
 #[tokio::test]
 async fn real_backend_streams_started_and_accepts_stop_before_process_finishes() {
     tokio::task::LocalSet::new().run_until(async {
         let root = tempfile::tempdir().unwrap();
-        let source = "export const meta={name:'control',description:'process control'}; await agent('fast'); return await agent('slow');";
+        let source = "export const meta={name:'control',description:'process control'}; await agent('fast'); return await agent('panel-wait');";
         let dir = prepare_run(root.path(), source, &config(root.path())).unwrap();
         let backend = wf_codex::CodexBackend {
             program: env!("CARGO_BIN_EXE_wf-runner-test").into(),
@@ -29,7 +35,7 @@ async fn real_backend_streams_started_and_accepts_stop_before_process_finishes()
         };
         let run_dir = dir.clone();
         let task = tokio::task::spawn_local(async move { execute(run_dir, Arc::new(backend)).await });
-        tokio::time::timeout(Duration::from_secs(3), async {
+        tokio::time::timeout(NATIVE_STARTUP_TIMEOUT, async {
             loop {
                 let events = wf_store::read_events(&dir).unwrap();
                 if events.iter().any(|event| matches!(event, wf_core::RunEvent::AgentUpdate { id, event: wf_core::AgentEvent::Started { .. } } if id=="agent-2")) { break; }
@@ -105,7 +111,7 @@ async fn captured_cli_returns_before_background_agent_finishes() {
     let script = root.path().join("workflow.js");
     std::fs::write(
         &script,
-        "export const meta={name:'detach',description:'captured CLI'}; return await agent('slow');",
+        "export const meta={name:'detach',description:'captured CLI'}; return await agent('panel-wait');",
     )
     .unwrap();
     let state_root = root.path().join("state");
@@ -119,9 +125,9 @@ async fn captured_cli_returns_before_background_agent_finishes() {
         .env("CODEX_WF_HOME", &state_root)
         .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_wf-runner-test"));
     let mut task = tokio::task::spawn_blocking(move || command.output().unwrap());
-    let result = tokio::time::timeout(Duration::from_secs(2), &mut task).await;
+    let result = tokio::time::timeout(NATIVE_STARTUP_TIMEOUT, &mut task).await;
     if result.is_err() {
-        // The fixture finishes after four seconds, so a failure also reaps the CLI.
+        // The bounded fixture eventually finishes, so a failure also reaps the CLI.
         task.await.unwrap();
         assert!(
             result.is_ok(),
@@ -265,7 +271,7 @@ async fn run_returns_run_id_while_runner_continues() {
         std::path::Path::new(env!("CARGO_BIN_EXE_wf-runner-test")),
     )
     .unwrap();
-    assert!(started.elapsed() < Duration::from_secs(3));
+    assert!(started.elapsed() < NATIVE_STARTUP_TIMEOUT);
     assert_ne!(pid, std::process::id());
     assert_eq!(status(&dir).unwrap().status, "running");
     control::send(&dir, &ControlCommand::Stop).await.unwrap();

@@ -62,6 +62,16 @@ escritura de eventos al terminar, y reloj actual solo mientras hay runner vivo;
 sin fecha de creación del filesystem se conserva duración desconocida. Check y
 tests workspace Windows pasan con la corrección; CI final de ambos aún por repetir.
 
+CI Linux de `d15dd83` pasa. La captura nativa Windows también reprodujo el timeout:
+no se atribuye ya exclusivamente a PowerShell. Se separó el plazo de arranque del
+OS (30 s) de la duración del fixture (60 s): el test sigue exigiendo devolver el
+runId con estado running antes de terminar el agente y después pararlo por IPC.
+Cancelación y controles mantienen sus plazos. No se atribuye el retraso a un
+componente concreto del sistema sin prueba. Con ese cambio, CI Windows completo
+queda verde en `.test-homes/m3-final-windows-ci.log`; el script de captura falló
+después al imprimir Unicode por cp1252, una vez terminado CI. Se corrigió solo
+ese script privado para registrar además su exit code y se repetirá al cerrar M3.
+
 ## Cierre vigente de M2
 
 CI final completo pasa en **Windows (91 tests) y WSL (92 tests)** después de las
