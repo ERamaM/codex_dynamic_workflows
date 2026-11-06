@@ -11,6 +11,7 @@ impl RunLock {
     /// # Errors
     /// Returns `AlreadyRunning` if another runner owns this execution.
     pub fn acquire(dir: &RunDir) -> Result<Self, StoreError> {
+        refuse_cleanup(dir)?;
         let path = dir.path().join("runner.lock");
         let file = OpenOptions::new()
             .read(true)
@@ -23,6 +24,19 @@ impl RunLock {
             TryLockError::WouldBlock => StoreError::AlreadyRunning(dir.path().to_owned()),
             TryLockError::Error(error) => io_error(&path, error),
         })?;
+        // Cleanup claims the run under this lease before releasing Windows' open
+        // file handle for rename. Recheck after locking to close the acquisition race.
+        refuse_cleanup(dir)?;
         Ok(Self { _file: file })
+    }
+}
+fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {
+    let marker = dir.path().join(".cleaning");
+    match std::fs::symlink_metadata(&marker) {
+        Ok(_) => Err(StoreError::InvalidPath(
+            "run claimed for manual cleanup".into(),
+        )),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(io_error(&marker, e)),
     }
 }

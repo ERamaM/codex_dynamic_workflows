@@ -24,6 +24,16 @@ Windows y tests workspace pasan. Sin cuota ni configuración real.
 
 ## Evidencia del cierre M4
 
+M5 T3: clean por defecto es preview, edad 30 días; --apply explícito. Conserva
+runs activos/leases, cualquier worktree retenido, links/reparse y contenido Git.
+Windows no renombra carpeta con lock abierto (fallo reproducido escalado); se
+resolvió con reclamo persistente .cleaning bajo lease, rechazado por RunLock
+antes/después del lock, y rename después de soltar el handle. Targets absolutos
+verificados hijos directos de runs antes de remove_dir_all. Si falla tras reclamar,
+conserva ruta/diagnóstico para inspección; no se omite la protección. Pruebas
+rojas por API/reclamo ausentes, luego verdes; check y workspace Windows pasan.
+Solo se borraron fixtures temporales del test; no hubo limpieza de datos reales.
+
 `cargo xtask ci` sobre 04d5058 pasó completo en Windows (154 tests) y WSL,
 incluyendo fmt/clippy, tests/doc y deny. Logs: `.test-homes/m4-final-windows-ci.log`
 y `.exit` 0; copia Linux `.test-homes/m4-final-linux-ci.log`, comando WSL exit 0.

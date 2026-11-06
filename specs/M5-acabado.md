@@ -63,6 +63,17 @@ en M0, por eso no se retira el presupuesto; el uso ausente no se inventa como ce
 
 ## Tarea 3: Limpieza de ejecuciones
 
+Implementada: clean muestra candidatos de más de 30 días por defecto; --apply
+es imprescindible para borrar y excluye --dry-run. Conserva estados activos,
+leases ocupadas y todo worktree retenido (más conservador que solo dirty), links,
+Git y datos ilegibles. Verifica destinos absolutos bajo runs antes de borrar.
+Windows rechazó rename con lock abierto también escalado: se reclama .cleaning
+bajo lease y RunLock lo rechaza antes/después de adquirir; después se libera el
+handle, renombra y borra solo el destino verificado. Si queda una reclamación
+tras un fallo, exige inspección manual y no la salta. Regresión roja/verde del
+reclamo y tres tests cleanup pasan; check/workspace Windows verdes. Unix symlink
+pendiente CI WSL al cerrar el hito. No se limpió estado real del usuario.
+
 **Archivos:** crea `crates/codex-wf/src/commands/clean.rs`.
 
 **Produce:** `codex-wf clean [--older-than <días>] [--dry-run]`.

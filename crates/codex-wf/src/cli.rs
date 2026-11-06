@@ -38,6 +38,15 @@ pub enum Command {
         run_id: Option<String>,
     },
     List,
+    /// Preview old runs; deletion requires --apply. Active runs and retained worktrees are preserved.
+    Clean {
+        #[arg(long, default_value_t = 30)]
+        older_than: u64,
+        #[arg(long, conflicts_with = "apply")]
+        dry_run: bool,
+        #[arg(long)]
+        apply: bool,
+    },
     Watch {
         run_id: Option<String>,
         #[arg(long)]
@@ -103,6 +112,11 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Mcp => crate::mcp::serve(root).await?,
+        Command::Clean {
+            older_than,
+            dry_run: _,
+            apply,
+        } => clean_cli(&root, older_than, apply)?,
         Command::Run {
             script,
             args,
@@ -146,6 +160,20 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             print_control(&root, run_id, ControlCommand::Continue).await?;
         }
     }
+    Ok(())
+}
+fn clean_cli(root: &std::path::Path, days: u64, apply: bool) -> Result<(), String> {
+    let seconds = days.checked_mul(86400).ok_or("cleanup age overflows")?;
+    let options = commands::CleanOptions {
+        older_than: std::time::Duration::from_secs(seconds),
+        apply,
+        now: std::time::SystemTime::now(),
+    };
+    let report = commands::clean_runs(root, &options)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
     Ok(())
 }
 async fn print_control(

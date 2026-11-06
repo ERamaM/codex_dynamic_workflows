@@ -1,4 +1,6 @@
+mod clean;
 mod doctor;
+pub use clean::{CleanOptions, CleanReport, CleanSkip, clean_runs};
 mod install;
 mod resume;
 mod run;

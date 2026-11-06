@@ -84,6 +84,13 @@ fn save_never_overwrites_existing_workflow() {
             .starts_with(personal.path())
     );
 }
+#[test]
+fn cleanup_claim_prevents_new_runner_lease() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = run(root.path(), "audit");
+    fs::write(dir.path().join(".cleaning"), "").unwrap();
+    assert!(wf_store::RunLock::acquire(&dir).is_err());
+}
 #[cfg(unix)]
 #[test]
 fn save_refuses_symlink_target() {
