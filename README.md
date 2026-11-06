@@ -3,9 +3,10 @@
 Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes en segundo plano, con un panel en la terminal y reanudación. Funciona en PowerShell y en WSL bash.
 
 **Estado:** motor y reanudación implementados (M1), con CI verde en Windows y WSL.
-Backend, worktrees y runner/CLI de M2 implementados; el cierre de M2 sigue pendiente.
+Backend, worktrees y runner/CLI de M2 implementados.
 CI de M2 pasa en Windows y WSL; sus E2E Windows pasan y los de Linux requieren login.
-La implementación continúa por M3 (panel).
+Panel y controles de M3 implementados, con CI verde en ambos entornos y pruebas PTY.
+La implementación continúa por M4 (MCP e integración); la inspección visual sigue pendiente.
 Todavía no hay paquete instalable.
 Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
 

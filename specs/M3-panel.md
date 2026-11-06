@@ -1,6 +1,6 @@
 # M3: Panel
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M2 · **Diseño:** §11
+**Estado:** implementado; CI Windows/WSL verde, aceptación visual manual pendiente · **Rama:** `main` · **Requiere:** M2 · **Diseño:** §11
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -19,7 +19,7 @@ de runner y escape de controles de terminal. Regresiones rojas/verdes para la ba
 de teclas cortada a 60 columnas y la fase con agentes activos.
 T3 implementada: watch incremental, navegación, filtros, controles IPC y restauración
 de terminal. 13 tests de teclado, 11 de render y 8 de watch pasan en Windows;
-check, tests del workspace y CI completo pasan. CI WSL pendiente de sincronización.
+check, tests del workspace y CI completo pasan en Windows y WSL.
 La confirmación queda ligada al runId original, incluso si cambia la selección.
 El detalle expandido permite más de 65.535 filas y limita el scroll al contenido.
 Ratatui 0.30.2 sustituye 0.29 para eliminar paste sin relajar cargo-deny.
@@ -91,7 +91,7 @@ impl EventReader {
 
 ## Aceptación
 
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
-- [ ] Prueba manual con una ejecución real en Windows Terminal, en PowerShell y WSL: seguir, pausar, parar agente, cerrar y reabrir sin perder estado.
-- [ ] Cerrar el panel no afecta a la ejecución.
-- [ ] Se ve bien en un split de 60 columnas.
+- [x] `cargo xtask ci` pasa en Windows y WSL sobre c1e455f.
+- [ ] Prueba manual con una ejecución real en Windows Terminal, en PowerShell y WSL: pendiente de persona; PTY Windows con fixtures valida pausa/reapertura/parada y PTY Linux valida replay/salida. La prueba Codex se reserva al cierre M4; Linux requiere login D2. Ver verificación final.
+- [x] Cerrar el panel no afecta a la ejecución: prueba IPC con backend falso y PTY Windows con proceso auxiliar; reapertura conserva estado pausado.
+- [ ] Inspección visual en split de 60 columnas pendiente de persona; ocho snapshots a 60/120, controles y resize automatizados pasan sin regeneración en ambos sistemas.

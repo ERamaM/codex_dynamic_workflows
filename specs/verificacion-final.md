@@ -1,9 +1,18 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0–M2 implementados; aceptación E2E Linux pendiente de login. Continúa M3.**
+**Estado actual: objetivo activo. M0–M3 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M4.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
-## M3 en curso
+## Cierre vigente de M3
+
+Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política
+de dependencias completa. Evidencia: `.test-homes/m3-final-windows-ci.log` y archivo
+`.exit` con 0, y `.test-homes/m3-final-linux-ci.log` en la copia Linux (exit 0).
+El script privado ya captura sin error cp1252. La última corrección y los cambios
+de pruebas quedan incluidos en ambos gates, no solo en validación anterior.
+Aceptación visual en Windows Terminal a 60 columnas y controles con Codex real
+pendientes de persona/gate M4; Linux requiere login D2. Se continúa por la excepción
+humana de README, sin dar esas comprobaciones por hechas. No hay cuota nueva M3.
 
 T1: creado wf-tui sin depender del motor/backend. EventReader conserva colas UTF-8
 parciales hasta newline, espera archivo ausente, informa corrupción/truncación sin
