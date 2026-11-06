@@ -213,12 +213,52 @@ impl AgentBackend for CodexBackend {
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
         Box::pin(async move {
-            Box::pin(self.execute(spec, events, cancel))
+            Box::pin(self.run_isolated(spec, events, cancel))
                 .await
                 .unwrap_or_else(|reason| AgentOutcome::Failed {
                     reason,
                     retryable: false,
                 })
+        })
+    }
+}
+
+impl CodexBackend {
+    async fn run_isolated(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Result<AgentOutcome, String> {
+        if spec.isolation.is_none() {
+            return Box::pin(self.execute(spec, events, cancel)).await;
+        }
+        let path = self.run_dir.join("worktrees").join(format!(
+            "tree-{}-{}",
+            std::process::id(),
+            TRACE.fetch_add(1, Ordering::Relaxed)
+        ));
+        let worktree = crate::Worktree::create(&self.cwd, &path)?;
+        let backend = Self {
+            cwd: path,
+            ..self.clone()
+        };
+        let outcome = Box::pin(backend.execute(spec, events.clone(), cancel)).await;
+        let info = worktree.finish()?;
+        if info.changed {
+            let _ = events
+                .send(AgentEvent::Diagnostic {
+                    message: format!("worktree preserved: {}", info.path.display()),
+                })
+                .await;
+        }
+        Ok(match outcome? {
+            AgentOutcome::Completed { text, value, .. } => AgentOutcome::Completed {
+                text,
+                value,
+                worktree: Some(info),
+            },
+            other => other,
         })
     }
 }

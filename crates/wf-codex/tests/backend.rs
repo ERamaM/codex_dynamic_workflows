@@ -145,3 +145,24 @@ async fn dropping_backend_future_also_kills_process_tree() {
     tokio::time::sleep(Duration::from_millis(100)).await;
     assert_eq!(std::fs::read(root.path().join("ticks")).unwrap(), before);
 }
+
+#[tokio::test]
+async fn worktree_outside_git_fails_only_that_agent() {
+    let root = tempfile::tempdir().unwrap();
+    let mut spec = AgentSpec::new("cwd");
+    spec.isolation = Some(wf_core::Isolation::Worktree);
+    let (tx, _rx) = mpsc::channel(64);
+    let result = backend(root.path())
+        .run(spec, tx, CancellationToken::new())
+        .await;
+    assert!(
+        matches!(result, AgentOutcome::Failed { reason, .. } if reason.contains("Git repository"))
+    );
+    let (tx, _rx) = mpsc::channel(64);
+    assert!(matches!(
+        backend(root.path())
+            .run(AgentSpec::new("cwd"), tx, CancellationToken::new())
+            .await,
+        AgentOutcome::Completed { .. }
+    ));
+}

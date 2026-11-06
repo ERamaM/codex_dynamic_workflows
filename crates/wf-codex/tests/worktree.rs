@@ -1,0 +1,77 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Tests only.
+use std::{path::Path, process::Command};
+use wf_codex::Worktree;
+
+fn repo() -> tempfile::TempDir {
+    let root = tempfile::Builder::new()
+        .prefix("git café ")
+        .tempdir()
+        .unwrap();
+    git(root.path(), &["init", "--initial-branch=main"]);
+    git(root.path(), &["config", "user.name", "WF Test"]);
+    git(root.path(), &["config", "user.email", "wf@example.invalid"]);
+    std::fs::write(root.path().join("file.txt"), "initial").unwrap();
+    git(root.path(), &["add", "file.txt"]);
+    git(root.path(), &["commit", "-m", "initial"]);
+    root
+}
+fn git(root: &Path, args: &[&str]) {
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+}
+
+#[test]
+fn worktree_outside_git_repo_fails_with_clear_reason() {
+    let root = tempfile::tempdir().unwrap();
+    assert!(
+        Worktree::create(root.path(), &root.path().join("tree"))
+            .unwrap_err()
+            .contains("Git repository")
+    );
+}
+
+#[test]
+fn unchanged_worktree_is_removed() {
+    let root = repo();
+    let path = root.path().join("tree");
+    let result = Worktree::create(root.path(), &path)
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert!(!result.changed);
+    assert!(!path.exists());
+}
+
+#[test]
+fn changed_worktree_is_kept_and_reuse_detects_content_and_head_changes() {
+    let root = repo();
+    let path = root.path().join("tree");
+    let worktree = Worktree::create(root.path(), &path).unwrap();
+    std::fs::write(path.join("file.txt"), "agent change").unwrap();
+    std::fs::write(path.join("new.txt"), "untracked").unwrap();
+    let result = worktree.finish().unwrap();
+    assert!(result.changed);
+    assert!(Worktree::unchanged(&result));
+    std::fs::write(path.join("file.txt"), "user edit same status").unwrap();
+    assert!(!Worktree::unchanged(&result));
+    std::fs::write(path.join("file.txt"), "agent change").unwrap();
+    assert!(Worktree::unchanged(&result));
+    git(&path, &["add", "."]);
+    git(&path, &["commit", "-m", "agent commit"]);
+    assert!(!Worktree::unchanged(&result));
+    // A clean tree with commits must also survive cleanup, to preserve work.
+    let second = Worktree::create(root.path(), &root.path().join("second")).unwrap();
+    std::fs::write(second.path().join("file.txt"), "committed").unwrap();
+    git(second.path(), &["add", "."]);
+    git(second.path(), &["commit", "-m", "committed work"]);
+    let committed = second.finish().unwrap();
+    assert!(committed.changed && committed.path.exists());
+}

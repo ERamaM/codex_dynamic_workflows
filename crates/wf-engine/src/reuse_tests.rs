@@ -121,6 +121,7 @@ fn missing_worktree_is_not_reused() {
     {
         *worktree = Some(WorktreeInfo {
             path: PathBuf::from("missing-tree"),
+            snapshot: None,
             branch: "branch".into(),
             changed: true,
         });
@@ -151,6 +152,7 @@ fn worktree_reuse_requires_the_injected_state_verifier() {
     {
         *worktree = Some(WorktreeInfo {
             path: PathBuf::from("verified-tree"),
+            snapshot: None,
             branch: "branch".into(),
             changed: true,
         });

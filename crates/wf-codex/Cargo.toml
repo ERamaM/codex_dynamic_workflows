@@ -14,8 +14,9 @@ wf-core = { path = "../wf-core", version = "0.0.0" }
 serde_json = "1"
 tokio = { version = "1", features = ["process", "io-util", "fs", "macros", "rt", "time"] }
 tokio-util = { version = "0.7", features = ["rt"] }
-process-wrap = { version = "10.0.1", default-features = false, features = ["tokio1", "job-object", "process-group", "kill-on-drop", "creation-flags"] }
+process-wrap = { version = "10.0.1", default-features = false, features = ["std", "tokio1", "job-object", "process-group", "kill-on-drop", "creation-flags"] }
 tempfile = "3"
+sha2 = "0.11"
 
 [[bin]]
 name = "wf-test-process"

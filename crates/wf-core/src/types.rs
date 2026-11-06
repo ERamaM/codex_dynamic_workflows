@@ -65,6 +65,9 @@ pub struct WorktreeInfo {
     pub path: PathBuf,
     pub branch: String,
     pub changed: bool,
+    /// Content snapshot for conservative reuse; absent in older journals.
+    #[serde(default)]
+    pub snapshot: Option<String>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
