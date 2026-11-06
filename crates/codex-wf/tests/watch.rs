@@ -257,3 +257,22 @@ fn watcher_preserves_final_failure_while_runner_is_still_shutting_down() {
     assert_eq!(watch.app.models[0].terminal, Some(failure));
     assert!(watch.app.read_only());
 }
+
+#[test]
+fn finished_elapsed_does_not_keep_growing() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare(root.path());
+    let id = run_id(&dir).unwrap();
+    wf_store::append_event(
+        &dir,
+        &RunEvent::RunFinished {
+            status: RunStatus::Completed,
+            result: None,
+        },
+    )
+    .unwrap();
+    let watch = WatchState::open(root.path(), Some(&id)).unwrap();
+    let first = watch.elapsed();
+    std::thread::sleep(Duration::from_millis(20));
+    assert_eq!(watch.elapsed(), first);
+}

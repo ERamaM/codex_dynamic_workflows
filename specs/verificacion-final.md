@@ -52,6 +52,16 @@ La política de dependencias detectó paste no mantenido con Ratatui 0.29: se ac
 a 0.30.2/Crossterm 0.29; los ocho snapshots siguen iguales y cargo-deny pasa sin
 excepciones nuevas. Falta validar este código en WSL y aceptación visual/manual.
 
+CI WSL de `34f05ea`: pasa completo, incluidas las ocho instantáneas sin cambios,
+clippy, doc y cargo-deny; log Linux `.test-homes/m3-linux-ci.log`. PTY Linux abrió
+el run archivado `run-1793996769425-32bc6f94b36843709eec5d91fecfc1b1` en solo lectura,
+mostró sus fallos sin inventar tokens y q restauró terminal (exit 0).
+Esa observación detectó el contador de un run terminado creciendo: test
+`finished_elapsed_does_not_keep_growing` rojo y luego verde. Se usa la última
+escritura de eventos al terminar, y reloj actual solo mientras hay runner vivo;
+sin fecha de creación del filesystem se conserva duración desconocida. Check y
+tests workspace Windows pasan con la corrección; CI final de ambos aún por repetir.
+
 ## Cierre vigente de M2
 
 CI final completo pasa en **Windows (91 tests) y WSL (92 tests)** después de las

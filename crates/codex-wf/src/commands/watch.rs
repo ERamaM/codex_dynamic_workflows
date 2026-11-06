@@ -140,11 +140,21 @@ impl WatchState {
         control::send(&dir, command).await?;
         Ok(())
     }
-    fn elapsed(&self) -> Option<Duration> {
+    /// File-backed elapsed time, or unknown when the filesystem has no birth time.
+    #[must_use]
+    pub fn elapsed(&self) -> Option<Duration> {
         let id = self.app.selected_run_id()?;
-        SystemTime::now()
-            .duration_since(self.entries.iter().find(|e| e.id == id)?.created?)
-            .ok()
+        let entry = self.entries.iter().find(|e| e.id == id)?;
+        let end = if self.app.read_only() {
+            // The final event file timestamp stops archived durations from growing.
+            std::fs::metadata(entry.dir.events_path())
+                .ok()?
+                .modified()
+                .ok()?
+        } else {
+            SystemTime::now()
+        };
+        end.duration_since(entry.created?).ok()
     }
 }
 /// Follow persistent state and send explicitly requested control messages.
