@@ -6,12 +6,14 @@ mod journal;
 mod lock;
 mod paths;
 mod sink;
+mod workflows;
 pub use error::StoreError;
 pub use events::{append_event, read_events};
 pub use journal::{Journal, JournalEntry, StoredOutcome, read_journal};
 pub use lock::RunLock;
 pub use paths::{RunDir, state_root};
 pub use sink::RunSink;
+pub use workflows::{SavedWorkflow, Scope, Workflows, find_workflows, save_workflow};
 
 #[cfg(test)]
 mod tests;

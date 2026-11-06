@@ -3,7 +3,18 @@
 **Estado actual: objetivo activo. M0–M4 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M5.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
-## Cierre vigente de M4
+## M5 en curso
+
+T1 implementada: Workflows encuentra proyecto más cercano hasta la raíz Git y
+después personal; guardar no sigue links/reparse ni sobrescribe, publica con
+persist_noclobber. Nombre portable de meta.name, sin rutas/dispositivos/puntos.
+Panel s ofrece ámbito explícito, incluso en runs archivados; workflow_save y
+prepare(name) conectados. Reinicio de servicio + args=42 pasa con FakeBackend,
+sin procesos/red; encontrar por nombre sigue requiriendo aprobación. TDD rojo
+por API ausente y error saved workflows not available, luego verde. Prueba Unix
+symlink queda para CI WSL. No se afirma reinicio real Codex hasta gate M5.
+
+## Evidencia del cierre M4
 
 `cargo xtask ci` sobre 04d5058 pasó completo en Windows (154 tests) y WSL,
 incluyendo fmt/clippy, tests/doc y deny. Logs: `.test-homes/m4-final-windows-ci.log`

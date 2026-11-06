@@ -10,6 +10,43 @@ const SCRIPT: &str = "export const meta={name:'mcp',description:'approval test'}
 fn request(cwd: &std::path::Path) -> PrepareRequest {
     serde_json::from_value(json!({"script":SCRIPT,"cwd":cwd,"args":{"x":1},"budget":100})).unwrap()
 }
+#[tokio::test]
+async fn saved_workflow_runs_with_args_after_service_restart() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::create_dir(root.path().join(".git")).unwrap();
+    let mut service = WorkflowService::new(root.path().into());
+    let mut req = request(root.path());
+    req.script =
+        Some("export const meta={name:'saved',description:'reuse'}; return args.value;".into());
+    let prepared = service.prepare(req).unwrap();
+    let dir = codex_wf::commands::select_run(root.path(), Some(&prepared.run_id)).unwrap();
+    wf_store::Workflows::new(root.path().into())
+        .save(&dir, wf_store::Scope::Personal, root.path())
+        .unwrap();
+    drop(service);
+    let mut service = WorkflowService::new(root.path().into());
+    let req = serde_json::from_value(json!({"name":"saved","cwd":root.path(),"args":{"value":42}}))
+        .unwrap();
+    let prepared = service.prepare(req).unwrap();
+    assert!(prepared.preview.contains("saved"));
+    let pending = service
+        .take(&prepared.token, &prepared.preview, Instant::now())
+        .unwrap();
+    // Finding a saved workflow still requires the normal trusted approval.
+    assert!(pending.launch(false, |_| unreachable!()).is_err());
+    let req = serde_json::from_value(json!({"name":"saved","cwd":root.path(),"args":{"value":42}}))
+        .unwrap();
+    let prepared = service.prepare(req).unwrap();
+    let dir = codex_wf::commands::select_run(root.path(), Some(&prepared.run_id)).unwrap();
+    service
+        .take(&prepared.token, &prepared.preview, Instant::now())
+        .unwrap()
+        .launch(true, |_| Ok(1))
+        .unwrap();
+    let backend = std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![]));
+    let result = codex_wf::runner::execute(dir, backend).await.unwrap();
+    assert_eq!(result.result, json!(42));
+}
 #[test]
 fn prepare_reports_syntax_error_with_line_and_starts_nothing() {
     let root = tempfile::tempdir().unwrap();

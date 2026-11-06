@@ -58,11 +58,29 @@ impl WorkflowService {
                 "provide exactly one of script, script_path or name (or resume_from)".into(),
             );
         }
-        if request.name.is_some() {
-            return Err("saved workflows are not available yet".into());
-        }
+        let cwd = request
+            .cwd
+            .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
+            .map_or_else(std::env::current_dir, Ok)
+            .map_err(|e| e.to_string())?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        let saved = request
+            .name
+            .map(|name| {
+                wf_store::Workflows::new(self.root.clone())
+                    .find(&cwd)
+                    .map_err(|e| e.to_string())?
+                    .into_iter()
+                    .find(|w| w.name.eq_ignore_ascii_case(&name))
+                    .map(|w| w.path)
+                    .ok_or_else(|| format!("saved workflow not found: {name}"))
+            })
+            .transpose()?;
         let source_path = request
             .script_path
+            .or(saved)
+            .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
             .map(|p| p.canonicalize().map_err(|e| e.to_string()))
             .transpose()?;
         let source = if let Some(script) = request.script {
@@ -80,13 +98,6 @@ impl WorkflowService {
         };
         // Parsing precedes state creation, including sandbox ceiling validation.
         wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
-        let cwd = request
-            .cwd
-            .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
-            .map_or_else(std::env::current_dir, Ok)
-            .map_err(|e| e.to_string())?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
         let mut config = RunConfig::new(
             cwd,
             request

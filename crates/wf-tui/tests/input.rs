@@ -173,7 +173,7 @@ fn q_and_control_c_close_only_the_panel() {
     assert!(other.quit);
 }
 #[test]
-fn detail_expands_and_scrolls_and_save_is_explicitly_unavailable() {
+fn detail_expands_scrolls_and_offers_save_scope() {
     let mut app = app();
     app.view = View::Detail {
         agent: "agent-1".into(),
@@ -185,12 +185,8 @@ fn detail_expands_and_scrolls_and_save_is_explicitly_unavailable() {
     press(&mut app, 'k');
     assert_eq!(app.scroll, 0);
     assert_eq!(press(&mut app, 's'), None);
-    assert!(
-        app.notice
-            .as_deref()
-            .unwrap()
-            .contains("no está disponible")
-    );
+    assert_eq!(app.dialog, wf_tui::Dialog::SaveWorkflow);
+    assert!(app.take_save_request().is_none());
 }
 #[test]
 fn release_and_repeat_do_not_duplicate_control_actions() {

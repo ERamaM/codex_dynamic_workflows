@@ -86,6 +86,7 @@ pub enum Dialog {
     #[default]
     None,
     ConfirmStop,
+    SaveWorkflow,
 }
 #[derive(Debug)]
 pub struct RenderState<'a> {
@@ -223,6 +224,9 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
     ]
 }
 fn footer(state: &RenderState<'_>, view: &View, width: u16) -> String {
+    if state.dialog == Dialog::SaveWorkflow {
+        return "Guardar: 1 proyecto · 2 personal · Esc cancelar".into();
+    }
     if state.dialog == Dialog::ConfirmStop {
         if width < 60 {
             return "¿Parar? y/n · q salir".into();

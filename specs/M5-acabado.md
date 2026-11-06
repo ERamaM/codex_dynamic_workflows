@@ -1,6 +1,6 @@
 # M5: Acabado
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -10,6 +10,15 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 **Objetivo:** reutilizar workflows entre sesiones y dejar el proyecto listo para el uso diario.
 
 ## Tarea 1: Workflows guardados
+
+Implementada: precedencia personal/proyecto/directorio más cercano, nombres
+portables, rechazo de links/reparse en ancestros y publicación atómica sin
+sobrescribir. Decisión conservadora: ante un destino existente se exige nombre
+nuevo; no se ofrece reemplazo implícito ni confirmación suministrada por modelo.
+Panel s pide ámbito 1 proyecto/2 personal, también en runs archivados. MCP
+workflow_save y workflow_prepare(name) conectados; conservar aprobación normal.
+TDD: API ausente y saved workflows not available en rojo; pasa reutilización
+con args tras recrear servicio, rechazo sin ejecución y protocolo save/name.
 
 **Archivos:** crea `crates/wf-store/src/workflows.rs`; modifica `crates/codex-wf/src/mcp/tools.rs` y `crates/wf-tui/src/app.rs`.
 

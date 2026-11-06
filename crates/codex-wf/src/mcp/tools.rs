@@ -29,6 +29,19 @@ struct RunRequest {
     #[serde(rename = "runId", alias = "run_id")]
     run_id: String,
 }
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum SaveScope {
+    Project,
+    Personal,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SaveRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    scope: SaveScope,
+}
 
 #[derive(Debug, Clone)]
 pub struct McpServer {
@@ -72,6 +85,23 @@ impl McpServer {
                 .map_err(|_| "approval store lock poisoned")?
                 .prepare(request)?;
             serde_json::to_value(prepared).map_err(|e| e.to_string())
+        })())
+    }
+    #[tool(
+        description = "Save a run's script as a named project or personal workflow. Never overwrites an existing workflow; rename meta.name to save a new version. Reusing it with workflow_prepare(name) still requires approval."
+    )]
+    fn workflow_save(&self, Parameters(request): Parameters<SaveRequest>) -> CallToolResult {
+        reply((|| {
+            let dir = commands::select_run(&self.root, Some(&request.run_id))?;
+            let cwd = crate::runner::RunConfig::load(&dir)?.cwd;
+            let scope = match request.scope {
+                SaveScope::Project => wf_store::Scope::Project,
+                SaveScope::Personal => wf_store::Scope::Personal,
+            };
+            let path = wf_store::Workflows::new(self.root.clone())
+                .save(&dir, scope, &cwd)
+                .map_err(|e| e.to_string())?;
+            Ok(json!({"path":path,"scope":scope}))
         })())
     }
     #[tool(

@@ -22,6 +22,8 @@ pub struct App {
     confirm_target: Option<String>,
     command_target: Option<String>,
     scroll_limit: Option<usize>,
+    save_target: Option<String>,
+    save_request: Option<(String, wf_store::Scope)>,
 }
 impl App {
     #[must_use]
@@ -48,6 +50,8 @@ impl App {
             confirm_target: None,
             command_target: None,
             scroll_limit: None,
+            save_target: None,
+            save_request: None,
         }
     }
     pub fn extend_runs(&mut self, models: Vec<RunModel>) {
@@ -98,6 +102,9 @@ impl App {
     #[must_use]
     pub fn command_run_id(&self) -> Option<&str> {
         self.command_target.as_deref()
+    }
+    pub fn take_save_request(&mut self) -> Option<(String, wf_store::Scope)> {
+        self.save_request.take()
     }
     fn model(&self) -> Option<&RunModel> {
         self.selected_run_index().and_then(|i| self.models.get(i))
@@ -282,6 +289,17 @@ impl App {
         if self.dialog == Dialog::ConfirmStop {
             return self.answer_confirmation(action);
         }
+        if self.dialog == Dialog::SaveWorkflow {
+            let scope = match action {
+                Action::SaveProject => Some(wf_store::Scope::Project),
+                Action::SavePersonal => Some(wf_store::Scope::Personal),
+                Action::Cancel | Action::Back => None,
+                _ => return None,
+            };
+            self.save_request = self.save_target.take().zip(scope);
+            self.dialog = Dialog::None;
+            return None;
+        }
         let command = self.apply_action(action);
         if command.is_some() {
             self.command_target = self.selected_run_id().map(str::to_owned);
@@ -343,7 +361,10 @@ impl App {
             Action::Stop => return self.stop(),
             Action::Restart => return self.restart(),
             Action::Save => {
-                self.notice = Some("Guardar workflows no está disponible todavía.".into());
+                self.save_target = self.selected_run_id().map(str::to_owned);
+                if self.save_target.is_some() {
+                    self.dialog = Dialog::SaveWorkflow;
+                }
             }
             _ => {}
         }

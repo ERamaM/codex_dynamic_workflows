@@ -1,0 +1,164 @@
+//! Saved script selection and non-overwriting, link-refusing writes.
+use crate::{RunDir, StoreError, error::io_error};
+use serde::{Deserialize, Serialize};
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::Write,
+    path::{Path, PathBuf},
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Scope {
+    Project,
+    Personal,
+}
+#[derive(Debug, Clone, Serialize)]
+pub struct SavedWorkflow {
+    pub name: String,
+    pub path: PathBuf,
+    pub scope: Scope,
+}
+#[derive(Debug, Clone)]
+pub struct Workflows {
+    root: PathBuf,
+}
+
+fn validate_name(name: &str) -> Result<(), StoreError> {
+    let upper = name.to_ascii_uppercase();
+    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
+        || (1..=9).any(|i| upper == format!("COM{i}") || upper == format!("LPT{i}"));
+    if name.is_empty()
+        || name.len() > 120
+        || reserved
+        || name.contains("..")
+        || !name
+            .chars()
+            .all(|c| c.is_alphanumeric() || matches!(c, '-' | '_'))
+    {
+        return Err(StoreError::InvalidPath("workflow name must be portable letters, digits, - or _; no paths, dots or device names".into()));
+    }
+    Ok(())
+}
+fn refuse_links(path: &Path) -> Result<(), StoreError> {
+    for ancestor in path.ancestors() {
+        match fs::symlink_metadata(ancestor) {
+            Ok(metadata) => {
+                let linked = metadata.file_type().is_symlink();
+                #[cfg(windows)]
+                let linked = {
+                    use std::os::windows::fs::MetadataExt;
+                    linked || metadata.file_attributes() & 0x400 != 0
+                };
+                if linked {
+                    return Err(StoreError::InvalidPath(format!(
+                        "workflow path cannot contain links: {}",
+                        ancestor.display()
+                    )));
+                }
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(io_error(ancestor, e)),
+        }
+    }
+    Ok(())
+}
+impl Workflows {
+    #[must_use]
+    pub fn new(state_root: PathBuf) -> Self {
+        Self { root: state_root }
+    }
+    /// # Errors
+    /// Reports invalid cwd or unreadable directories; linked candidates are refused.
+    pub fn find(&self, cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
+        let cwd = cwd.canonicalize().map_err(|e| io_error(cwd, e))?;
+        let boundary = cwd
+            .ancestors()
+            .find(|p| p.join(".git").exists())
+            .unwrap_or(&cwd);
+        let mut found = BTreeMap::new();
+        for dir in cwd.ancestors() {
+            Self::scan(&dir.join(".codex-wf/workflows"), Scope::Project, &mut found)?;
+            if dir == boundary {
+                break;
+            }
+        }
+        Self::scan(&self.root.join("workflows"), Scope::Personal, &mut found)?;
+        Ok(found.into_values().collect())
+    }
+    fn scan(
+        dir: &Path,
+        scope: Scope,
+        found: &mut BTreeMap<String, SavedWorkflow>,
+    ) -> Result<(), StoreError> {
+        refuse_links(dir)?;
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(io_error(dir, e)),
+        };
+        for entry in entries {
+            let entry = entry.map_err(|e| io_error(dir, e))?;
+            let path = entry.path();
+            if path.extension().is_none_or(|s| s != "js") {
+                continue;
+            }
+            refuse_links(&path)?;
+            let Some(name) = path.file_stem().and_then(|s| s.to_str()) else {
+                continue;
+            };
+            if !entry.file_type().map_err(|e| io_error(&path, e))?.is_file()
+                || validate_name(name).is_err()
+            {
+                continue;
+            }
+            found
+                .entry(name.to_ascii_lowercase())
+                .or_insert_with(|| SavedWorkflow {
+                    name: name.into(),
+                    path: path.clone(),
+                    scope,
+                });
+        }
+        Ok(())
+    }
+    /// # Errors
+    /// Rejects invalid names, any linked ancestor and existing targets; never overwrites.
+    pub fn save(&self, run: &RunDir, scope: Scope, cwd: &Path) -> Result<PathBuf, StoreError> {
+        let meta_path = run.path().join("meta.json");
+        let meta: serde_json::Value =
+            serde_json::from_slice(&fs::read(&meta_path).map_err(|e| io_error(&meta_path, e))?)
+                .map_err(|e| StoreError::InvalidPath(e.to_string()))?;
+        let name = meta
+            .get("name")
+            .and_then(serde_json::Value::as_str)
+            .ok_or_else(|| StoreError::InvalidPath("meta.name missing".into()))?;
+        validate_name(name)?;
+        let dir = match scope {
+            Scope::Project => cwd.join(".codex-wf/workflows"),
+            Scope::Personal => self.root.join("workflows"),
+        };
+        let path = dir.join(format!("{name}.js"));
+        refuse_links(&path)?;
+        fs::create_dir_all(&dir).map_err(|e| io_error(&dir, e))?;
+        refuse_links(&path)?;
+        let source = fs::read(run.script_path()).map_err(|e| io_error(&run.script_path(), e))?;
+        let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| io_error(&dir, e))?;
+        temp.write_all(&source).map_err(|e| io_error(&path, e))?;
+        temp.as_file().sync_all().map_err(|e| io_error(&path, e))?;
+        temp.persist_noclobber(&path)
+            .map_err(|e| io_error(&path, e.error))?;
+        Ok(path)
+    }
+}
+/// # Errors
+/// Reports home, directory or path validation failures.
+pub fn find_workflows(cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
+    Workflows::new(crate::state_root()?).find(cwd)
+}
+/// # Errors
+/// Reports invalid names, links and existing targets. Rename the workflow to save another version.
+pub fn save_workflow(run: &RunDir, scope: Scope, cwd: &Path) -> Result<PathBuf, StoreError> {
+    Workflows::new(crate::state_root()?).save(run, scope, cwd)
+}

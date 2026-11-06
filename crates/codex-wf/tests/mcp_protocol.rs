@@ -89,6 +89,7 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
     let dir = codex_wf::commands::select_run(root.path(), prepared["runId"].as_str()).unwrap();
     assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "prepared");
     assert!(!dir.events_path().exists());
+    check_saved_workflow(&mut writer, &mut reader, prepared, root.path()).await;
     tokio::task::LocalSet::new().run_until(async {
         let dir=codex_wf::commands::prepare_run(root.path(),"export const meta={name:'continue',description:'live fake'}; return await agent('wait');",&codex_wf::runner::RunConfig::new(root.path().into(),Value::Null,None)).unwrap();
         let id=codex_wf::commands::run_id(&dir).unwrap();
@@ -113,4 +114,21 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
         .await
         .unwrap()
         .unwrap();
+}
+async fn check_saved_workflow(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    prepared: &Value,
+    root: &std::path::Path,
+) {
+    write(writer,json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"workflow_save","arguments":{"runId":prepared["runId"],"scope":"personal"}}})).await;
+    let saved = read(reader).await;
+    assert_ne!(saved["result"]["isError"], true, "{saved}");
+    assert!(root.join("workflows/protocol.js").is_file());
+    write(writer,json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"workflow_save","arguments":{"runId":prepared["runId"],"scope":"personal"}}})).await;
+    assert_eq!(read(reader).await["result"]["isError"], true);
+    write(writer,json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"workflow_prepare","arguments":{"name":"protocol","cwd":root,"args":{"answer":42}}}})).await;
+    let response = read(reader).await;
+    assert_ne!(response["result"]["isError"], true, "{response}");
+    assert!(response["result"]["structuredContent"]["token"].is_string());
 }

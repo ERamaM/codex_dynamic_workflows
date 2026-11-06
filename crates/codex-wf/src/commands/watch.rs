@@ -140,6 +140,21 @@ impl WatchState {
         control::send(&dir, command).await?;
         Ok(())
     }
+    fn save_requested(&mut self) {
+        let Some((id, scope)) = self.app.take_save_request() else {
+            return;
+        };
+        let result = commands::select_run(&self.root, Some(&id)).and_then(|dir| {
+            let cwd = runner::RunConfig::load(&dir)?.cwd;
+            wf_store::Workflows::new(self.root.clone())
+                .save(&dir, scope, &cwd)
+                .map_err(|e| e.to_string())
+        });
+        self.app.notice = Some(match result {
+            Ok(path) => format!("Workflow guardado: {}", path.display()),
+            Err(error) => format!("No se pudo guardar: {error}"),
+        });
+    }
     /// File-backed elapsed time, or unknown when the filesystem has no birth time.
     #[must_use]
     pub fn elapsed(&self) -> Option<Duration> {
@@ -179,6 +194,7 @@ pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
         {
             watch.app.notice = Some(error);
         }
+        watch.save_requested();
     }
     session.finish().map_err(|e| e.to_string())
 }

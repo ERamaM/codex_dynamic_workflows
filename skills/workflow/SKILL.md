@@ -24,6 +24,14 @@ se reanuda. No sustituyas este paso por comandos CLI autoaprobados. Si se rechaz
 caduca o falla la aprobación, no lo vuelvas a preparar/arrancar salvo nueva petición.
 No cambies silenciosamente el script o sus argumentos después de la vista previa.
 
+Si el usuario quiere reutilizarlo, `workflow_save` guarda el script del `runId`
+con `scope: "project"` o `"personal"`. También se puede pulsar `s` en el panel
+y elegir 1 proyecto o 2 personal. El nombre viene de `meta.name`: letras, números,
+guion o guion bajo, sin rutas ni puntos. Nunca se sobrescribe: usa otro nombre
+para una versión nueva. `workflow_prepare` con `name`, `cwd` y `args` encuentra
+primero el workflow del directorio de proyecto más cercano y después el personal.
+Siempre requiere la misma aprobación antes de ejecutar, incluso tras reiniciar Codex.
+
 Explica el `runId`, el resultado de abrir el panel y el comando manual si no se pudo
 abrir. El panel permite pausar, parar/reiniciar agentes y consultar sus detalles;
 cerrarlo con `q` deja el runner en marcha. `workflow_pause`, `workflow_continue`
