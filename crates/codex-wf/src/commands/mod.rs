@@ -1,6 +1,12 @@
+mod doctor;
+mod install;
 mod resume;
 mod run;
 mod status;
+mod uninstall;
+pub use doctor::{DoctorCheck, DoctorReport, doctor, doctor_current};
+pub use install::{InstallPaths, InstallReport, install};
+pub use uninstall::uninstall;
 pub mod watch;
 pub use resume::{resume_warning, validate_resume};
 pub use run::{approve, launch_runner, launch_with_program, prepare_run, preview, run_id};

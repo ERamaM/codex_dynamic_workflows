@@ -206,6 +206,12 @@ impl CodexBackend {
 }
 
 impl AgentBackend for CodexBackend {
+    fn manage(
+        &self,
+        request: wf_core::BackendRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
+        Box::pin(crate::admin::execute(self, request))
+    }
     fn run(
         &self,
         spec: AgentSpec,

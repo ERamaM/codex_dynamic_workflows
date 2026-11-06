@@ -1,0 +1,173 @@
+#![allow(clippy::unwrap_used)] // All configuration and executable fixtures are temporary.
+use codex_wf::commands::{InstallPaths, doctor, install, uninstall};
+use std::{future::Future, path::Path, pin::Pin};
+use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendRequest};
+
+#[derive(Debug)]
+struct AdminFixture;
+impl AgentBackend for AdminFixture {
+    fn run(
+        &self,
+        _: AgentSpec,
+        _: tokio::sync::mpsc::Sender<AgentEvent>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
+        Box::pin(async { AgentOutcome::Stopped })
+    }
+    fn manage(
+        &self,
+        request: BackendRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
+        Box::pin(async move {
+            match request {
+                BackendRequest::Version => Ok("codex-cli 0.167.0\n".into()),
+                BackendRequest::RegisterMcp { executable } => Ok(format!(
+                    "[mcp_servers.codex-wf]\ncommand = {}\nargs = [\"mcp\"]\n",
+                    serde_json::to_string(&executable).unwrap()
+                )),
+            }
+        })
+    }
+}
+fn paths(root: &Path) -> InstallPaths {
+    let binary = root.join("bin café spaces").join(if cfg!(windows) {
+        "codex-wf.exe"
+    } else {
+        "codex-wf"
+    });
+    std::fs::create_dir_all(binary.parent().unwrap()).unwrap();
+    std::fs::write(&binary, b"fixture executable; not invoked").unwrap();
+    InstallPaths {
+        codex_home: root.join("temporary-codex-home"),
+        state_root: root.join("workflow-state"),
+        executable: binary,
+    }
+}
+#[tokio::test]
+async fn install_is_idempotent_and_preserves_comments_and_other_servers() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let original = "# top comment\nmodel = \"example\" # inline\n\n[mcp_servers.other]\ncommand = \"foreign\" # retained comment\n";
+    std::fs::write(&config, original).unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    let first = std::fs::read_to_string(&config).unwrap();
+    assert!(first.contains(original));
+    assert!(first.contains("WT_SESSION") && first.contains("TMUX_PANE"));
+    assert!(first.contains("codex-wf"));
+    assert!(paths.codex_home.join("skills/workflow/SKILL.md").is_file());
+    install(&paths, &AdminFixture).await.unwrap();
+    assert_eq!(std::fs::read_to_string(config).unwrap(), first);
+    assert!(
+        std::fs::read_dir(paths.state_root.join("backups"))
+            .unwrap()
+            .next()
+            .is_some()
+    );
+}
+#[tokio::test]
+async fn uninstall_removes_only_own_entries_and_keeps_runs_and_user_files() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let mut source = std::fs::read_to_string(&config).unwrap();
+    source.push_str("\n[mcp_servers.other]\ncommand = \"retained\"\n");
+    std::fs::write(&config, source).unwrap();
+    let extra = paths.codex_home.join("skills/workflow/user-note.txt");
+    std::fs::write(&extra, "mine").unwrap();
+    let run = paths.state_root.join("runs/retained");
+    std::fs::create_dir_all(&run).unwrap();
+    uninstall(&paths).unwrap();
+    let after = std::fs::read_to_string(config).unwrap();
+    assert!(after.contains("retained"));
+    assert!(!after.contains("mcp_servers.codex-wf"));
+    assert!(extra.is_file());
+    assert!(run.is_dir());
+    assert!(!paths.codex_home.join("skills/workflow/SKILL.md").exists());
+    uninstall(&paths).unwrap();
+}
+#[tokio::test]
+async fn install_refuses_reserved_server_collision_and_user_modified_skills() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let foreign = "[mcp_servers.codex-wf]\nurl = \"https://example.invalid/mcp\"\n";
+    std::fs::write(&config, foreign).unwrap();
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), foreign);
+    std::fs::write(config, "").unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    let skill = paths.codex_home.join("skills/workflow/SKILL.md");
+    std::fs::write(&skill, "user modification").unwrap();
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    uninstall(&paths).unwrap();
+    assert_eq!(std::fs::read_to_string(skill).unwrap(), "user modification");
+}
+#[tokio::test]
+async fn doctor_warns_about_old_skill_without_touching_it_and_flags_mnt_codex() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let old = paths.codex_home.join("skills/codex-dynamic-workflows");
+    std::fs::create_dir_all(&old).unwrap();
+    let oldfile = old.join("SKILL.md");
+    std::fs::write(&oldfile, "legacy").unwrap();
+    let report = doctor(
+        &paths,
+        &AdminFixture,
+        Path::new("/mnt/c/codex.exe"),
+        true,
+        root.path(),
+    )
+    .await;
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| c.name == "old_skill" && c.level == "warning")
+    );
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| c.name == "native_codex" && c.level == "error")
+    );
+    assert_eq!(std::fs::read_to_string(oldfile).unwrap(), "legacy");
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn install_refuses_linked_skill_ancestor_without_writing_outside_home() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(outside.join("workflow/references")).unwrap();
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    std::os::unix::fs::symlink(&outside, paths.codex_home.join("skills")).unwrap();
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    assert!(!outside.join("workflow/SKILL.md").exists());
+}
+
+#[tokio::test]
+async fn doctor_flags_disabled_or_incomplete_mcp_registration() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let mut doc = std::fs::read_to_string(&config)
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    doc["mcp_servers"]["codex-wf"]["enabled"] = toml_edit::value(false);
+    std::fs::write(&config, doc.to_string()).unwrap();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|c| c.name == "mcp" && c.level == "error")
+    );
+}

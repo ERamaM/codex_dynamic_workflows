@@ -15,6 +15,9 @@ pub struct Cli {
 }
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    Install,
+    Uninstall,
+    Doctor,
     Mcp,
     Run {
         script: PathBuf,
@@ -65,6 +68,40 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     crate::process_env::prepare()?;
     let root = state_root().map_err(|e| e.to_string())?;
     match cli.command {
+        Command::Install => {
+            let paths = commands::InstallPaths::current(root.clone())?;
+            let backend = wf_codex::CodexBackend {
+                program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+                cwd: std::env::current_dir().map_err(|e| e.to_string())?,
+                run_dir: root,
+            };
+            let report = commands::install(&paths, &backend).await?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+        }
+        Command::Uninstall => {
+            let report = commands::uninstall(&commands::InstallPaths::current(root)?)?;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+        }
+        Command::Doctor => {
+            let report = commands::doctor_current(
+                &commands::InstallPaths::current(root)?,
+                &std::env::current_dir().map_err(|e| e.to_string())?,
+            )
+            .await;
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+            );
+            if !report.ok() {
+                return Err("doctor found errors; see checks above".into());
+            }
+        }
         Command::Mcp => crate::mcp::serve(root).await?,
         Command::Run {
             script,
@@ -72,24 +109,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             cwd,
             budget,
             yes,
-        } => {
-            let source_path = script.canonicalize().map_err(|e| e.to_string())?;
-            let source = std::fs::read_to_string(&source_path).map_err(|e| e.to_string())?;
-            let cwd = cwd
-                .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
-                .canonicalize()
-                .map_err(|e| e.to_string())?;
-            let mut cfg = RunConfig::new(
-                cwd,
-                serde_json::from_str(&args).map_err(|e| format!("invalid --args JSON: {e}"))?,
-                budget,
-            );
-            cfg.source_path = Some(source_path);
-            let dir = commands::prepare_run(&root, &source, &cfg)?;
-            commands::approve(&commands::preview(&dir, false)?, yes)?;
-            commands::launch_runner(&dir)?;
-            println!("{}", commands::run_id(&dir)?);
-        }
+        } => run_cli(&root, &script, &args, cwd, budget, yes)?,
         Command::Runner { run_id } => {
             let dir = commands::select_run(&root, Some(&run_id))?;
             let cfg = RunConfig::load(&dir)?;
@@ -119,30 +139,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 serde_json::to_string_pretty(&runner::status(&dir)?).map_err(|e| e.to_string())?
             );
         }
-        Command::Resume { run_id, force, yes } => {
-            let dir = commands::select_run(&root, run_id.as_deref())?;
-            commands::validate_resume(&dir, force)?;
-            let cfg = RunConfig::load(&dir)?;
-            let edited = cfg
-                .source_path
-                .as_ref()
-                .map(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
-                .transpose()?;
-            if let Some(source) = &edited {
-                wf_engine::parse_script(source).map_err(|e| e.to_string())?;
-            }
-            // Approval uses the candidate revision's metadata, then the journal retains each revision.
-            if let Some(source) = edited {
-                let meta = wf_engine::parse_script(&source)
-                    .map_err(|e| e.to_string())?
-                    .meta;
-                std::fs::write(dir.script_path(), source).map_err(|e| e.to_string())?;
-                runner::write_json(&dir.path().join("meta.json"), &meta)?;
-            }
-            commands::approve(&commands::preview(&dir, true)?, yes)?;
-            commands::launch_runner(&dir)?;
-            println!("{}", commands::run_id(&dir)?);
-        }
+        Command::Resume { run_id, force, yes } => resume_cli(&root, run_id.as_deref(), force, yes)?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
         Command::Pause { run_id } => print_control(&root, run_id, ControlCommand::Pause).await?,
         Command::Continue { run_id } => {
@@ -158,5 +155,63 @@ async fn print_control(
 ) -> Result<(), String> {
     let dir = commands::select_run(root, id.as_deref())?;
     println!("{}", control::send(&dir, &cmd).await?);
+    Ok(())
+}
+
+fn resume_cli(
+    root: &std::path::Path,
+    run_id: Option<&str>,
+    force: bool,
+    yes: bool,
+) -> Result<(), String> {
+    let dir = commands::select_run(root, run_id)?;
+    commands::validate_resume(&dir, force)?;
+    let cfg = RunConfig::load(&dir)?;
+    let edited = cfg
+        .source_path
+        .as_ref()
+        .map(|path| std::fs::read_to_string(path).map_err(|e| e.to_string()))
+        .transpose()?;
+    if let Some(source) = &edited {
+        wf_engine::parse_script(source).map_err(|e| e.to_string())?;
+    }
+    // Approval uses the candidate revision's metadata, then the journal retains each revision.
+    if let Some(source) = edited {
+        let meta = wf_engine::parse_script(&source)
+            .map_err(|e| e.to_string())?
+            .meta;
+        std::fs::write(dir.script_path(), source).map_err(|e| e.to_string())?;
+        runner::write_json(&dir.path().join("meta.json"), &meta)?;
+    }
+    commands::approve(&commands::preview(&dir, true)?, yes)?;
+    commands::launch_runner(&dir)?;
+    println!("{}", commands::run_id(&dir)?);
+    Ok(())
+}
+
+fn run_cli(
+    root: &std::path::Path,
+    script: &std::path::Path,
+    args: &str,
+    cwd: Option<PathBuf>,
+    budget: Option<u64>,
+    yes: bool,
+) -> Result<(), String> {
+    let source_path = script.canonicalize().map_err(|e| e.to_string())?;
+    let source = std::fs::read_to_string(&source_path).map_err(|e| e.to_string())?;
+    let cwd = cwd
+        .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let mut cfg = RunConfig::new(
+        cwd,
+        serde_json::from_str(args).map_err(|e| format!("invalid --args JSON: {e}"))?,
+        budget,
+    );
+    cfg.source_path = Some(source_path);
+    let dir = commands::prepare_run(root, &source, &cfg)?;
+    commands::approve(&commands::preview(&dir, false)?, yes)?;
+    commands::launch_runner(&dir)?;
+    println!("{}", commands::run_id(&dir)?);
     Ok(())
 }

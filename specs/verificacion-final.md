@@ -59,6 +59,36 @@ del skill-creator devuelve Skill is valid. Faltaba PyYAML; descarga escalada tra
 WinError10013, instalado solo en `.test-homes/skill-validator`, sin cambiar Python
 global ni configuración Codex. No se usaron agentes reales para estos tests.
 
+T4: install/uninstall/doctor implementados. Toda consulta a Codex, incluida
+administración, pasa por `AgentBackend::manage`; el backend nativo ejecuta version
+y mcp add solo en CODEX_HOME desechable sin credenciales. Los tests normales usan
+AdminFixture y el motor conserva FakeBackend sin procesos/red.
+
+La comprobación nativa Codex 0.167.0 (`mcp add --help` y add temporal) demostró que
+no ofrece env_vars y pierde comentarios de config.toml. Evidencia privada en
+`.test-homes/m4-config-cli/evidence.json`. Decisión: obtener la tabla con add en un
+home vacío y fusionarla mediante toml_edit; backup antes de editar, detección de
+cambios concurrentes, lock nativo y reemplazos atómicos. Registro absoluto y
+CODEX_HOME/CODEX_WF_HOME explícitos, cuatro variables de terminal y override de
+backend para pruebas. Fuente contrastada: [MCP oficial](https://learn.chatgpt.com/docs/extend/mcp?surface=cli).
+
+El manifiesto permite retirar solo assets/tabla propios sin modificar; conserva
+ediciones del usuario, archivos añadidos, servidores ajenos y runs. Se rechaza el
+nombre reservado con un servidor ajeno (incluido HTTP), skill modificada, paths
+no absolutos y ancestros symlink/reparse. Doctor comprueba versión mínima 0.166.0,
+WSL nativo, home, MCP habilitado/args/env, skill, terminal, OneDrive, autoaprobación
+global y skill antigua; no toca esa skill ni confunde login almacenado con salud
+real. Un doctor verde no valida refresh; ese límite aparece como warning.
+
+Cinco pruebas Windows pasan, incluidas regresión roja/verde de MCP disabled y
+preservación del contenido original. Check, workspace tests y cargo-deny completo
+pasan; dependencias toml_edit/semver descargadas tras fetch sandbox fallido y
+repetición escalada. Prueba Unix de ancestro symlink pendiente de CI WSL del hito.
+CLI real Windows con home temporal sin auth: `install`, `install`, `doctor`,
+`uninstall`, `uninstall` todos exit 0. Segundo install changed=false; comentarios
+ajenos conservados y skill propia retirada. Evidencia `.test-homes/m4-install-cli/evidence.json`.
+No se ejecutó modelo ni se modificó la configuración real. T5/CI/E2E M4 pendientes.
+
 ## Cierre vigente de M3
 
 Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política

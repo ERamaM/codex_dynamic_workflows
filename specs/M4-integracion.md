@@ -14,15 +14,22 @@ script/configuración y vista previa, 15 min/un solo uso, aprobación por elicit
 reanudación aprobada y controles sin nueva aprobación. Siete tests de servicio y
 una prueba de protocolo con JSON-RPC/elicitation/continue pasan en Windows.
 TDD: módulo/resultado ausentes y cambio del origen de resume en rojo; verdes tras
-implementar. Apertura automática, skill, instalación y avisos siguen pendientes.
+implementar. El aviso y el cierre integrado todavía están pendientes.
 T2 implementada: apertura automática al arrancar y con workflow_open; tmux directo
 sin shell, split WT nativo/WSL con foco de retorno y fallback manual visible.
 Conhost abre ventana aparte sin requerir WT. Cinco tests de planificación y uno
 de comillas pasan; probe nativo Rust confirma stdin/stdout de consola reales.
-Guardado se conecta en M5. T3–T5 y cierre CI/E2E siguen pendientes.
+Guardado se conecta en M5. Cierre CI/E2E pendiente.
 T3 implementada: skill y referencia embebidas, tres patrones JS parseados por el
 motor y nombres de herramientas contrastados con el router real. Validador de
-skill-creator, check y tests de workspace pasan. T4–T5 siguen pendientes.
+skill-creator, check y tests de workspace pasan.
+T4 implementada: install/uninstall/doctor, backups y manifiesto de propiedad,
+preservación de comentarios/servidores/ediciones del usuario, diagnóstico de
+colisiones, versiones, entorno y skill antigua. Cinco tests Windows pasan;
+test de ancestro symlink Unix queda para CI WSL. CLI nativo Windows comprobado
+sin auth ni cuota: install dos veces, doctor, uninstall dos veces, todos exit 0.
+Codex mcp add pierde comentarios: se usa en home temporal y se fusiona solo su
+registro con toml_edit, conservando el archivo del usuario. T5 sigue pendiente.
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 
