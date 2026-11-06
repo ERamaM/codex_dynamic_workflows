@@ -13,8 +13,10 @@ Progreso: T1 normalizador (47967af), T2 backend (1827c01), T3 worktrees (9cefe72
 verificados y comprometidos. T4 (e4dc047) implementada y verificada en Windows;
 CI WSL pasó 88 tests y falló en licencias de interprocess. Sustitución por IPC nativo
 ya compilada: check, 88 tests y CI completo Windows pasan, sin relajar licencias.
-T5 compilada como E2E ignorados; ejecución autorizada Windows en curso. Faltan CI
-del cambio en WSL y cierre E2E; detalles vigentes en `verificacion-final.md`.
+T5: ambos E2E reales pasan en Windows. Corrigieron dos fallos no detectados por
+los helpers anteriores: transporte de MCP ausente y pipes heredados por el runner.
+CI Windows posterior pasa con 91 tests; IPC sobre 7b38a09 también pasa CI WSL.
+Falta sincronizar las últimas correcciones y cerrar E2E Linux; ver `verificacion-final.md`.
 Normalizador distingue mensaje final de `turn.completed`; no trata texto intermedio como éxito.
 No hubo 429 real en M0: el caso unitario está etiquetado como sintético, no como fixture capturada.
 
@@ -113,6 +115,8 @@ Consume cuota: ejecútalo solo al cerrar el hito. El workflow tiene 3 agentes de
 
 - [ ] `e2e_three_agents_with_schema` en PowerShell y WSL.
 - [ ] `e2e_stop_and_resume_reuses_completed`: los agentes terminados no vuelven a gastar tokens.
+
+Ambos verdes en Windows con Codex 0.167.0 y home temporal; WSL todavía pendiente.
 
 **Commit:** `test(e2e): cover real codex workflow`
 
