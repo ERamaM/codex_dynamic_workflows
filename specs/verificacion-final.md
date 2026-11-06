@@ -14,6 +14,14 @@ sin procesos/red; encontrar por nombre sigue requiriendo aprobación. TDD rojo
 por API ausente y error saved workflows not available, luego verde. Prueba Unix
 symlink queda para CI WSL. No se afirma reinicio real Codex hasta gate M5.
 
+M5 T2: presupuesto configurado llega a budget.total; el sobre ahora incluye total,
+spentKnown, remaining (null si falta uso), usageComplete y exhausted. Al cruzar el
+tope se registra límite aunque sea el último agente; se bloquean agentes nuevos,
+no se promete cortar tokens de los ya activos. Advertencia en preview y sobre.
+Tres pruebas FakeBackend: valor 123/args42, cruce 7 de 5 y siguiente agente bloqueado,
+uso ausente explícito. Dos rojas por campos/evento ausentes, luego verdes; check
+Windows y tests workspace pasan. Sin cuota ni configuración real.
+
 ## Evidencia del cierre M4
 
 `cargo xtask ci` sobre 04d5058 pasó completo en Windows (154 tests) y WSL,

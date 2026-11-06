@@ -76,6 +76,9 @@ pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
             .collect::<Vec<_>>()
             .join(", ")
     );
+    if cfg.budget.is_some() {
+        text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");
+    }
     if resume {
         let entries = wf_store::read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
         let policy = wf_engine::ReusePolicy::from_journal(&entries)?;

@@ -43,6 +43,13 @@ con args tras recrear servicio, rechazo sin ejecución y protocolo save/name.
 
 ## Tarea 2: `budget` de extremo a extremo
 
+Implementada: configuración MCP/CLI llega a budget.total (baseline ya verde),
+sobre añade presupuesto, gasto conocido, restante null si falta uso y agotamiento.
+Nuevo test rojo del sobre y del caso último agente; verde tras registrar el cruce
+del límite sin exigir otra llamada. No arrancan agentes nuevos al agotarse; los
+ya activos pueden superar el tope, advertido en preview/sobre. Los tokens existen
+en M0, por eso no se retira el presupuesto; el uso ausente no se inventa como cero.
+
 **Archivos:** modifica `crates/codex-wf/src/mcp/tools.rs` y `crates/codex-wf/src/commands/run.rs`.
 
 **Comportamiento:** el valor de `workflow_start` y `--budget` llega a `budget.total`. Si M0 demostró que no hay tokens, `total` es `null`, y la vista previa y el informe lo indican.

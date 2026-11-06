@@ -277,11 +277,18 @@ impl Scheduler {
     fn observe(&self, id: &str, event: AgentEvent) -> Result<(), String> {
         if let AgentEvent::Tokens { input, output } = &event {
             let total = input.saturating_add(*output);
-            let _ = self
+            let previous = self
                 .spent
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |previous| {
                     Some(previous.saturating_add(total))
-                });
+                })
+                .map_err(|_| "token accounting failed")?;
+            if self
+                .budget
+                .is_some_and(|limit| previous < limit && previous.saturating_add(total) >= limit)
+            {
+                self.record(RunEvent::Limit { message: "token budget reached; no new agents will start, active agents can overshoot".into() })?;
+            }
         }
         self.record(RunEvent::AgentUpdate {
             id: id.into(),
