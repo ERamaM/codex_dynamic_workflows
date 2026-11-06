@@ -1,0 +1,123 @@
+#![allow(clippy::unwrap_used)] // Pure command planning and test assertions only.
+use codex_wf::terminal::{CommandSpec, PanelPlan, Platform, TerminalEnv, open_with, plan_panel};
+use std::path::{Path, PathBuf};
+fn env(platform: Platform) -> TerminalEnv {
+    TerminalEnv {
+        platform,
+        tmux: None,
+        tmux_pane: None,
+        wt_session: None,
+        distro: None,
+        executable: PathBuf::from("/tools/codex-wf"),
+        state_root: PathBuf::from("/private/state"),
+        wt: Some("wt.exe".into()),
+        tmux_program: Some("tmux".into()),
+        console_host: Some("conhost.exe".into()),
+    }
+}
+#[test]
+fn tmux_uses_direct_arguments_and_keeps_the_calling_pane_focused() {
+    let mut env = env(Platform::Linux);
+    env.tmux = Some("session".into());
+    env.tmux_pane = Some("%12".into());
+    let PanelPlan::Tmux(command) = plan_panel(&env, "run-test", Path::new("/repo")) else {
+        unreachable!()
+    };
+    assert_eq!(command.program, PathBuf::from("tmux"));
+    assert!(command.args.windows(2).any(|p| p == ["-t", "%12"]));
+    assert!(command.args.contains(&"-d".into()));
+    assert!(
+        command
+            .args
+            .windows(3)
+            .any(|p| p == ["/tools/codex-wf", "watch", "run-test"])
+    );
+}
+#[test]
+fn wsl_terminal_gets_distro_and_cwd_from_environment_as_single_arguments() {
+    let mut env = env(Platform::Linux);
+    env.wt_session = Some("session".into());
+    env.distro = Some("Mi distro".into());
+    let cwd = Path::new("/home/test/repo café 'quoted'");
+    let PanelPlan::WindowsTerminal(command) = plan_panel(&env, "run-test", cwd) else {
+        unreachable!()
+    };
+    assert!(command.args.windows(2).any(|p| p == ["-d", "Mi distro"]));
+    assert!(
+        command
+            .args
+            .windows(2)
+            .any(|p| p == ["--cd", cwd.to_str().unwrap()])
+    );
+    assert!(
+        command
+            .args
+            .windows(2)
+            .any(|p| p == ["--state-root", "/private/state"])
+    );
+    assert!(
+        command
+            .focus
+            .unwrap()
+            .args
+            .ends_with(&["move-focus".into(), "left".into()])
+    );
+}
+#[test]
+fn powershell_in_windows_terminal_splits_and_fallback_opens_a_native_window() {
+    let mut env = env(Platform::Windows);
+    env.wt_session = Some("session".into());
+    let PanelPlan::WindowsTerminal(command) =
+        plan_panel(&env, "run-test", Path::new("C:/repo café"))
+    else {
+        unreachable!()
+    };
+    assert!(command.args.windows(2).any(|p| p == ["-d", "C:/repo café"]));
+    assert!(!command.args.contains(&"wsl.exe".into()));
+    env.wt_session = None;
+    assert!(matches!(
+        plan_panel(&env, "run-test", Path::new("C:/repo")),
+        PanelPlan::NewWindow(_)
+    ));
+}
+#[test]
+fn linux_without_terminal_or_missing_tmux_pane_returns_a_safe_manual_command() {
+    let mut env = env(Platform::Linux);
+    env.executable = "/tools/café 'quoted'/codex-wf".into();
+    let PanelPlan::Manual { command, .. } = plan_panel(&env, "run-test", Path::new("/repo")) else {
+        unreachable!()
+    };
+    assert!(
+        command.contains("watch")
+            && command.contains("run-test")
+            && command.contains("--state-root")
+    );
+    env.tmux = Some("session".into());
+    env.tmux_pane = None;
+    assert!(matches!(
+        plan_panel(&env, "run-test", Path::new("/repo")),
+        PanelPlan::Manual { .. }
+    ));
+}
+#[test]
+fn spawn_failure_falls_back_to_manual_without_failing_run_and_focus_failure_is_visible() {
+    let mut env = env(Platform::Windows);
+    env.wt_session = Some("session".into());
+    let result = open_with(&env, "run-test", Path::new("C:/repo"), |_| {
+        Err("cannot launch".into())
+    });
+    assert!(!result.opened);
+    assert!(result.warning.unwrap().contains("cannot launch"));
+    assert!(result.command.contains("run-test"));
+    let mut calls = 0;
+    let result = open_with(&env, "run-test", Path::new("C:/repo"), |_: &CommandSpec| {
+        calls += 1;
+        if calls == 2 {
+            Err("focus failed".into())
+        } else {
+            Ok(())
+        }
+    });
+    assert!(result.opened);
+    assert!(result.warning.unwrap().contains("focus failed"));
+}

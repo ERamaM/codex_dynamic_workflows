@@ -15,7 +15,11 @@ reanudación aprobada y controles sin nueva aprobación. Siete tests de servicio
 una prueba de protocolo con JSON-RPC/elicitation/continue pasan en Windows.
 TDD: módulo/resultado ausentes y cambio del origen de resume en rojo; verdes tras
 implementar. Apertura automática, skill, instalación y avisos siguen pendientes.
-`workflow_open` devuelve por ahora el comando manual; guardado se conecta en M5.
+T2 implementada: apertura automática al arrancar y con workflow_open; tmux directo
+sin shell, split WT nativo/WSL con foco de retorno y fallback manual visible.
+Conhost abre ventana aparte sin requerir WT. Cinco tests de planificación y uno
+de comillas pasan; probe nativo Rust confirma stdin/stdout de consola reales.
+Guardado se conecta en M5. T3–T5 y cierre CI/E2E siguen pendientes.
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 

@@ -30,7 +30,7 @@ fn key(ch: char) -> KeyEvent {
 fn cli_accepts_watch_with_optional_run_id() {
     let cli = codex_wf::cli::Cli::try_parse_from(["codex-wf", "watch", "run-test"]).unwrap();
     assert!(
-        matches!(cli.command,codex_wf::cli::Command::Watch {run_id:Some(id)} if id=="run-test")
+        matches!(cli.command,codex_wf::cli::Command::Watch {run_id:Some(id), ..} if id=="run-test")
     );
     assert!(codex_wf::cli::Cli::try_parse_from(["codex-wf", "watch"]).is_ok());
 }

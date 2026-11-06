@@ -7,3 +7,4 @@ pub mod mcp;
 #[cfg(windows)]
 mod process_env;
 pub mod runner;
+pub mod terminal;

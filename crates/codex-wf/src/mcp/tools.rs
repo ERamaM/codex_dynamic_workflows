@@ -121,16 +121,27 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Return the command for opening a workflow panel. Opening never starts or resumes agents."
+        description = "Open the workflow panel next to the session when a supported terminal is available; otherwise return a manual command. Never starts or resumes agents."
     )]
-    fn workflow_open(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
-        reply(
-            commands::select_run(&self.root, Some(&request.run_id))
-                .map(|_| json!({"command":format!("codex-wf watch {}",request.run_id)})),
-        )
+    async fn workflow_open(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(self.open_panel(request.run_id).await)
     }
 }
 impl McpServer {
+    async fn open_panel(&self, id: String) -> Result<serde_json::Value, String> {
+        let dir = commands::select_run(&self.root, Some(&id))?;
+        let cwd = crate::runner::RunConfig::load(&dir)?.cwd;
+        let root = self.root.clone();
+        let panel_id = id.clone();
+        match tokio::task::spawn_blocking(move || crate::terminal::open(&root, &panel_id, &cwd))
+            .await
+        {
+            Ok(outcome) => Ok(json!({"runId":id,"panel":outcome})),
+            Err(error) => Ok(
+                json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":format!("panel task failed: {error}")}}),
+            ),
+        }
+    }
     async fn control(
         &self,
         id: &str,
@@ -184,9 +195,8 @@ impl McpServer {
             tokio::task::spawn_blocking(move || pending.launch(accepted, commands::launch_runner))
                 .await
                 .map_err(|e| e.to_string())??;
-        Ok(
-            json!({"runId":id,"panelCommand":format!("codex-wf watch {id}"),"resultTool":"workflow_result"}),
-        )
+        let panel=self.open_panel(id.clone()).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
+        Ok(json!({"runId":id,"panel":panel["panel"],"resultTool":"workflow_result"}))
     }
 }
 #[tool_handler(router=self.tool_router)]

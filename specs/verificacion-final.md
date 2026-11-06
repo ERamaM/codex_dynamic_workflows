@@ -24,6 +24,29 @@ interno y uso desconocido explícito. Resultados >64 KiB solo devuelven ruta dur
 running/prepared no devuelve el resultado anterior. Check y tests de workspace
 Windows pasan; falta el cierre CI/E2E M4 en ambos sistemas al completar T2–T5.
 
+T2: planificación por entorno y lanzamiento automático tras aprobación/inicio;
+workflow_open permite reabrir. tmux mantiene el pane del llamante con -d y -t;
+WT usa split-pane y move-focus. WSL obtiene distro del entorno y usa wsl.exe como
+único cruce permitido. `watch --state-root` transporta el estado explícitamente,
+sin depender del entorno antiguo del broker WT. Fallos y fallo de foco devuelven
+advertencia/comando manual y conservan runId. No hay shell intermedio.
+
+Ventana aparte: conhost nativo. Un probe inicial con handles NUL salió 0 sin iniciar
+el cliente; repetir escalado también falló. Python con CREATE_NEW_CONSOLE sí dio
+handles de terminal, pero el mismo intento Rust con std::Command falló: hereda
+STARTF_USESTDHANDLES. Se usa winsafe 0.0.29 (MIT, feature kernel) para CreateProcess
+con STARTUPINFO sin handles, inherit_handles=false y NEW_CONSOLE, sin unsafe propio.
+Referencia de la decisión: [parser Microsoft](https://github.com/microsoft/terminal/blob/main/src/host/ConsoleArguments.cpp),
+que considera cualquier handle válido como ConPTY, y wrapper winsafe inspeccionado.
+Probe Rust con el mismo camino de producto ahora pasa: `.test-homes/m4-panel café spaces/rust-console.json`
+contiene stdin=true/stdout=true y el cliente terminó. La ruta incluye espacios y
+acentos. No se equipara a inspección visual de watch ni a foco WT comprobado.
+Cinco tests de planificación/fallback y uno de escape de argumentos nativos pasan;
+check y tests workspace Windows pasan. Red cargo falló en sandbox, fetch escalado
+descargó winsafe; no se relajaron licencias/lints ni se ejecutó Codex.
+Cargo-deny completo pasa (advisories/bans/licenses/sources); su primer intento
+en sandbox falló por lock de advisory-dbs de solo lectura y se repitió escalado.
+
 ## Cierre vigente de M3
 
 Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política
