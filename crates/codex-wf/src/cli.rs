@@ -15,6 +15,7 @@ pub struct Cli {
 }
 #[derive(Debug, Subcommand)]
 pub enum Command {
+    Mcp,
     Run {
         script: PathBuf,
         #[arg(long, default_value = "null")]
@@ -62,6 +63,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     crate::process_env::prepare()?;
     let root = state_root().map_err(|e| e.to_string())?;
     match cli.command {
+        Command::Mcp => crate::mcp::serve(root).await?,
         Command::Run {
             script,
             args,

@@ -1,6 +1,6 @@
 # M4: Integración con Codex
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M3 · **Diseño:** §9, §10
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M3 · **Diseño:** §9, §10
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -8,6 +8,14 @@ Base M0 Windows: Codex mínimo comprobado 0.166.0; exec y tokens disponibles, MC
 
 
 **Objetivo:** que una sola petición en Codex lance el workflow, abra el panel y devuelva el informe, en PowerShell y WSL.
+
+T1 implementada: servidor stdio rmcp, preparación sin ejecutar, tokens ligados a
+script/configuración y vista previa, 15 min/un solo uso, aprobación por elicitation,
+reanudación aprobada y controles sin nueva aprobación. Siete tests de servicio y
+una prueba de protocolo con JSON-RPC/elicitation/continue pasan en Windows.
+TDD: módulo/resultado ausentes y cambio del origen de resume en rojo; verdes tras
+implementar. Apertura automática, skill, instalación y avisos siguen pendientes.
+`workflow_open` devuelve por ahora el comando manual; guardado se conecta en M5.
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 

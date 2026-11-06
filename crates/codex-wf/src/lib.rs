@@ -3,6 +3,7 @@ pub mod cli;
 pub mod commands;
 pub mod control;
 mod control_transport;
+pub mod mcp;
 #[cfg(windows)]
 mod process_env;
 pub mod runner;

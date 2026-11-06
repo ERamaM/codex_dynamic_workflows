@@ -1,0 +1,219 @@
+use super::{PrepareRequest, WorkflowService, result_envelope};
+use crate::{commands, control};
+use rmcp::{
+    RoleServer, ServerHandler, ServiceExt,
+    handler::server::{router::tool::ToolRouter, wrapper::Parameters},
+    model::{CallToolResult, ServerCapabilities, ServerConfig},
+    service::RequestContext,
+    tool, tool_handler, tool_router,
+};
+use schemars::JsonSchema;
+use serde::Deserialize;
+use serde_json::json;
+use std::{
+    path::PathBuf,
+    sync::{Arc, Mutex},
+    time::{Duration, Instant},
+};
+use wf_core::ControlCommand;
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StartRequest {
+    token: String,
+    preview: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct RunRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct McpServer {
+    tool_router: ToolRouter<Self>,
+    service: Arc<Mutex<WorkflowService>>,
+    root: PathBuf,
+}
+fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
+    match value {
+        Ok(value) => CallToolResult::structured(value),
+        Err(message) => CallToolResult::structured_error(json!({"error":message})),
+    }
+}
+#[tool_router]
+impl McpServer {
+    #[must_use]
+    pub fn new(root: PathBuf) -> Self {
+        Self {
+            tool_router: Self::tool_router(),
+            service: Arc::new(Mutex::new(WorkflowService::new(root.clone()))),
+            root,
+        }
+    }
+
+    #[tool(
+        description = "Validate a workflow without executing it. Returns the exact preview and a single-use approval token expiring in 15 minutes."
+    )]
+    fn workflow_prepare(&self, Parameters(request): Parameters<PrepareRequest>) -> CallToolResult {
+        reply((|| {
+            let prepared = self
+                .service
+                .lock()
+                .map_err(|_| "approval store lock poisoned")?
+                .prepare(request)?;
+            serde_json::to_value(prepared).map_err(|e| e.to_string())
+        })())
+    }
+    #[tool(
+        description = "Start the exact prepared workflow after explicit user approval by MCP elicitation. Pass the token and unchanged preview from workflow_prepare. Refusal or missing elicitation never launches a runner."
+    )]
+    async fn workflow_start(
+        &self,
+        Parameters(request): Parameters<StartRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(self.start(request, context).await)
+    }
+    #[tool(
+        description = "Read the current workflow state and result envelope, including limits, failures, retained worktrees, usage and durable paths."
+    )]
+    fn workflow_result(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(
+            commands::select_run(&self.root, Some(&request.run_id))
+                .and_then(|dir| result_envelope(&dir)),
+        )
+    }
+    #[tool(description = "Read the workflow status without launching or resuming agents.")]
+    fn workflow_status(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(
+            commands::select_run(&self.root, Some(&request.run_id))
+                .and_then(|dir| crate::runner::status(&dir))
+                .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
+        )
+    }
+    #[tool(description = "Stop the selected workflow and its active agents.")]
+    async fn workflow_stop(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(self.control(&request.run_id, ControlCommand::Stop).await)
+    }
+    #[tool(description = "Pause scheduling of new agents; active agents continue.")]
+    async fn workflow_pause(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(self.control(&request.run_id, ControlCommand::Pause).await)
+    }
+    #[tool(
+        description = "Remove a live workflow's pause. Does not resume a journal or require a new approval."
+    )]
+    async fn workflow_continue(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+    ) -> CallToolResult {
+        reply(
+            self.control(&request.run_id, ControlCommand::Continue)
+                .await,
+        )
+    }
+    #[tool(description = "List saved run identifiers and their current state.")]
+    fn workflow_list(&self) -> CallToolResult {
+        reply((|| {
+            let runs = commands::list_runs(&self.root)?.iter().map(|dir|Ok(json!({"runId":commands::run_id(dir)?,"status":crate::runner::status(dir)?.status}))).collect::<Result<Vec<_>,String>>()?;
+            Ok(json!({"runs":runs}))
+        })())
+    }
+    #[tool(
+        description = "Return the command for opening a workflow panel. Opening never starts or resumes agents."
+    )]
+    fn workflow_open(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+        reply(
+            commands::select_run(&self.root, Some(&request.run_id))
+                .map(|_| json!({"command":format!("codex-wf watch {}",request.run_id)})),
+        )
+    }
+}
+impl McpServer {
+    async fn control(
+        &self,
+        id: &str,
+        command: ControlCommand,
+    ) -> Result<serde_json::Value, String> {
+        let dir = commands::select_run(&self.root, Some(id))?;
+        let status = control::send(&dir, &command).await?;
+        Ok(json!({"runId":id,"status":status}))
+    }
+    async fn start(
+        &self,
+        request: StartRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<serde_json::Value, String> {
+        use rmcp::model::{
+            BooleanSchema, ElicitRequestParams, ElicitationAction, ElicitationSchema,
+            PrimitiveSchemaDefinition,
+        };
+        let pending = self
+            .service
+            .lock()
+            .map_err(|_| "approval store lock poisoned")?
+            .take(&request.token, &request.preview, Instant::now())?;
+        let schema = ElicitationSchema::builder()
+            .required_property(
+                "approved",
+                PrimitiveSchemaDefinition::Boolean(BooleanSchema::default()),
+            )
+            .build()
+            .map_err(std::string::ToString::to_string)?;
+        let approval = context
+            .peer
+            .create_elicitation_with_timeout(
+                ElicitRequestParams::FormElicitationParams {
+                    meta: None,
+                    message: format!("Start this workflow?\n{}", request.preview),
+                    requested_schema: schema,
+                },
+                Some(Duration::from_secs(120)),
+            )
+            .await
+            .map_err(|e| format!("explicit approval failed; no runner started: {e}"))?;
+        let accepted = approval.action == ElicitationAction::Accept
+            && approval
+                .content
+                .as_ref()
+                .and_then(|v| v.get("approved"))
+                .and_then(serde_json::Value::as_bool)
+                == Some(true);
+        let id =
+            tokio::task::spawn_blocking(move || pending.launch(accepted, commands::launch_runner))
+                .await
+                .map_err(|e| e.to_string())??;
+        Ok(
+            json!({"runId":id,"panelCommand":format!("codex-wf watch {id}"),"resultTool":"workflow_result"}),
+        )
+    }
+}
+#[tool_handler(router=self.tool_router)]
+impl ServerHandler for McpServer {
+    fn list_tools(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> impl std::future::Future<Output = Result<rmcp::model::ListToolsResult, rmcp::ErrorData>>
+    + Send
+    + '_ {
+        std::future::ready(Ok(rmcp::model::ListToolsResult::with_all_items(
+            self.tool_router.list_all(),
+        )))
+    }
+    fn get_info(&self) -> ServerConfig {
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+    }
+}
+/// Serve only MCP frames on stdout; all diagnostics remain on stderr.
+/// # Errors
+/// Reports transport initialization or protocol service failure.
+pub async fn serve(root: PathBuf) -> Result<(), String> {
+    let server = McpServer::new(root)
+        .serve(rmcp::transport::stdio())
+        .await
+        .map_err(|e| e.to_string())?;
+    server.waiting().await.map_err(|e| e.to_string())?;
+    Ok(())
+}

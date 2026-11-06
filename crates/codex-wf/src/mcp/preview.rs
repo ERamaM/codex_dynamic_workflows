@@ -1,0 +1,129 @@
+use super::{PendingStart, WorkflowService};
+use crate::{commands, runner::RunConfig};
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
+use std::{
+    fmt::Write as _,
+    path::PathBuf,
+    time::{Duration, Instant},
+};
+
+#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PrepareRequest {
+    pub script: Option<String>,
+    pub script_path: Option<PathBuf>,
+    pub name: Option<String>,
+    pub args: Option<Value>,
+    pub cwd: Option<PathBuf>,
+    pub budget: Option<u64>,
+    pub resume_from: Option<String>,
+    #[serde(default)]
+    pub force: bool,
+}
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PreparedWorkflow {
+    pub token: String,
+    pub run_id: String,
+    pub preview: String,
+    pub expires_in_seconds: u64,
+}
+impl WorkflowService {
+    /// Validate without evaluating the workflow or launching processes.
+    /// # Errors
+    /// Reports invalid source, ambiguous selection, paths, resume state or pending limit.
+    pub fn prepare(&mut self, request: PrepareRequest) -> Result<PreparedWorkflow, String> {
+        let now = Instant::now();
+        self.tokens
+            .retain(|_, p| now.saturating_duration_since(p.issued_at()) < Duration::from_mins(15));
+        if self.tokens.len() >= 256 {
+            return Err("too many pending approvals (256); finish or wait for expiration".into());
+        }
+        let resume = request
+            .resume_from
+            .as_deref()
+            .map(|id| commands::select_run(&self.root, Some(id)))
+            .transpose()?;
+        if let Some(dir) = &resume {
+            commands::validate_resume(dir, request.force)?;
+        }
+        let previous = resume.as_ref().map(RunConfig::load).transpose()?;
+        let selectors = usize::from(request.script.is_some())
+            + usize::from(request.script_path.is_some())
+            + usize::from(request.name.is_some());
+        if selectors > 1 || (selectors == 0 && resume.is_none()) {
+            return Err(
+                "provide exactly one of script, script_path or name (or resume_from)".into(),
+            );
+        }
+        if request.name.is_some() {
+            return Err("saved workflows are not available yet".into());
+        }
+        let source_path = request
+            .script_path
+            .map(|p| p.canonicalize().map_err(|e| e.to_string()))
+            .transpose()?;
+        let source = if let Some(script) = request.script {
+            script
+        } else if let Some(path) = &source_path {
+            std::fs::read_to_string(path).map_err(|e| e.to_string())?
+        } else if let Some(dir) = &resume {
+            let path = previous
+                .as_ref()
+                .and_then(|c| c.source_path.clone())
+                .unwrap_or_else(|| dir.script_path());
+            std::fs::read_to_string(path).map_err(|e| e.to_string())?
+        } else {
+            return Err("script is required".into());
+        };
+        // Parsing precedes state creation, including sandbox ceiling validation.
+        wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
+        let cwd = request
+            .cwd
+            .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
+            .map_or_else(std::env::current_dir, Ok)
+            .map_err(|e| e.to_string())?
+            .canonicalize()
+            .map_err(|e| e.to_string())?;
+        let mut config = RunConfig::new(
+            cwd,
+            request
+                .args
+                .or_else(|| previous.as_ref().map(|c| c.args.clone()))
+                .unwrap_or(Value::Null),
+            request
+                .budget
+                .or_else(|| previous.as_ref().and_then(|c| c.budget)),
+        );
+        config.source_path = source_path;
+        let candidate = commands::prepare_run(&self.root, &source, &config)?;
+        let mut preview = commands::preview(&candidate, false)?;
+        if let Some(original) = &resume {
+            let entries =
+                wf_store::read_journal(original.journal_path()).map_err(|e| e.to_string())?;
+            let reuse = wf_engine::ReusePolicy::from_journal(&entries)?;
+            writeln!(
+                preview,
+                "Resume {}: at most {} cached agents",
+                commands::run_id(original)?,
+                reuse.cached_count()
+            )
+            .map_err(|e| e.to_string())?;
+            if let Some(warning) = commands::resume_warning(original)? {
+                writeln!(preview, "WARNING: {warning}").map_err(|e| e.to_string())?;
+            }
+        }
+        let run_id = commands::run_id(&candidate)?;
+        let token = uuid::Uuid::new_v4().to_string();
+        let pending = PendingStart::new(candidate, resume, preview.clone())?;
+        self.tokens.insert(token.clone(), pending);
+        Ok(PreparedWorkflow {
+            token,
+            run_id,
+            preview,
+            expires_in_seconds: 900,
+        })
+    }
+}

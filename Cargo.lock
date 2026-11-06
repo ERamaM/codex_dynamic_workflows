@@ -288,6 +288,8 @@ version = "0.0.0"
 dependencies = [
  "clap",
  "process-wrap",
+ "rmcp",
+ "schemars",
  "serde",
  "serde_json",
  "sha2",

@@ -3,6 +3,27 @@
 **Estado actual: objetivo activo. M0–M3 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M4.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
 
+## M4 en curso
+
+T1: MCP por stdio con rmcp 3.9, sin salida de diagnóstico a stdout. Prepare valida
+antes de crear estado; no evalúa el script ni arranca agentes. Token UUID de un
+uso, 15 minutos monotónicos, ligado por SHA-256 al script copiado, args, cwd,
+budget y metadata; preview debe coincidir exactamente. Máximo 256 aprobaciones
+pendientes, con error explícito al superar el límite. Revisión antes y después
+del formulario: rechazo/error/caducidad/modificación no lanzan runner. No se acepta
+un booleano de aprobación suministrado por el modelo; sale de la respuesta MCP.
+Resume también liga el origen/estado/journal y adquiere lease antes de modificar;
+rechazar conserva el original. Marca prepared antes de relanzar para no mostrar
+el resultado anterior como actual. Regresión de cambio del origen: roja/verde.
+
+Siete tests de servicio y uno de protocolo JSON-RPC en memoria pasan sin Codex,
+red ni cuota. El protocolo comprueba esquemas/tools, elicitation/create, decline
+sin eventos y continue de un runner FakeBackend por IPC sin otro formulario.
+Envelope incluye estados, fallos, límites, rutas, worktrees conservados sin snapshot
+interno y uso desconocido explícito. Resultados >64 KiB solo devuelven ruta durable;
+running/prepared no devuelve el resultado anterior. Check y tests de workspace
+Windows pasan; falta el cierre CI/E2E M4 en ambos sistemas al completar T2–T5.
+
 ## Cierre vigente de M3
 
 Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política
