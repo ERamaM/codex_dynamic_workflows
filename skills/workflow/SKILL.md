@@ -23,6 +23,8 @@ la aprobación con nombre, descripción, fases, permisos, ruta y reutilización 
 se reanuda. No sustituyas este paso por comandos CLI autoaprobados. Si se rechaza,
 caduca o falla la aprobación, no lo vuelvas a preparar/arrancar salvo nueva petición.
 No cambies silenciosamente el script o sus argumentos después de la vista previa.
+Pasa args como valor JSON real (objeto/array/número/etc.), sin codificarlo dentro
+de una cadena. Comprueba la línea Args (JSON): `[4,5]` y `"[4,5]"` son tipos distintos.
 
 Si el usuario quiere reutilizarlo, `workflow_save` guarda el script del `runId`
 con `scope: "project"` o `"personal"`. También se puede pulsar `s` en el panel

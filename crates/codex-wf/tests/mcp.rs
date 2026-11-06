@@ -48,6 +48,29 @@ async fn saved_workflow_runs_with_args_after_service_restart() {
     assert_eq!(result.result, json!(42));
 }
 #[test]
+fn prepare_preview_shows_exact_json_argument_types() {
+    let root = tempfile::tempdir().unwrap();
+    for args in [json!([4, 5]), json!("[4,5]"), json!({"value":42})] {
+        let mut service = WorkflowService::new(root.path().into());
+        let mut req = request(root.path());
+        req.args = Some(args.clone());
+        let prepared = service.prepare(req).unwrap();
+        assert!(
+            prepared.preview.contains(&format!("Args (JSON): {args}\n")),
+            "{}",
+            prepared.preview
+        );
+    }
+}
+#[test]
+fn prepare_schema_declares_concrete_json_argument_types_for_native_clients() {
+    let schema = serde_json::to_value(schemars::schema_for!(PrepareRequest)).unwrap();
+    assert_eq!(
+        schema["properties"]["args"]["type"],
+        json!(["array", "boolean", "null", "number", "object", "string"])
+    );
+}
+#[test]
 fn prepare_reports_syntax_error_with_line_and_starts_nothing() {
     let root = tempfile::tempdir().unwrap();
     let mut service = WorkflowService::new(root.path().into());

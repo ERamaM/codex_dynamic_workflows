@@ -5,6 +5,25 @@ Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M5 en curso
 
+CI M5 sobre 3d424b0 pasó en Windows (169 tests) y WSL con deny completo.
+Logs m5-final-windows-ci.log/.exit0 y copia Linux m5-final-linux-ci.log.
+Guía Linux desde home nuevo sin auth también pasó; watch PTY abrió, s/2 guardó
+personal y q cerró; archivo y Git limpio comprobados. Tests symlink Unix verdes.
+E2E Windows M5 guardó/reinició MCP/reutilizó args.answer42 y budget50000 con
+un agente Codex real: 12,08 s, 15384 tokens, resultado correcto. Evidencia privada
+`.test-homes/m5-e2e/m5-3af66cae-c7be-4c2b-b921-aa536c65e50e/envelope.json` y e2e.log,
+exit0; panel propio PID35408 cerrado y auth temporal retirada. Linux real bloqueado D2.
+
+La prueba adicional `$workflow` tras reiniciar TUI Windows cargó la skill, pero
+la llamada envió args=[4,5] como cadena. Run permaneció prepared; cancelamos
+workflow_start antes de aprobación y no hubo runner ni agentes. No se da el caso
+por verde. El esquema args de serde_json::Value era true sin tipos: ahora declara
+los seis tipos JSON explícitamente para evitar interpretar solo string (hipótesis
+del fallo, pendiente de repetir el caso nativo). Además preview
+muestra Args (JSON) exactos, distinguiendo array/cadena. Dos regresiones rojas por
+schema sin tipos y preview sin args, luego verdes; no se convierte texto en JSON
+silenciosamente. Se repetirá solo este gate TUI fallido y CI sobre el cambio.
+
 T4: guía PowerShell/WSL, troubleshooting y dos ejemplos JS. Test parse_script
 rojo con examples ausente, luego verde. Recorrido Windows desde home nuevo sin
 auth: --help, install, doctor, run con args [1,2,3]/budget1000, status, list,
@@ -34,8 +53,6 @@ Tres pruebas FakeBackend: valor 123/args42, cruce 7 de 5 y siguiente agente bloq
 uso ausente explícito. Dos rojas por campos/evento ausentes, luego verdes; check
 Windows y tests workspace pasan. Sin cuota ni configuración real.
 
-## Evidencia del cierre M4
-
 Corrección detectada al recorrer la guía M5: CLI resume escribía la revisión
 editada en el run antes de aprobar. Regresión con stdin cerrado (rechazo),
 script/meta/result comparados byte a byte falló; se usa el mismo candidato y
@@ -51,6 +68,8 @@ verificados hijos directos de runs antes de remove_dir_all. Si falla tras reclam
 conserva ruta/diagnóstico para inspección; no se omite la protección. Pruebas
 rojas por API/reclamo ausentes, luego verdes; check y workspace Windows pasan.
 Solo se borraron fixtures temporales del test; no hubo limpieza de datos reales.
+
+## Evidencia del cierre M4
 
 `cargo xtask ci` sobre 04d5058 pasó completo en Windows (154 tests) y WSL,
 incluyendo fmt/clippy, tests/doc y deny. Logs: `.test-homes/m4-final-windows-ci.log`

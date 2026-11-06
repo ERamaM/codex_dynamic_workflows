@@ -15,12 +15,23 @@ pub struct PrepareRequest {
     pub script: Option<String>,
     pub script_path: Option<PathBuf>,
     pub name: Option<String>,
+    /// Actual JSON value, not a string containing encoded JSON. Check Args (JSON) in preview.
+    #[schemars(schema_with = "json_args_schema")]
     pub args: Option<Value>,
     pub cwd: Option<PathBuf>,
     pub budget: Option<u64>,
     pub resume_from: Option<String>,
     #[serde(default)]
     pub force: bool,
+}
+fn json_args_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    // An unconstrained `true` schema gives native clients no argument type to
+    // preserve. Declare all JSON types to make arrays/objects explicit.
+    schemars::json_schema!({
+        "type":["array","boolean","null","number","object","string"],
+        "items":{},"additionalProperties":true,
+        "description":"Actual JSON arguments, not encoded JSON text. Preserve arrays and objects as JSON values."
+    })
 }
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
