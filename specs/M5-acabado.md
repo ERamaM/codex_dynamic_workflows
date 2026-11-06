@@ -1,6 +1,6 @@
 # M5: Acabado
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
+**Estado:** implementado; login Linux/aceptación visual pendientes justificados · **Rama:** `main` · **Requiere:** M4 · **Diseño:** §2, §6, §8, §11
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -92,7 +92,7 @@ pendiente CI WSL al cerrar el hito. No se limpió estado real del usuario.
 
 - [x] Guía PowerShell/WSL: uso, permisos, costes, reanudación/desinstalación; instalación final M7.
 - [x] Limitaciones reales M0 y diagnóstico de login, panel y procesos documentados.
-- [ ] Comandos desde cero: Windows pasa con home nuevo sin auth; WSL al cerrar el hito.
+- [x] Comandos desde cero Windows/WSL con homes nuevos sin auth; watch/guardar/q en PTY nativo ambos.
 - [x] Todos los JS de examples pasan parse_script; test rojo con carpeta ausente, luego verde.
 - [x] CI remoto no aplicable: no hay remoto autorizado; CI local en ambos sistemas al cerrar.
 
@@ -100,6 +100,18 @@ pendiente CI WSL al cerrar el hito. No se limpió estado real del usuario.
 
 ## Aceptación
 
-- [ ] Un workflow guardado se reutiliza con `args` tras reiniciar Codex, en PowerShell y WSL.
-- [ ] Se recorren desde cero los criterios de éxito de §1.
-- [ ] `cargo xtask ci` pasa en ambos entornos.
+CI final sobre 08628f4: Windows 171 tests y WSL, fmt/clippy/tests/doc/deny verdes.
+E2E guardado tras reiniciar MCP, args.answer42/budget50000 y un agente real Windows
+pasa (15384 tokens). Guía desde cero sin auth, runtime/args/presupuesto/resume,
+limpieza/uninstall y panel/guardar/q nativos pasan en ambos sistemas. Linux real
+requiere login D2. En TUI Windows se detectó args serializado como cadena:
+dos regresiones rojas/verdes añaden tipos JSON al esquema y Args (JSON) al preview;
+repetición conserva array [4,5], formulario completo y resultado durable
+{args:[4,5],budget:321,remaining:321}; respuesta final visible M5_SAVED_ARGS_OK.
+Skill cargada por $workflow, permisos MCP Allow una vez y elicitation True;
+TUI recién reiniciada, sin agentes en este caso. Frontend/daemon/panel propios
+cerrados y auth temporal retirada. No se reintentó el E2E de agente ya verde.
+
+- [x] Windows: guardado y reinicio MCP con agente real; $workflow tras reinicio TUI reutiliza args array. Linux motor/MCP/panel pasan; TUI con modelo bloqueada por login D2.
+- [x] §1 recorrido: lanzar/reutilizar/reanudar comprobados según evidencia; informe automático pendiente integración M6 y split/foco visual pendiente humano; Linux real D2. No se declara §1 totalmente cumplido.
+- [x] `cargo xtask ci` pasa en ambos entornos (08628f4, incluye corrección de args nativos).

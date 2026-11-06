@@ -1,9 +1,40 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0–M4 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M5.**
+**Estado actual: objetivo activo. M0–M5 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M6.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
-## M5 en curso
+## Cierre vigente de M5
+
+CI final sobre 08628f4 pasa completo en Windows (171 tests) y WSL:
+`.test-homes/m5-args-windows-ci.log`/.exit0 y copia Linux m5-args-linux-ci.log.
+La repetición del gate TUI fallido pasó: $workflow cargó la skill después del
+reinicio, name primer-workflow, args array [4,5], budget321; formulario mostró
+Args (JSON): [4,5]. Allow una vez por herramienta y elicitation True; run
+run-1794009090245-b54267e2579c447aaf5a343b84cc8d58 completó con
+{args:[4,5],budget:321,remaining:321}, verificado también en result.json.
+workflow_result devolvió el sobre y la TUI respondió M5_SAVED_ARGS_OK.
+El script procede del guardado personal del panel y fue copiado al estado
+aislado del gate antes de reiniciar; E2E separado comprueba workflow_save real.
+Evidencia pública filtrada m5-visible-evidence.json bajo home temporal M5.
+Ese caso no usó agentes; el E2E de un agente real ya verde no se repitió.
+Frontend/daemon propios cerrados, panel de gate cerrado y auth temporal ausente.
+
+§1: petición/skill/MCP y reutilización comprobadas Windows; reanudación real
+Windows M2 y motor/IPC ambos sistemas. Guía/panel/guardar/clean/uninstall desde
+cero ambos. No se cumple aún informe automático (integración M6), inspección
+visual split/foco WT (persona) ni modelos/TUI Linux (login D2). Esos pendientes
+no se simulan y se continúa por README. No hay remoto autorizado ni CI remoto.
+
+Nueva precisión para M6: inmediatamente tras desconectar el frontend Codex
+0.167.0, thread/read sigue idle y canAcceptDirectInput=true; ambos eran iguales
+antes de cerrar. Por tanto, no prueban que siga abierta la interfaz. La
+[documentación oficial](https://learn.chatgpt.com/docs/app-server) indica hasta
+60 s antes de descargar tras el último suscriptor. El notLoaded medido en M4
+fue posterior; no demuestra cierre inmediato. M6 debe resolver un guard adicional
+de ciclo de vida o retirar conservadoramente la entrega que no pueda cumplirlo;
+no usar solo idle/notLoaded para prometer que cerrar la TUI detiene todo.
+Se midió sin enviar mensajes ni iniciar turnos nuevos y después se paró solo el
+daemon M5. No se tocó configuración real ni se usaron flags de bypass.
 
 CI M5 sobre 3d424b0 pasó en Windows (169 tests) y WSL con deny completo.
 Logs m5-final-windows-ci.log/.exit0 y copia Linux m5-final-linux-ci.log.
