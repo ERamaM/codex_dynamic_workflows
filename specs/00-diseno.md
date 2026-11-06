@@ -99,6 +99,14 @@ abiertos por Windows Terminal sobrevivieron. No se extrapola al runner Rust: M4
 debe probar ese ciclo y exponer la degradación si no puede garantizar desacoplamiento.
 queue/add despierta un hilo app-server, pero la entrega a una TUI y la asociación de sesión
 no se han verificado: M6 conserva su gate y M4 su alternativa de consulta del resultado.
+Actualización de cierre M4 (2026-11-07): Codex Windows 0.167.0 sí entrega
+`threadId`/`sessionId` del llamante en `_meta` de tools/call y queue sin --resume
+despierta la TUI inactiva. `app-server proxy` permite consultar thread/read por
+WebSocket; `notLoaded` significa que no se debe enviar ni reabrir. Queue exit 0
+en un hilo cerrado no produjo entrega. M6 queda habilitado con detección de
+estado y metadatos por llamada; no se usan ids heredados ni hooks para inferirlo.
+M4 conserva consulta explícita hasta integrar ese transporte en M6. Véanse las
+evidencias y límites de plataforma en M0-resultados y verificacion-final.
 El spike rmcp/QuickJS enlaza estático en Windows y musl; no se extrapola al futuro producto.
 
 ### Comprobado

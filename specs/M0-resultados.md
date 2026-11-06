@@ -171,6 +171,48 @@ Pruebas posteriores sin turno de modelo en TUI Windows nativa y home temporal:
 Estos scripts Python son probes de desarrollo, no el MCP/panel de producto.
 La aceptación visual, el despertar de sesión y Linux autenticado siguen pendientes.
 
+## Gate TUI de cierre M4 (2026-11-07)
+
+Codex Windows 0.167.0 nativo, `CODEX_HOME` privado desechable, configuración
+real intacta. Una sesión real mostró permisos MCP de una sola llamada y el
+formulario elicitation completo; aceptar True lanzó el runner y devolvió runId
+sin esperar al agente. Este workflow usa deliberadamente `wf-runner-test`
+como agente auxiliar de 60 s: no se presenta como agente Codex real. El E2E MCP
+separado sí ejecutó un agente Codex real y está registrado en verificacion-final.
+
+`tools/call` lleva `_meta.threadId` y `_meta.sessionId`, iguales al UUID mostrado
+por `/status`. `tools/list` no los lleva; las variables heredadas siguen siendo
+inseguras. Se puede vincular el llamante desde los metadatos de cada llamada,
+sin inferir el hilo más reciente ni instalar hooks de identidad.
+
+`codex queue --thread <id observado> --message <sentinel>`, sin `--resume`,
+despertó la TUI inactiva y produjo la respuesta final `M4_QUEUE_IDLE`.
+Tras cerrar ese frontend, `thread/read` informó `notLoaded`; queue devolvió 0
+pero no abrió el hilo ni produjo otro turno. Por tanto, exit 0 de queue no
+demuestra entrega y nunca debe usarse para reabrir una sesión cerrada.
+
+La lectura autoritativa de estado funciona con `codex app-server proxy`:
+transporta bytes WebSocket tras HTTP Upgrade, no JSONL. Inicializar y llamar
+`thread/read` con `includeTurns=false` devuelve `idle`, `active` (incluyendo
+`waitingOnApproval`) o `notLoaded`. M6 debe usar transporte mantenido y límites,
+comprobar el estado, agrupar pendientes al estar ocupado y detenerse al cerrar.
+El gate de despertar ya no justifica retirar M6 por inviabilidad en Windows.
+Linux autenticado sigue bloqueado por refresh inválido; no se extrapola la prueba.
+
+Segundo gate TUI: mientras elicitation seguía pendiente, thread/read dio active
+con waitingOnApproval y queue aceptó un único sentinel sin producir otro turno.
+Se rechazó el formulario con False: workflow_start devolvió que no había
+aprobación, no existía events.jsonl y no arrancó runner. La TUI terminó primero
+con `M4_DECLINED`, y después procesó la cola con `M4_QUEUE_BUSY`. Esta prueba
+confirma también la entrega diferida al concluir el turno ocupado; usa un script
+sin agentes. Los hooks no se confiaron en esta segunda sesión.
+
+Evidencia privada: `.test-homes/m4-e2e/codex-home/m4-mcp-meta.jsonl`,
+`m4-queue.jsonl`, `m4-thread-status.jsonl` y `m4-tui-evidence*.json`.
+Hooks auxiliares fallaron con exit 1 en el primer probe; no se declara su
+funcionamiento ni se tocan otros hooks. El transporte anterior hace innecesarios
+esos hooks para identidad/estado. No se ha probado cerrar el host con runner activo.
+
 ## Aceptación histórica de la primera ejecución
 
 Cada incógnita tiene evidencia o motivo de no comprobación. No está cerrado M0:

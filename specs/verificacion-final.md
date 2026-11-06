@@ -1,7 +1,41 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0–M3 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M4.**
-Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
+**Estado actual: objetivo activo. M0–M4 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M5.**
+Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
+
+## Cierre vigente de M4
+
+`cargo xtask ci` sobre 04d5058 pasó completo en Windows (154 tests) y WSL,
+incluyendo fmt/clippy, tests/doc y deny. Logs: `.test-homes/m4-final-windows-ci.log`
+y `.exit` 0; copia Linux `.test-homes/m4-final-linux-ci.log`, comando WSL exit 0.
+Se conserva la evidencia histórica inferior; las menciones CI pendiente allí
+describen el estado anterior al cierre.
+
+Gate real TUI Windows Codex 0.167.0, home privado temporal: permisos de llamada
+MCP Allow una vez y formulario elicitation completo. True inició el runner
+run-1794005171137-86b17360648548ebbad3be95978c8476; la sesión devolvió runId
+mientras seguía activo. Este caso usa wf-runner-test local de 60 s, no un agente
+Codex real. El E2E real de un agente descrito abajo es una prueba separada.
+False en una segunda sesión devolvió no aprobado; events.jsonl ausente,
+sin runner y final visible M4_DECLINED. Sin reintentar la aprobación rechazada.
+
+Metadatos tools/call aportan threadId/sessionId iguales al /status real.
+Queue sin --resume despierta idle (M4_QUEUE_IDLE), espera mientras hay formulario
+pendiente (estado active/waitingOnApproval) y entrega después (M4_QUEUE_BUSY).
+Tras cerrar, thread/read=notLoaded y queue exit 0 no produjo turno ni reabrió.
+El proxy nativo habla WebSocket, no JSONL. M6 queda técnicamente habilitado:
+usará identidad por llamada y estado autoritativo antes de enviar, sin hooks
+de identidad ni ids heredados. El producto M4 conserva consulta explícita hasta
+integrar el transporte; no se da por cumplido todavía el informe automático §1.
+Evidencia privada bajo `.test-homes/m4-e2e/codex-home/`: m4-mcp-meta.jsonl,
+m4-queue.jsonl, m4-thread-status.jsonl y m4-tui-evidence*.json. Solo se extrajeron
+respuestas finales visibles, sin razonamiento privado. Ambos frontends de prueba
+cerrados; la copia de auth se elimina en finally. Los hooks auxiliares fallaron
+en un probe inicial; la segunda sesión no los confió y no los necesitó.
+
+Pendientes humanos: login Linux D2 y aceptación visual WT/split/foco; cerrar host
+con runner activo sigue sin probarse y el aviso breakaway permanece. Se continúa
+M5 conforme README, sin simular estos resultados ni repetir el refresh inválido.
 
 ## M4 en curso
 

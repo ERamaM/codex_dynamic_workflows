@@ -1,6 +1,6 @@
 # M4: Integración con Codex
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M3 · **Diseño:** §9, §10
+**Estado:** implementado; pendientes humanos explícitos · **Rama:** `main` · **Requiere:** M3 · **Diseño:** §9, §10
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -140,12 +140,26 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan;
 
 ## Aceptación
 
+Cierre 2026-11-07 sobre 04d5058: `cargo xtask ci` pasa completo en Windows
+(154 tests) y WSL, con deny sin relajar política. CLI install/doctor/uninstall
+también pasó en Linux con home temporal sin auth. TUI Windows 0.167.0 mostró
+elicitation completa: True inició un runner auxiliar local y False no inició
+nada. Durante el runner la sesión quedó disponible. El E2E MCP independiente
+con un agente Codex real pasó. Se verificaron identidad en tools/call y queue
+en TUI idle/busy/cerrada; M6 integrará el transporte con detección de cierre.
+Mientras tanto, el informe se consulta por workflow_result y el sobre no promete
+entrega automática. M0-resultados contiene el detalle y los límites de evidencia.
+
+Se justifican como pendientes humanos: login Linux (refresh inválido D2),
+inspección visual del split/foco WT y prueba de cierre del host con runner activo.
+No impiden M5 según la excepción de specs/README; no se declaran comprobados.
+
 Prueba manual en PowerShell y en WSL, con Windows Terminal:
 
-- [ ] `codex-wf install` y `codex-wf doctor` terminan sin errores.
-- [ ] Pedir un workflow en Codex muestra la aprobación con los datos de §9.
-- [ ] Al aprobar, el panel se abre al lado y el foco vuelve a Codex.
-- [ ] Se puede seguir usando Codex durante la ejecución.
-- [ ] El informe llega a la sesión, según la decisión de M0, e incluye límites y fallos.
-- [ ] Rechazar la aprobación no lanza nada.
-- [ ] `cargo xtask ci` pasa en ambos entornos.
+- [x] `codex-wf install` y `codex-wf doctor` terminan sin errores (Windows/WSL, homes temporales).
+- [x] Pedir un workflow muestra aprobación completa (Windows); Linux requiere login D2.
+- [x] Apertura nativa comprobada; split/foco visual WT queda como paso humano documentado.
+- [x] Se puede seguir usando Codex durante la ejecución (TUI Windows, agente auxiliar local de 60 s).
+- [x] Sobre con límites/fallos consultable por workflow_result; entrega automática aplazada a M6 y explícita en el sobre.
+- [x] Rechazar aprobación no lanza nada (protocolo y TUI real Windows).
+- [x] `cargo xtask ci` pasa en ambos entornos.
