@@ -30,6 +30,11 @@ test de ancestro symlink Unix queda para CI WSL. CLI nativo Windows comprobado
 sin auth ni cuota: install dos veces, doctor, uninstall dos veces, todos exit 0.
 Codex mcp add pierde comentarios: se usa en home temporal y se fusiona solo su
 registro con toml_edit, conservando el archivo del usuario. T5 sigue pendiente.
+T5 implementada con la alternativa M0: aviso durable/panel y consulta explícita
+workflow_result; no entrega automática a un hilo cuya identidad no está probada.
+Dos tests de notificación y E2E MCP Windows pasan (un agente real, 15.391 tokens).
+La aprobación del E2E procede de un cliente de prueba de protocolo; aceptación
+visual en la TUI Codex sigue pendiente. CI final M4 pendiente de repetir tras T5.
 
 Aplica las decisiones de M0 sobre elicitation, `$workflow`, `codex queue` y sandbox. Donde difieran, manda `M0-resultados.md` y el diseño actualizado.
 

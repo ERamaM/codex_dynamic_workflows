@@ -74,6 +74,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
         "result":result,"resultPath":result_path,"agents":counts,"limits":limits,
         "failures":failures,"worktrees":worktrees,
         "tokens":{"inputKnown":input,"outputKnown":output,"totalKnown":input.saturating_add(output),"total":if unknown==0 {Some(input.saturating_add(output))} else {None},"agentsWithUnknownUsage":unknown},
+        "notification":{"mode":"query","automatic":false,"message":"Automatic delivery to the calling Codex session is not verified. Read workflow_result; completion is shown in the panel."},
         "paths":{"run":dir.path(),"events":dir.events_path(),"journal":dir.journal_path(),"result":dir.result_path()},
     }))
 }

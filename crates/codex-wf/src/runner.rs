@@ -105,6 +105,17 @@ impl WorktreeVerifier for GitVerifier {
 /// # Errors
 /// Reports invalid saved input, a competing runner or persistence/control errors.
 pub async fn execute(dir: RunDir, backend: Arc<dyn AgentBackend>) -> Result<RunOutput, String> {
+    execute_with_notifier(dir, backend, &crate::notify::QueryNotifier).await
+}
+
+/// Run under a lease with an injectable completion transport.
+/// # Errors
+/// Reports execution/persistence failures; notification failure is diagnostic only.
+pub async fn execute_with_notifier(
+    dir: RunDir,
+    backend: Arc<dyn AgentBackend>,
+    notifier: &dyn crate::notify::FinishNotifier,
+) -> Result<RunOutput, String> {
     let sink = Arc::new(RunSink::acquire(dir.clone()).map_err(|e| e.to_string())?);
     let config = RunConfig::load(&dir)?;
     let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
@@ -190,5 +201,6 @@ pub async fn execute(dir: RunDir, backend: Arc<dyn AgentBackend>) -> Result<RunO
     state.endpoint = None;
     state.paused = false;
     state.save(&dir)?;
+    crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
 }

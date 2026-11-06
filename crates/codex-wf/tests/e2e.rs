@@ -7,6 +7,8 @@ use std::{
 };
 use wf_core::{AgentOutcome, RunEvent};
 use wf_store::RunDir;
+#[path = "support/mcp_client.rs"]
+mod mcp_client;
 
 struct Session {
     root: PathBuf,
@@ -14,6 +16,9 @@ struct Session {
 }
 impl Session {
     fn new(source: &str) -> Self {
+        Self::new_for("m2", source)
+    }
+    fn new_for(prefix: &str, source: &str) -> Self {
         assert_eq!(
             std::env::var("CODEX_WF_E2E").as_deref(),
             Ok("1"),
@@ -32,7 +37,7 @@ impl Session {
             home.starts_with(&base),
             "CODEX_HOME must be inside the disposable E2E root"
         );
-        let root = base.join(format!("m2-{}", uuid::Uuid::new_v4()));
+        let root = base.join(format!("{prefix}-{}", uuid::Uuid::new_v4()));
         std::fs::create_dir_all(root.join("cwd café space")).unwrap();
         std::fs::write(root.join("workflow.js"), source).unwrap();
         Self { root, home }
@@ -196,4 +201,76 @@ async fn e2e_stop_and_resume_reuses_completed() {
     let result: serde_json::Value = codex_wf::runner::read_json(&dir.result_path()).unwrap();
     assert_eq!(result["result"], serde_json::json!([{"step":1},{"step":2}]));
     eprintln!("E2E stop/resume evidence: {}", dir.path().display());
+}
+
+#[test]
+#[ignore = "consumes Codex quota; authorized milestone gate and temporary CODEX_HOME only"]
+fn e2e_mcp_prepare_start_result() {
+    use serde_json::json;
+    let source = "export const meta={name:'mcp-e2e',description:'One read-only agent, explicit test approval',phases:[{title:'Verify'}]}; phase('Verify'); return await agent('Return exactly JSON {\"ready\":true}. Do not access files or run commands.',{schema:{type:'object',properties:{ready:{const:true}},required:['ready'],additionalProperties:false}});";
+    let session = Session::new_for("m4", source);
+    let mut client = mcp_client::McpClient::open(&session.root, &session.home);
+    let args = json!({"script":source,"cwd":session.root.join("cwd café space")});
+    let refused = client.call("workflow_prepare", &args, None);
+    assert_ne!(refused["isError"], true, "{refused}");
+    let refused = &refused["structuredContent"];
+    let refusal = client.call(
+        "workflow_start",
+        &json!({"token":refused["token"],"preview":refused["preview"]}),
+        Some(false),
+    );
+    assert_eq!(refusal["isError"], true);
+    let declined_dir = RunDir::open(
+        session.root.join("state"),
+        refused["runId"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert!(!declined_dir.events_path().exists());
+    let prepared = client.call("workflow_prepare", &args, None);
+    assert_ne!(prepared["isError"], true, "{prepared}");
+    let prepared = &prepared["structuredContent"];
+    let started = client.call(
+        "workflow_start",
+        &json!({"token":prepared["token"],"preview":prepared["preview"]}),
+        Some(true),
+    );
+    std::fs::write(
+        session.root.join("start.json"),
+        serde_json::to_vec_pretty(&started).unwrap(),
+    )
+    .unwrap();
+    assert_ne!(started["isError"], true, "{started}");
+    let id = started["structuredContent"]["runId"].as_str().unwrap();
+    let start = Instant::now();
+    let envelope = loop {
+        let response = client.call("workflow_result", &json!({"runId":id}), None);
+        assert_ne!(response["isError"], true, "{response}");
+        let envelope = response["structuredContent"].clone();
+        if !matches!(
+            envelope["status"].as_str(),
+            Some("running" | "paused" | "prepared")
+        ) {
+            break envelope;
+        }
+        assert!(
+            start.elapsed() < Duration::from_secs(180),
+            "MCP run did not finish: {id}"
+        );
+        std::thread::sleep(Duration::from_millis(100));
+    };
+    std::fs::write(
+        session.root.join("envelope.json"),
+        serde_json::to_vec_pretty(&envelope).unwrap(),
+    )
+    .unwrap();
+    assert_eq!(envelope["status"], "completed");
+    assert_eq!(envelope["result"], json!({"ready":true}));
+    assert_eq!(envelope["agents"]["completed"], 1);
+    assert_eq!(envelope["failures"], json!([]));
+    assert!(envelope["tokens"]["total"].as_u64().unwrap() > 0);
+    assert_eq!(envelope["notification"]["automatic"], false);
+    let dir = RunDir::open(session.root.join("state"), id).unwrap();
+    let events = wf_store::read_events(&dir).unwrap();
+    assert!(events.iter().any(|event|matches!(event,RunEvent::AgentUpdate {event:wf_core::AgentEvent::Started {session_id:Some(id)},..} if id!="controlled-test")));
+    eprintln!("E2E MCP evidence: {}", session.root.display());
 }

@@ -5,6 +5,7 @@ pub mod control;
 mod control_transport;
 pub mod embedded;
 pub mod mcp;
+pub mod notify;
 #[cfg(windows)]
 mod process_env;
 pub mod runner;

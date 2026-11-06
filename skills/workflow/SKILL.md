@@ -33,8 +33,8 @@ otra aprobación. Un run completado requiere además `force: true` explícito.
 
 Consulta `workflow_status` o `workflow_result` cuando el usuario quiera el resultado;
 `workflow_list` localiza runs y `workflow_open` reabre el panel. No sondees en bucle
-indefinido ni prometas que llegará un mensaje automático: la entrega a la sesión
-no está verificada en todos los entornos. Indica cómo consultarlo y que el panel
+indefinido ni prometas que llegará un mensaje automático: esta versión no entrega
+avisos automáticamente a la sesión. Indica cómo consultarlo y que el panel
 muestra la terminación. El usuario puede seguir usando Codex mientras corre.
 
 Redacta el informe desde el sobre de `workflow_result`: resultado útil, cobertura,

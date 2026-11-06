@@ -89,6 +89,39 @@ CLI real Windows con home temporal sin auth: `install`, `install`, `doctor`,
 ajenos conservados y skill propia retirada. Evidencia `.test-homes/m4-install-cli/evidence.json`.
 No se ejecutó modelo ni se modificó la configuración real. T5/CI/E2E M4 pendientes.
 
+CI de M4 T1–T4 sobre **3ec86eb** pasa en Windows y WSL. La llamada WSL inline
+falló por comillas antes de ejecutar Git/CI; el script privado corrigió el comando.
+Log Linux `.test-homes/m4-progress-linux-ci.log`. Incluye test Unix de ancestro
+symlink: pasa y no escribe fuera del home. CLI Linux real, sin auth: install dos
+veces, doctor y uninstall dos veces pasan (0.166.0), preservando comentarios;
+evidencia Linux `.test-homes/m4-install-linux/evidence.log`. Esto no valida login.
+
+T5: notificador guarda solo runId y estado, sin prompts, resultados ni detalle
+de fallos. La alternativa M0 es consulta workflow_result más aviso en panel;
+el sobre declara automatic=false. No se llama queue con un id heredado incierto.
+Si notificar falla, se registra diagnóstico y el resultado original no cambia.
+Dos pruebas rojas por API ausente, luego verdes; check y workspace tests pasan.
+No se da por cumplido el informe automático de §1; asociación/entrega TUI requieren
+validación independiente del gate de protocolo.
+
+**E2E M4 Windows ejecutado y verde**: e2e_mcp_prepare_start_result, un solo agente
+real Codex 0.167.0, read-only, schema {ready:true}, 7,80 s y **15.391 tokens**.
+Incluye prepare/rechazo sin eventos, nueva preparación/aprobación por frames MCP,
+inicio inmediato, resultado y uso real. Evidencia privada en
+`.test-homes/m4-e2e/m4-f1a7423b-9200-4a17-9548-b1b0bf5805d3/` y log padre e2e.log.
+runId: run-1794004493457-3d190072a8bc4ff29b9cef6b2bfad760. La aprobación la devolvió
+un cliente de prueba explícito; no demuestra aceptación visual por la TUI Codex.
+El panel nativo se lanzó; se cerró solo el watch de esa raíz de prueba (PID 30324),
+después se comprobó cero paneles propios y auth.json temporal ausente. Home privado
+creado por el usuario real y ACL aplicada antes de copiar auth. Configuración real
+intacta. El sobre conserva el límite real breakaway denegado: el runner puede
+interrumpirse si se cierra el host; no se declara supervivencia probada.
+
+E2E M4 Linux pendiente por D2 (refresh inválido demostrado en M2; requiere login).
+No se repite en bucle una línea bloqueada por autenticación. Instalar/doctor/CI
+Linux sí pasan; el gate de modelo Linux no se declara verde. Falta CI final M4
+incluyendo T5 y la aceptación visual/sesión especificada en el plan.
+
 ## Cierre vigente de M3
 
 Sobre c1e455f, **cargo xtask ci pasa en Windows y WSL**, con tests, doc y política
