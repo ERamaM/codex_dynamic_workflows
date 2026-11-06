@@ -1,6 +1,6 @@
 # M1: Motor
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M0 · **Diseño:** §6, §8, §12
+**Estado:** completado y validado en Windows/WSL · **Rama:** `main` · **Requiere:** M0 · **Diseño:** §6, §8, §12
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -203,6 +203,12 @@ pub struct RunLock; // acquire(dir) -> Result<RunLock, StoreError::AlreadyRunnin
 
 ## Aceptación
 
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
-- [ ] `wf-engine` no depende de `wf-codex` ni de crates de terminal.
-- [ ] Un workflow con backend falso escribe un journal y, al reanudarlo, da un 100 % de aciertos.
+- [x] `cargo xtask ci` pasa en Windows y WSL (ec82e17; 62 tests).
+- [x] `wf-engine` no depende de `wf-codex` ni de crates de terminal.
+- [x] Un workflow con backend falso escribe un journal y, al reanudarlo, da un 100 % de aciertos.
+
+Tareas 1–6 implementadas con tests primero en rojo y commits individuales. `AgentBackend`
+usa explícitamente un Future boxed equivalente a async-trait para evitar el lint que genera
+esa macro en Rust 1.99. `from_journal` devuelve Result para informar nothing to resume.
+JSON Schema usa 0.18.3 con drafts 2019/2020 y resolver sin I/O: las versiones recientes
+arrastraban MIT-0, fuera de deny.toml. No se relajó ninguna política.

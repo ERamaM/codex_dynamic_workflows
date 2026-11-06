@@ -1,7 +1,46 @@
 ﻿# Verificación final
 
-**Estado actual: implementación retomada; M0 automatizado superado, M1 en curso.**
+**Estado actual: M0 automatizado y M1 completados; continúa M2.**
 Fecha: 2026-11-06. Rama `main`. No hay producto completo ni zip todavía.
+
+## M1: implementación y gate cerrado
+
+Fuente validada: **ec82e17**. `cargo xtask ci` ejecutado y verde en **Windows y WSL**:
+62 tests (43 engine, 10 store, 5 core, 2 spike, 2 xtask), clippy, fmt, doc y cargo-deny.
+Windows añade `.tools/bin` al PATH; WSL usa `spikes/m0/wsl-env.sh` en su copia local,
+sin ejecutar binarios Windows. `cargo tree -p wf-engine --depth 1 --locked` confirma
+que el motor no depende de wf-codex ni de terminales.
+
+Implementado: tipos/límites/AgentBackend, claves canónicas, metadatos por AST sin ejecutar,
+compilación preventiva de sintaxis, runtime QuickJS con agent/parallel/pipeline/phase/log/args/budget,
+memoria y watchdog, rechazo de reloj/azar/imports y permisos superiores al techo aprobado;
+planificador con concurrencia, pausa/parada, reintentos, inactividad y validación local;
+journal fsync, bloqueo del kernel, reparación de colas truncadas y reanudación por contenido.
+
+Prueba integrada: mismo directorio y journal, mismo resultado al reanudar, cero llamadas al backend
+y sin volver a cargar tokens. Propiedades con órdenes de finalización y fallos arbitrarios.
+Escrituras compartidas no reutilizan tras una ejecución real anterior ni si el journal conserva
+una escritura interrumpida que el script nuevo omite. Worktrees usan un verificador inyectado;
+la implementación Git real llega en M2. Los tests de motor no lanzan procesos ni usan red.
+
+Commits por tarea: edd1f3e (core), 330ecf7 (meta), fbcd198 (runtime), 267a432 (scheduler),
+bd5099a (store), e68d865 (reuse), ec82e17 (límite visible aunque el script lo capture).
+
+Decisiones adicionales sin consultar:
+
+- jsonschema 0.60 arrastraba borrow-or-share con MIT-0 y CI lo rechazó. Se sustituyó por
+  jsonschema 0.18.3 con drafts 2019/2020, sin HTTP ni archivos; deny.toml no cambió.
+  Se rechazan referencias externas antes de lanzar agentes y se preservan los `$ref` que son datos en const.
+- Las dependencias internas incluyen versión 0.0.0 para satisfacer el veto a wildcards.
+- Perfiles dev/test sin debug completo ni incremental para acotar disco; release intacto.
+  Al bajar C: de 10 GiB, cargo clean retiró 5.9 GiB Windows y 2.5 GiB del target propio Linux.
+  ReTrim de D: falló por permisos de administrador incluso con escalación; no se insistió ni se apagó WSL.
+  Última lectura antes de M2: C: 10 540 220 416 bytes. Se sigue vigilando el umbral de 5 GB.
+
+Pendiente real: backend/CLI de agentes, panel, MCP, instalación, acabado, monitor/loop y paquete (M2–M7).
+El ejecutable actual sigue siendo el esqueleto hasta M2; no se presenta el motor como aplicación terminada.
+E2E Linux requiere renovar autenticación de su entorno aislado: el token Linux existente está caducado.
+Las pruebas interactivas y la asociación con una sesión TUI siguen pendientes, no bloquean las unidades del motor.
 
 ## Reanudación: el bloqueo de toolchain está resuelto
 
