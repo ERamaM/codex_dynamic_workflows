@@ -115,8 +115,8 @@ pub fn resolve_codex(env: &Env) -> Result<PathBuf, CodexError>;
 
 Consume cuota: ejecútalo solo al cerrar el hito. El workflow tiene 3 agentes de solo lectura con esquema.
 
-- [ ] `e2e_three_agents_with_schema` en PowerShell y WSL.
-- [ ] `e2e_stop_and_resume_reuses_completed`: los agentes terminados no vuelven a gastar tokens.
+- [ ] `e2e_three_agents_with_schema` en PowerShell y WSL. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.
+- [ ] `e2e_stop_and_resume_reuses_completed`: los agentes terminados no vuelven a gastar tokens. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.
 
 Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Codex
 0.166.0: fallan por autenticación; casillas justificadas por D2, no marcadas como verdes.
@@ -126,8 +126,8 @@ Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Co
 ## Aceptación
 
 - [x] `cargo xtask ci` pasa en Windows y WSL.
-- [ ] Los fin a fin pasan en ambos entornos.
-- [ ] Parar un workflow no deja procesos de `codex` vivos.
+- [ ] Los fin a fin pasan en ambos entornos. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.
+- [ ] Parar un workflow no deja procesos de `codex` vivos. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.
 
 Pendientes de aceptación real Linux por D2. Windows: stop/resume y consulta posterior
 de procesos propios pasan; Job Objects y grupos con descendiente se probaron con

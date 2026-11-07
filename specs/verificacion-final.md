@@ -1,8 +1,9 @@
 # Verificación final
 
-Fecha: 2026-11-07. Rama: `main`. M0–M7 implementados; aceptación parcial por D2,
-P1 y P2. No se declara éxito completo de §1 ni smoke Linux verde. Las últimas
-comprobaciones de documentación se registrarán después de ejecutarlas.
+Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7
+implementados y confirmados; CI y package Windows/WSL pasan, smoke completo
+Windows pasa. Solo quedan D2/P1/P2 y los pasos humanos indicados. No se declara
+éxito completo de §1 ni smoke Linux verde.
 
 ## Artefacto
 
@@ -40,11 +41,18 @@ y M6/M7 pendientes están superados y no describen el estado actual.
 
 ### CI y correcciones
 
-Windows M7: `cargo xtask ci`, exit0, 225 tests, docs y deny, log
-`.test-homes/m7-t3-windows-ci.log` (antes de las dos regresiones del harness).
-Linux commit636656a: mismo comando, exit0, log
-`~/code/dynamic_workflow/.test-homes/m7-final-linux-ci.log` y `.exit`.
-La validación final de documentación/harness se añadirá abajo.
+Validación final de `c1d386fdb75e0d591007ae6701cc93a0ce41bc0f`:
+
+- Windows: `cargo xtask ci`, exit0, **227 tests**, docs y deny completos.
+  [Recibo](evidence/m7-ci-windows.json), log `.test-homes/m7-docs-windows-ci.log`.
+- Linux: mismo comando, exit0, **230 tests**, docs y deny completos.
+  [Recibo](evidence/m7-ci-linux.json), log
+  `~/code/dynamic_workflow/.test-homes/m7-docs-linux-ci.log`.
+- `cargo xtask check`, `cargo test --workspace --locked --offline`, enlaces
+  documentales y `git diff --check` también pasaron. No se repitieron modelos.
+- La comparación Git de manifiestos, toolchain, .cargo, crates, xtask, assets
+  y packaging contra el commit del ZIP confirmó que no cambió la implementación.
+  Este registro final y sus recibos solo añaden documentación de resultados.
 
 No se relajaron lints, advisories, licencias ni límites. Cargo-deny necesitó
 escalación por el lock read-only de advisory-dbs. CI Windows usa target nativo
@@ -110,7 +118,7 @@ solo id/status produjo M6_WORKFLOW_NOTIFIED. Evidencia filtrada en
 `.test-homes/m6-e2e/` y `.test-homes/m6-notify-v2/`; auth/procesos retirados.
 
 La falta de bubblewrap del Codex Linux suelto se resolvió sin sudo en caché.
-Además se probó la distribución oficial completa Codex0.167.0, SHA256 publicado
+Además se probó la [distribución oficial completa Codex0.167.0](https://github.com/openai/codex/releases/tag/rust-v0.167.0), SHA256 publicado
 y verificado `3bbf75e83de6b58aed28f2cf6e33ad423ec31fd4700a1457b94be557ea5a7c6e`.
 Incluye codex-resources/bwrap. --version y sandbox -P :read-only pasan con
 PATH del sistema y CODEX_HOME vacío, sin auth/modelos.

@@ -1,0 +1,9 @@
+{
+  "command": "cargo xtask ci",
+  "sourceCommit": "c1d386fdb75e0d591007ae6701cc93a0ce41bc0f",
+  "platform": "linux",
+  "exitCode": 0,
+  "passedTests": 230,
+  "logSha256": "0a6ab9075decb76ec8a6978c91b1d733d9d805ee9b3596f704900d3ea2c82279",
+  "logPath": "~/code/dynamic_workflow/.test-homes/m7-docs-linux-ci.log"
+}

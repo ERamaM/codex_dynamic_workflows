@@ -1,0 +1,9 @@
+{
+  "command": "cargo xtask ci",
+  "sourceCommit": "c1d386fdb75e0d591007ae6701cc93a0ce41bc0f",
+  "platform": "windows",
+  "exitCode": 0,
+  "passedTests": 227,
+  "logSha256": "760789c05dc5491f48150d77d28414d08dd79537bf8cf999b40f4a107348e361",
+  "logPath": ".test-homes/m7-docs-windows-ci.log"
+}
