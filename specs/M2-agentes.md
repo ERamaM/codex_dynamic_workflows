@@ -132,3 +132,9 @@ Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Co
 Pendientes de aceptación real Linux por D2. Windows: stop/resume y consulta posterior
 de procesos propios pasan; Job Objects y grupos con descendiente se probaron con
 helpers en ambos sistemas. No se deduce de ello un E2E Linux autenticado.
+
+Las casillas abiertas quedan justificadas por D2 del cierre final. El probe
+Linux M7 de SIGKILL/resume confirmó interrupted, reuso de agent-1 y stop; es un
+fixture nativo sin Codex/modelos. Detectó un auxiliar superviviente al SIGKILL,
+que se terminó tras verificar exe/cwd. Esta muerte forzada externa tiene el
+límite v1 documentado en §8 y la guía; no equivale a la orden normal stop.

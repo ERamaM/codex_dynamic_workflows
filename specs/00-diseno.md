@@ -14,6 +14,26 @@ El control de flujo lo decide el código, no el modelo. Eso hace que el reparto 
 
 **Éxito significa** que, desde Codex en PowerShell o en WSL bash, una sola petición lanza el workflow, abre el panel al lado sin más pasos y devuelve a la sesión un informe integrado. Si se interrumpe, se puede continuar sin repetir lo ya hecho.
 
+### Veredicto de aceptación v0.1.0
+
+M0–M7 están implementados. El criterio compuesto anterior tiene **cumplimiento
+parcial**, con evidencia y pasos pendientes en `verificacion-final.md`:
+
+| Criterio | Evidencia / límite |
+|---|---|
+| Preparar y aprobar una petición desde Codex | MCP, elicitation y skill probados; no se lanza sin aprobación |
+| Agentes, esquema y reanudación sin repetir resultados válidos | E2E Windows y tests de motor/IPC en ambos sistemas; E2E Linux requiere login válido |
+| Panel al lado y foco conservado | Órdenes/fallback, PTY y renderizado a 60/120 columnas probados; inspección visual Windows Terminal pendiente |
+| Informe que vuelve a la sesión | Aviso nativo y respuesta posterior medidos en `codex-wf session`; Codex directo usa consulta `workflow_result` |
+| Supervivencia al cierre del host | Se advierte si Windows deniega breakaway; no se garantiza supervivencia al cierre de cualquier host/última ventana WSL; `resume` conserva el journal |
+| Instalación autocontenida | ZIP MSVC crt-static/musl; install/doctor/QuickJS/uninstall pasan en ambos sistemas, smoke completo Windows; agente Linux bloqueado por refresh del token |
+
+Instalación de usuario: extraer todo el ZIP y ejecutar `install.cmd` o
+`sh install.sh`. El ejecutable Windows no está firmado y puede producir aviso.
+No se instala en la configuración real como parte de las pruebas. La distribución
+nativa completa de Codex aporta sus propios helpers de sandbox; codex-wf no
+añade dependencias de desarrollo ni runtimes al ZIP.
+
 ## 2. Alcance
 
 ### Objetivos
@@ -78,6 +98,10 @@ El rendimiento no es el motivo principal: casi todo el tiempo se pasa esperando 
 Se acepta el mayor coste de desarrollo. Codex en WSL tampoco necesita nvm: las versiones publicadas incluyen un binario `x86_64-unknown-linux-musl`.
 
 ## 4. Evidencia
+
+Los registros M0 siguientes son históricos. El estado vigente y los gates
+M1–M7 están en `verificacion-final.md`; sus antiguos pendientes de toolchain,
+M6 y paquete no describen el cierre actual.
 
 ### Actualización M0 (2026-11-06)
 
@@ -269,6 +293,14 @@ codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
 **Identidad:** reanudar conserva el `runId` y añade al mismo journal y a `events.jsonl`. Un bloqueo impide dos runners sobre una misma ejecución; si no se puede obtener, el error lo indica. Un script editado se guarda como nueva revisión junto al anterior, y se aplican las mismas reglas de reutilización.
 
 **El runner está pensado para sobrevivir al cierre de Codex**, a confirmar en M0. Si el proceso muere, por ejemplo al apagarse WSL, la ejecución queda como `interrupted` y se reanuda desde el journal.
+
+Límite v1 medido al cerrar M7: SIGKILL sobre el runner Linux conserva el journal
+y permite reutilizar el agente terminado, pero puede dejar vivo el hijo que
+estaba en curso. Se comprobaron y terminaron solo los auxiliares propios del
+probe. Tras una muerte forzada externa se requiere revisar los hijos de esa
+ejecución antes de reanudar; no se usa un PID histórico para matar procesos.
+La cancelación normal mediante stop sí termina el árbol. No se presenta este
+fixture sin modelos como un E2E Codex Linux autenticado.
 
 Una ejecución `completed` solo se reanuda con `--force`, o `force: true` por MCP. Los worktrees de agentes sin cambios se eliminan; los que tengan cambios se conservan y se indican en el informe.
 

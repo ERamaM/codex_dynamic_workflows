@@ -2,18 +2,52 @@
 
 Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes en segundo plano, con un panel en la terminal y reanudación. Funciona en PowerShell y en WSL bash.
 
-**Estado:** M0–M5 implementados con CI Windows/WSL: workflows guardados,
-presupuesto y limpieza disponibles. E2E Windows comprobados; Linux requiere login.
-M6 añade monitor y loop en sesiones `codex-wf session` (Codex 0.167+).
-Todavía no hay zip instalable; falta M7.
+**Versión 0.1.0:** M0–M7 implementados. El ZIP instala en Windows y WSL sin
+herramientas de desarrollo. Smoke completo Windows comprobado; el agente del
+smoke Linux requiere renovar el inicio de sesión. La aceptación visual del split
+sigue pendiente. Monitor, loop y avisos automáticos usan `codex-wf session`.
 Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
+
+## Instalar desde el ZIP
+
+Extrae **todo** `dist/codex-wf-0.1.0.zip`. Solo necesitas la distribución nativa
+completa de Codex: mínimo comprobado 0.166.0; sesiones, monitor y loop requieren
+0.167.0 o posterior. Git, Windows Terminal y tmux son opcionales. Codex-wf no
+necesita Node, Python, Rust, compiladores ni runtimes de C/C++.
+
+PowerShell, desde la carpeta extraída:
+
+```powershell
+.\install.cmd
+$wf = Join-Path $env:USERPROFILE '.codex-wf\bin\codex-wf.exe'
+& $wf doctor
+```
+
+WSL bash, incluso desde una carpeta extraída en `/mnt/...`:
+
+```sh
+sh install.sh
+wf="$HOME/.codex-wf/bin/codex-wf"
+"$wf" doctor
+```
+
+Windows puede mostrar un aviso porque el ejecutable **no está firmado**.
+`SHA256SUMS` incluye hashes y el commit de origen. El instalador copia el binario
+al home nativo, registra MCP con ruta absoluta e instala las tres skills; no
+modifica `PATH`. Reinicia Codex después de instalar. Cada sistema usa su propio
+login y estado. `doctor` no consume cuota ni valida la renovación del token.
+
+Para actualizar, cierra las ejecuciones y sesiones que usen la instalación y
+ejecuta el instalador del nuevo ZIP. `uninstall` conserva los runs; `uninstall
+--purge` retira los elegibles y preserva worktrees, datos ilegibles y cambios
+ajenos con un aviso. Consulta la [guía](docs/guia.md).
 
 ## Preparar el entorno de desarrollo
 
 Requiere Rust 1.99 (rust-toolchain.toml) y herramientas C/C++ del sistema para
 compilar. Para ejecutar agentes hace falta Codex nativo y login válido. Git,
-Windows Terminal y tmux amplían funciones. El paquete sin herramientas de
-desarrollo se completa en M7. No hace falta Node para codex-wf.
+Windows Terminal y tmux amplían funciones. Estos requisitos de compilación no
+son necesarios para instalar el ZIP.
 
 **Windows:** Visual Studio Build Tools con C++.
 
@@ -37,7 +71,13 @@ agentes y requiere alcance concreto y aprobación.
 ```bash
 cargo xtask check   # formato y lints
 cargo xtask ci      # además: tests, documentación y dependencias
+cargo xtask package # main limpio; builds nativos Windows y WSL, ZIP verificado
 ```
+
+`cargo xtask smoke --package <zip> --codex <binario-nativo> --auth-file <auth.json>
+--root <directorio-nuevo>` ejecuta la instalación limpia y un agente real. Solo
+se usa en el gate autorizado, con `CODEX_WF_E2E=1`; copia auth al home privado de
+pruebas y la retira al terminar. No copies configuración entre sistemas.
 
 Los tests normales no invocan Codex. Los E2E ignorados requieren el gate autorizado
 y CODEX_WF_E2E=1 con CODEX_HOME temporal; no se ejecutan por rutina. No se hace

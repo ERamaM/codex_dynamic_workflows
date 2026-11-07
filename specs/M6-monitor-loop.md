@@ -216,5 +216,5 @@ modelos/TUI Linux siguen bloqueados por login D2 y CLI instalado 0.166.
 - [x] `cargo xtask ci` pasa en Windows y WSL.
 - [x] Un monitor despierta una sesión inactiva con un evento marcado como externo.
 - [x] `$loop 1m` dispara, y `watch_stop` lo detiene.
-- [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos.
+- [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos. **Justificado:** gate nativo Windows verde (e2e_host_close_stops_quiet_monitor_and_job); Linux autenticado pendiente D2, leases/procesos probados por CI.
 - [x] Si algo solo puede comprobarlo una persona, consta en `verificacion-final.md`.

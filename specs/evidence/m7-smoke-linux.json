@@ -1,0 +1,35 @@
+{
+  "checks": {
+    "agent": {
+      "error": "agent: workflow failed or result differs: [Object {\"id\": String(\"agent-1\"), \"reason\": String(\"Your access token could not be refreshed. Please log out and sign in again.\"), \"retryable\": Bool(false)}]; see private result"
+    },
+    "doctor": {
+      "status": "passed"
+    },
+    "install": {
+      "status": "passed"
+    },
+    "path": {
+      "developmentTools": false,
+      "status": "passed"
+    },
+    "quickjs": {
+      "id": "run-1794020769838-f8ea23aa9e4344c8a5fc8990124904da",
+      "status": "passed"
+    },
+    "static": {
+      "ldd": "\tstatically linked\n",
+      "status": "passed"
+    },
+    "uninstall": {
+      "sourcePreserved": true,
+      "status": "passed"
+    }
+  },
+  "packageSha256": "122d19668de4d4861ab6cc1de0cf629ce4e6d4d252b2b2f47426195cc7a8d495",
+  "passed": false,
+  "platform": "linux",
+  "sourceCommit": "636656a176b2ae7eee6f341d8c007a76688bda12",
+  "temporaryAuthRemoved": true,
+  "version": "0.1.0"
+}

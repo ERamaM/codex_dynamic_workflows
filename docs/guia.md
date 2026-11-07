@@ -1,9 +1,42 @@
 # Guía de uso
 
-## Instalar la versión de desarrollo
+## Instalar el ZIP
 
-Compila desde la raíz con `cargo build --locked -p codex-wf`. El paquete sin
-herramientas de desarrollo se completa en M7; todavía no hay zip. Hace falta
+Extrae todo `codex-wf-0.1.0.zip`. Desde la carpeta extraída, ejecuta
+`.\install.cmd` en PowerShell o `sh install.sh` en WSL bash. El script Linux
+funciona desde `/mnt/...` y sin bit de ejecución tras extraer con Windows.
+
+Solo hace falta la distribución nativa completa de Codex (mínimo comprobado
+0.166.0; `session`, monitor y loop requieren 0.167.0). No necesitas Node,
+Python, Rust, un compilador ni runtimes de C/C++. Los helpers de sandbox deben
+pertenecer a esa instalación completa de Codex; un ejecutable suelto de Codex
+puede carecer de ellos. Git, Windows Terminal y tmux son opcionales.
+
+El ejecutable Windows **no está firmado** y Windows puede mostrar un aviso.
+`SHA256SUMS` permite comprobar los archivos y el commit del paquete.
+
+El binario instalado queda en `~/.codex-wf/bin/`. No se modifica `PATH`:
+
+```powershell
+$wf = Join-Path $env:USERPROFILE '.codex-wf\bin\codex-wf.exe'
+& $wf doctor
+```
+
+```sh
+wf="$HOME/.codex-wf/bin/codex-wf"
+"$wf" doctor
+```
+
+Si seleccionas `CODEX_WF_HOME`, usa su subcarpeta `bin` en esas órdenes. Para
+actualizar, cierra los procesos que usen la instalación y ejecuta el instalador
+del nuevo paquete. Se rechazan instalaciones activas, downgrades y archivos
+propios modificados. `uninstall` mantiene runs; `--purge` solo elimina los
+elegibles y conserva worktrees/Git, cambios ajenos y datos ilegibles con aviso.
+La carpeta extraída del ZIP se conserva.
+
+## Compilar para desarrollo
+
+Compila desde la raíz con `cargo build --locked -p codex-wf`. Hace falta
 Codex nativo (mínimo comprobado 0.166.0); Git, Windows Terminal y tmux son opcionales.
 
 PowerShell, desde la raíz:
@@ -24,7 +57,7 @@ wf="$PWD/target/debug/codex-wf"
 "$wf" doctor
 ```
 
-`install` respalda config.toml, registra MCP y copia la skill workflow; conserva
+`install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, monitor y loop; conserva
 comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
 No reutiliza codex-dynamic-workflows. Reinicia Codex para cargar la instalación.
 `doctor` no ejecuta modelos ni comprueba la renovación del token de login.
@@ -126,6 +159,13 @@ Conserva ejecuciones activas/bloqueadas y cualquier worktree retenido, además d
 links, contenido Git y datos ilegibles. Uninstall retira solo entradas/skills
 propias sin modificaciones; conserva runs, workflows guardados y archivos ajenos.
 El ejecutable de desarrollo permanece en target.
+
+Usa `stop` para cancelar y terminar el árbol de agentes. Tras matar el runner
+externamente con SIGKILL en Linux, pueden quedar hijos de esa ejecución: revisa
+y termina únicamente esos procesos antes de reanudar. El journal permite
+recuperar resultados válidos; no se promete limpieza tras una muerte forzada
+que impide ejecutar el código de cierre. Si Windows deniega breakaway, el aviso
+indica que cerrar el anfitrión puede interrumpir el runner.
 
 ## Monitores, loops y avisos de fin
 

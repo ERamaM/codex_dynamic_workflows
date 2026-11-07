@@ -92,6 +92,11 @@ impl EventReader {
 ## Aceptación
 
 - [x] `cargo xtask ci` pasa en Windows y WSL sobre c1e455f.
-- [ ] Prueba manual con una ejecución real en Windows Terminal, en PowerShell y WSL: pendiente de persona; PTY Windows con fixtures valida pausa/reapertura/parada y PTY Linux valida replay/salida. La prueba Codex se reserva al cierre M4; Linux requiere login D2. Ver verificación final.
+- [ ] Prueba manual con una ejecución real en Windows Terminal, en PowerShell y WSL: pendiente de persona; PTY Windows con fixtures valida pausa/reapertura/parada y PTY Linux valida replay/salida. Gates Codex Windows M4–M6 ejecutados; Linux requiere login D2. Ver verificación final.
 - [x] Cerrar el panel no afecta a la ejecución: prueba IPC con backend falso y PTY Windows con proceso auxiliar; reapertura conserva estado pausado.
 - [ ] Inspección visual en split de 60 columnas pendiente de persona; ocho snapshots a 60/120, controles y resize automatizados pasan sin regeneración en ambos sistemas.
+
+Justificación vigente de las dos casillas: P1 (inspección/foco de la terminal
+real; la habilidad computer-use no permite automatizar terminales) y D2 (login
+Linux). M4/M6 ya ejecutaron sus gates Windows; no siguen pendientes por falta de
+implementación. Ver el cierre actual en verificacion-final.md.

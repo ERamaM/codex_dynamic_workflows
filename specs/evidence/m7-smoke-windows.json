@@ -1,0 +1,47 @@
+{
+  "checks": {
+    "agent": {
+      "id": "run-1794020763313-c36d1bf76e7949a6bfe2ea317811deab",
+      "status": "passed"
+    },
+    "doctor": {
+      "status": "passed"
+    },
+    "install": {
+      "status": "passed"
+    },
+    "path": {
+      "developmentTools": false,
+      "status": "passed"
+    },
+    "quickjs": {
+      "id": "run-1794020763229-0e06639e279f4d33b2ad7a0ec277aec6",
+      "status": "passed"
+    },
+    "static": {
+      "imports": [
+        "kernel32.dll",
+        "api-ms-win-core-synch-l1-2-0.dll",
+        "ntdll.dll",
+        "advapi32.dll",
+        "oleaut32.dll",
+        "bcryptprimitives.dll",
+        "shell32.dll",
+        "KERNEL32.dll",
+        "USER32.dll",
+        "ADVAPI32.dll"
+      ],
+      "status": "passed"
+    },
+    "uninstall": {
+      "sourcePreserved": true,
+      "status": "passed"
+    }
+  },
+  "packageSha256": "122d19668de4d4861ab6cc1de0cf629ce4e6d4d252b2b2f47426195cc7a8d495",
+  "passed": true,
+  "platform": "windows",
+  "sourceCommit": "636656a176b2ae7eee6f341d8c007a76688bda12",
+  "temporaryAuthRemoved": true,
+  "version": "0.1.0"
+}

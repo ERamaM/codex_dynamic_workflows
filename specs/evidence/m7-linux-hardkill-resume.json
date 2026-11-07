@@ -1,0 +1,12 @@
+{
+  "nativeFixture": true,
+  "realCodexOrModels": false,
+  "hardKillState": "interrupted",
+  "firstAgentReused": true,
+  "resumedStop": "stopped",
+  "orphanHelperPidsAfterSigkill": [
+    688
+  ],
+  "ownedOrphansTerminated": true,
+  "runId": "run-1794021297932-ac31fccc9df14322b5f45ea874c29efe"
+}
