@@ -9,9 +9,9 @@ expression: "draw(data, &view, width, 20, false)"
 │    ✓ terminado auth.ts · por defecto · 0 herramientas · t│
 │  ● Review 1/3                                            │
 │    ● en curso users.ts · por defecto · 1 herramienta · to│
+│    ✓ read users.ts                                       │
 │    ✗ fallido legacy.ts · por defecto · 0 herramientas · t│
 │    ○ pendiente admin.ts · por defecto · 0 herramientas · │
-│                                                          │
 │                                                          │
 │                                                          │
 │                                                          │

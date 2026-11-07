@@ -6,7 +6,7 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Paragraph},
 };
-use wf_core::{AgentOutcome, ToolStatus};
+use wf_core::AgentOutcome;
 fn preview(text: &str, expanded: bool) -> String {
     let text = theme::safe(text);
     if expanded || text.chars().count() <= 320 {
@@ -53,6 +53,7 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
             .lines()
             .map(|s| Line::raw(s.to_owned())),
     );
+    lines.extend(activity_lines(agent, expanded));
     let count = agent.tools.len();
     lines.push(Line::raw(if count <= 10 {
         format!("Herramientas ({count})")
@@ -60,12 +61,20 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
         format!("Herramientas (últimas 10 de {count})")
     }));
     for call in agent.tools.iter().rev().take(10).rev() {
-        let symbol = match call.status {
-            ToolStatus::Completed => "✓",
-            ToolStatus::Failed => "✗",
-            ToolStatus::InProgress => "●",
-        };
-        lines.push(Line::raw(format!("{symbol} {}", theme::line(&call.name))));
+        lines.push(Line::raw(theme::tool_line(
+            &call.name,
+            call.status,
+            call.detail.as_ref(),
+        )));
+        if expanded
+            && let Some(output) = call
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.output_tail.as_deref())
+        {
+            lines.push(Line::raw("Salida (cola):"));
+            lines.extend(theme::safe(output).lines().map(|s| Line::raw(s.to_owned())));
+        }
     }
     lines.push(Line::raw("Resultado"));
     let result = match &agent.outcome {
@@ -100,6 +109,34 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     for message in &agent.diagnostics {
         lines.push(Line::raw(theme::line(message)));
     }
+    lines
+}
+fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
+    let mut lines = vec![];
+    lines.push(Line::raw(format!(
+        "Actividad (últimas {} de {}; {} descartadas)",
+        agent.activity.len().min(20),
+        agent.activity.len(),
+        agent.activity_dropped
+    )));
+    if agent.activity.is_empty() {
+        lines.push(Line::raw(if agent.reused {
+            "Reutilizado: sin actividad en esta ejecución"
+        } else {
+            "Sin actividad registrada"
+        }));
+    }
+    for entry in agent.activity.iter().rev().take(20).rev() {
+        lines.extend(
+            preview(&theme::activity_text(entry), expanded)
+                .lines()
+                .map(|s| Line::raw(s.to_owned())),
+        );
+    }
+    lines.push(Line::raw(theme::line(&format!(
+        "Traza completa: agents/{}.jsonl",
+        agent.id
+    ))));
     lines
 }
 fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> Vec<Line<'static>> {

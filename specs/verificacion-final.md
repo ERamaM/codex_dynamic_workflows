@@ -63,6 +63,19 @@ RED observado para la API nueva y para la identidad antes de la primera tecla.
 exit0; recibo local `.test-homes/m8-t4-workspace.log`. Snapshots60/120 pasan
 sin cambios de texto; la inspección visual humana continúa pendiente.
 
+T5: panel guarda200 entradas Activity/ToolCall y muestra cuántas descartó.
+La segunda línea de agentes en curso usa la última entrada, escapa controles
+y recorta según columnas (incluido multibyte); terminados no llevan preview.
+Detalle muestra20 entradas, expansión de texto, traza completa y resultados
+de herramientas (salida, primeras rutas y +N, indicador truncado). La cola
+de salida solo se muestra expandida. Los estados sin actividad y reutilizado
+son explícitos. Seguimiento del final solo si el scroll ya estaba abajo;
+subir conserva posición al llegar eventos. RED observado y regresiones pasan.
+Snapshots60/120 revisados (resultado largo accesible desplazando). `cargo
+xtask check` y `cargo test --workspace --locked --offline`: Windows exit0,
+recibo local `.test-homes/m8-t5-workspace.log`. No hay nuevas llamadas Codex.
+D8 limita la aceptación nativa de herramientas; no limita tests sintéticos.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

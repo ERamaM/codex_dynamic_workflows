@@ -218,6 +218,7 @@ impl App {
         self.selected = self.selected.min(count.saturating_sub(1));
     }
     pub fn set_viewport(&mut self, width: u16, height: u16) {
+        let at_bottom = self.scroll_limit.is_some_and(|limit| self.scroll >= limit);
         self.scroll_limit = if matches!(self.view, View::Detail { .. }) {
             self.selected_agent()
                 .map(|agent| crate::views::detail_scroll_limit(agent, self.expanded, width, height))
@@ -225,7 +226,11 @@ impl App {
             None
         };
         if let Some(limit) = self.scroll_limit {
-            self.scroll = self.scroll.min(limit);
+            self.scroll = if at_bottom {
+                limit
+            } else {
+                self.scroll.min(limit)
+            };
         }
     }
     fn scroll_by(&mut self, down: bool) {
@@ -264,6 +269,7 @@ impl App {
             View::Detail { .. } => {
                 self.expanded = !self.expanded;
                 self.scroll = 0;
+                self.scroll_limit = None;
                 return;
             }
         };
@@ -276,6 +282,7 @@ impl App {
         self.selected = 0;
         self.scroll = 0;
         self.expanded = false;
+        self.scroll_limit = None;
         self.remember_progress_selection();
     }
     fn back(&mut self) {
@@ -293,6 +300,7 @@ impl App {
         }
         self.scroll = 0;
         self.expanded = false;
+        self.scroll_limit = None;
         self.reconcile_selection();
     }
     fn stop(&mut self) -> Option<ControlCommand> {

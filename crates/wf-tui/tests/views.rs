@@ -189,6 +189,201 @@ fn detail_marks_inherited_model_as_unconfirmed() {
     let text = draw(&models, &view, 120, 25, false);
     assert!(text.contains("Modelo: por defecto (no disponible)"));
 }
+
+fn activity(models: &mut [RunModel], id: &str, text: &str) {
+    models[0].apply(&RunEvent::AgentUpdate {
+        id: id.into(),
+        event: AgentEvent::Activity {
+            kind: wf_core::ActivityKind::Reasoning,
+            text: text.into(),
+            truncated: false,
+        },
+    });
+}
+
+#[test]
+fn running_agent_shows_activity_preview() {
+    let mut models = fixture();
+    activity(
+        &mut models,
+        "agent-2",
+        &format!("working\n{}END", "界".repeat(100)),
+    );
+    for width in [60, 120] {
+        for view in [
+            View::Progress,
+            View::Agents {
+                phase: "Review".into(),
+            },
+        ] {
+            let text = draw(&models, &view, width, 24, false);
+            assert!(text.contains("working"));
+            assert!(text.contains('…'));
+            assert!(!text.contains("END"));
+        }
+    }
+}
+
+#[test]
+fn finished_agent_has_no_preview_line() {
+    let mut models = fixture();
+    activity(&mut models, "agent-1", "NO_PREVIEW_FOR_COMPLETED");
+    let text = draw(&models, &View::Progress, 120, 24, false);
+    assert!(!text.contains("NO_PREVIEW_FOR_COMPLETED"));
+}
+
+#[test]
+fn detail_lists_recent_activity_and_expands() {
+    let mut models = fixture();
+    for index in 0..25 {
+        activity(
+            &mut models,
+            "agent-2",
+            &format!("ENTRY{index:02} {}ENDMARKER", "x".repeat(340)),
+        );
+    }
+    let view = View::Detail {
+        agent: "agent-2".into(),
+    };
+    let text = draw(&models, &view, 120, 100, false);
+    assert!(text.contains("Actividad"));
+    assert!(text.contains("Razonamiento: ENTRY05"));
+    assert!(!text.contains("ENTRY04"));
+    assert!(!text.contains("ENDMARKER"));
+    let mut state = RenderState::new(&models, &view);
+    state.expanded = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 120)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let expanded = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(expanded.contains("ENDMARKER"));
+    assert!(expanded.contains("agents/agent-2.jsonl"));
+}
+
+#[test]
+fn tool_line_shows_exit_code_and_files() {
+    let mut models = fixture();
+    for (name, detail) in [
+        (
+            "cargo test",
+            wf_core::ToolDetail {
+                exit_code: Some(101),
+                ..Default::default()
+            },
+        ),
+        (
+            "file_change",
+            wf_core::ToolDetail {
+                files: vec![
+                    "src/a.rs".into(),
+                    "src/b.rs".into(),
+                    "c".into(),
+                    "d".into(),
+                    "e".into(),
+                ],
+                ..Default::default()
+            },
+        ),
+    ] {
+        models[0].apply(&RunEvent::AgentUpdate {
+            id: "agent-2".into(),
+            event: AgentEvent::ToolCall {
+                name: name.into(),
+                status: if name == "cargo test" {
+                    ToolStatus::Failed
+                } else {
+                    ToolStatus::Completed
+                },
+                detail: Some(detail),
+            },
+        });
+    }
+    let text = draw(
+        &models,
+        &View::Detail {
+            agent: "agent-2".into(),
+        },
+        120,
+        40,
+        false,
+    );
+    assert!(text.contains("✗ cargo test (salida 101)"));
+    assert!(text.contains("✓ file_change: src/a.rs, src/b.rs (+3)"));
+}
+
+#[test]
+fn control_sequences_in_output_are_escaped() {
+    let mut models = fixture();
+    models[0].apply(&RunEvent::AgentUpdate {
+        id: "agent-2".into(),
+        event: AgentEvent::ToolCall {
+            name: "evil\u{1b}[2J".into(),
+            status: ToolStatus::Failed,
+            detail: Some(wf_core::ToolDetail {
+                output_tail: Some("OUT\u{1b}]52;c;payload\u{7}".into()),
+                files: vec!["\u{1b}[31mfile".into()],
+                truncated: true,
+                ..Default::default()
+            }),
+        },
+    });
+    let view = View::Detail {
+        agent: "agent-2".into(),
+    };
+    assert!(!draw(&models, &view, 120, 40, false).contains("OUT"));
+    let mut state = RenderState::new(&models, &view);
+    state.expanded = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let text = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(text.contains("OUT"));
+    assert!(text.contains("truncad"));
+    assert!(!text.chars().any(char::is_control));
+}
+
+#[test]
+fn reused_agent_without_activity_says_so() {
+    let mut models = fixture();
+    models[0].agents.get_mut("agent-1").unwrap().reused = true;
+    assert!(
+        draw(
+            &models,
+            &View::Detail {
+                agent: "agent-1".into()
+            },
+            120,
+            40,
+            false
+        )
+        .contains("Reutilizado: sin actividad en esta ejecución")
+    );
+}
+
+#[test]
+fn old_run_without_activity_renders() {
+    let text = draw(
+        &fixture(),
+        &View::Detail {
+            agent: "agent-1".into(),
+        },
+        60,
+        35,
+        false,
+    );
+    assert!(text.contains("Sin actividad registrada"));
+    assert!(text.contains("agents/agent-1.jsonl"));
+}
 #[test]
 fn does_not_panic_at_20x5_or_resize() {
     let models = fixture();

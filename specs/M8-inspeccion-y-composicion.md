@@ -182,6 +182,16 @@ workspace completos: exit0. No se lanzan procesos Codex; Linux al gate final.
 
 ## Tarea 5: Actividad y detalle de herramientas en el panel
 
+**Implementada y comprobada en Windows (2026-11-07).** Buffer de200 entradas
+de actividad/herramienta con contador de descartes; vista previa de última
+entrada solo en curso, recorte por ancho de terminal y elipsis. Detalle de
+últimas20, expansión, salida de herramienta solo expandida, código de salida,
+archivos y aviso de truncado. Sin actividad/reutilizado y ruta de traza
+explícitos. RED funcional observado para vista previa y seguimiento del final;
+tests de escapes de controles, límites y scroll pasan. Snapshots60/120 revisados
+con texto envuelto y controles visibles. `cargo xtask check` y tests workspace:
+exit0. La aceptación visual/nativa y Linux continúan pendientes al cierre.
+
 **Archivos:** modifica `crates/wf-tui/src/model.rs`, `crates/wf-tui/src/views/detail.rs`, `crates/wf-tui/src/views/agents.rs`, `crates/wf-tui/src/views/progress.rs` y `crates/wf-tui/src/theme.rs`.
 
 **Comportamiento:**

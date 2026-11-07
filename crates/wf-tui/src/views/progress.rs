@@ -48,9 +48,15 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
                 ))))
             }
             ProgressRow::Agent(id) => model.agents.get(&id).map(|agent| {
-                let mut line = theme::agent_line(agent, state.monochrome);
-                line.spans.insert(0, Span::raw("  "));
-                ListItem::new(line)
+                let mut lines = theme::agent_lines(
+                    agent,
+                    state.monochrome,
+                    usize::from(layout[0].width.saturating_sub(6)),
+                );
+                for line in &mut lines {
+                    line.spans.insert(0, Span::raw("  "));
+                }
+                ListItem::new(lines)
             }),
         })
         .collect();

@@ -13,7 +13,13 @@ pub(super) fn render(
         .iter()
         .filter_map(|id| model.agents.get(id))
         .filter(|agent| agent.phase == phase && state.filter.matches(agent))
-        .map(|agent| ListItem::new(theme::agent_line(agent, state.monochrome)))
+        .map(|agent| {
+            ListItem::new(theme::agent_lines(
+                agent,
+                state.monochrome,
+                usize::from(area.width.saturating_sub(4)),
+            ))
+        })
         .collect();
     list(
         frame,

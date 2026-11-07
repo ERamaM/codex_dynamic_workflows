@@ -12,13 +12,13 @@ expression: "draw(data, &view, width, 20, false)"
 │                                                                                                                      │
 │Prompt                                                                                                                │
 │Review auth.ts and return actionable findings.                                                                        │
+│Actividad (últimas 0 de 0; 0 descartadas)                                                                             │
+│Sin actividad registrada                                                                                              │
+│Traza completa: agents/agent-1.jsonl                                                                                  │
 │Herramientas (0)                                                                                                      │
 │Resultado                                                                                                             │
 │{                                                                                                                     │
 │  "findings": []                                                                                                      │
-│}                                                                                                                     │
-│                                                                                                                      │
-│                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 j/k desplazar  Enter expandir  Esc atrás  f filtro
 p pausa  x parar  r reiniciar  s guardar  q cerrar panel

@@ -368,6 +368,43 @@ fn detail_scroll_stops_at_the_end_and_moves_back_immediately() {
     press(&mut app, 'k');
     assert_eq!(app.scroll, end - 1);
 }
+
+#[test]
+fn detail_follows_tail_only_when_at_bottom() {
+    let mut app = app();
+    app.view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    app.expanded = true;
+    app.models[0].agents.get_mut("agent-1").unwrap().spec.prompt = "line\n".repeat(30);
+    app.set_viewport(60, 12);
+    for _ in 0..100 {
+        press(&mut app, 'j');
+    }
+    let before = app.scroll;
+    app.models[0].apply(&RunEvent::AgentUpdate {
+        id: "agent-1".into(),
+        event: wf_core::AgentEvent::Activity {
+            kind: wf_core::ActivityKind::Message,
+            text: "additional\n".repeat(10),
+            truncated: false,
+        },
+    });
+    app.set_viewport(60, 12);
+    assert!(app.scroll > before);
+    press(&mut app, 'k');
+    let scrolled_up = app.scroll;
+    app.models[0].apply(&RunEvent::AgentUpdate {
+        id: "agent-1".into(),
+        event: wf_core::AgentEvent::Activity {
+            kind: wf_core::ActivityKind::Reasoning,
+            text: "more\n".repeat(10),
+            truncated: false,
+        },
+    });
+    app.set_viewport(60, 12);
+    assert_eq!(app.scroll, scrolled_up);
+}
 #[test]
 fn run_filters_keep_commands_bound_to_the_visible_selection() {
     let mut app = app();

@@ -16,6 +16,25 @@ fn old_agent_started_event_still_replays() {
     assert!(model.agents.values().any(|a| a.outcome.is_some()));
 }
 
+#[test]
+fn activity_buffer_reports_dropped_entries() {
+    let mut model = RunModel::default();
+    for index in 0..205 {
+        model.apply(&RunEvent::AgentUpdate {
+            id: "agent-1".into(),
+            event: AgentEvent::Activity {
+                kind: wf_core::ActivityKind::Message,
+                text: index.to_string(),
+                truncated: false,
+            },
+        });
+    }
+    let agent = &model.agents["agent-1"];
+    assert_eq!(agent.activity.len(), 200);
+    assert_eq!(agent.activity_dropped, 5);
+    assert!(matches!(agent.activity.front(),Some(AgentEvent::Activity {text,..}) if text=="5"));
+}
+
 fn fixture() -> Vec<RunEvent> {
     let mut spec = AgentSpec::new("Review café");
     spec.phase = Some("Scan".into());

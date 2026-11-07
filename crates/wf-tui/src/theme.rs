@@ -3,7 +3,105 @@ use ratatui::{
     style::{Color, Style},
     text::{Line, Span},
 };
-use wf_core::RunStatus;
+use std::fmt::Write;
+use wf_core::{ActivityKind, AgentEvent, RunStatus, ToolDetail, ToolStatus};
+
+pub(crate) fn tool_line(name: &str, status: ToolStatus, detail: Option<&ToolDetail>) -> String {
+    let symbol = match status {
+        ToolStatus::Completed => "✓",
+        ToolStatus::Failed => "✗",
+        ToolStatus::InProgress => "●",
+    };
+    let mut text = format!("{symbol} {}", line(name));
+    if let Some(detail) = detail {
+        if let Some(code) = detail.exit_code {
+            let _ = write!(text, " (salida {code})");
+        }
+        if !detail.files.is_empty() {
+            text.push_str(": ");
+            text.push_str(
+                &detail
+                    .files
+                    .iter()
+                    .take(2)
+                    .map(|path| line(path))
+                    .collect::<Vec<_>>()
+                    .join(", "),
+            );
+            if detail.files.len() > 2 {
+                let _ = write!(text, " (+{})", detail.files.len() - 2);
+            }
+        }
+        if detail.truncated {
+            text.push_str(" [truncado]");
+        }
+    }
+    text
+}
+
+pub(crate) fn activity_text(event: &AgentEvent) -> String {
+    match event {
+        AgentEvent::Activity {
+            kind,
+            text,
+            truncated,
+        } => {
+            let label = match kind {
+                ActivityKind::Message => "Mensaje",
+                ActivityKind::Reasoning => "Razonamiento",
+                ActivityKind::Plan => "Plan",
+            };
+            format!(
+                "{label}: {}{}",
+                safe(text),
+                if *truncated { " [truncado]" } else { "" }
+            )
+        }
+        AgentEvent::ToolCall {
+            name,
+            status,
+            detail,
+        } => tool_line(name, *status, detail.as_ref()),
+        _ => String::new(),
+    }
+}
+
+fn clipped(text: &str, width: usize) -> String {
+    if Line::raw(text).width() <= width {
+        return text.to_owned();
+    }
+    if width == 0 {
+        return String::new();
+    }
+    let mut output = String::new();
+    let mut used = 0;
+    for ch in text.chars() {
+        let size = Span::raw(ch.to_string()).width();
+        if used + size > width - 1 {
+            break;
+        }
+        used += size;
+        output.push(ch);
+    }
+    output.push('…');
+    output
+}
+
+pub(crate) fn agent_lines(
+    agent: &AgentModel,
+    monochrome: bool,
+    width: usize,
+) -> Vec<Line<'static>> {
+    let mut lines = vec![agent_line(agent, monochrome)];
+    if agent.state == AgentState::Running {
+        let preview = agent
+            .activity
+            .back()
+            .map_or_else(|| "Sin actividad registrada".into(), activity_text);
+        lines.push(Line::raw(clipped(&line(&preview), width)));
+    }
+    lines
+}
 
 pub(crate) fn style(color: Color, monochrome: bool) -> Style {
     if monochrome {

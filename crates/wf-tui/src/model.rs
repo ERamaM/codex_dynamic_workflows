@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -15,6 +15,7 @@ pub enum AgentState {
 pub struct ToolCall {
     pub name: String,
     pub status: ToolStatus,
+    pub detail: Option<wf_core::ToolDetail>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +33,8 @@ pub struct AgentModel {
     pub outcome: Option<AgentOutcome>,
     pub reused: bool,
     pub defaults: Option<wf_core::ModelDefaults>,
+    pub activity: VecDeque<AgentEvent>,
+    pub activity_dropped: usize,
 }
 impl AgentModel {
     fn new(id: &str, phase: String) -> Self {
@@ -49,6 +52,8 @@ impl AgentModel {
             outcome: None,
             reused: false,
             defaults: None,
+            activity: VecDeque::new(),
+            activity_dropped: 0,
         }
     }
     #[must_use]
@@ -60,13 +65,27 @@ impl AgentModel {
         self.input_tokens.saturating_add(self.output_tokens)
     }
     fn observe(&mut self, event: &AgentEvent) {
+        if matches!(
+            event,
+            AgentEvent::Activity { .. } | AgentEvent::ToolCall { .. }
+        ) {
+            if self.activity.len() == 200 {
+                self.activity.pop_front();
+                self.activity_dropped = self.activity_dropped.saturating_add(1);
+            }
+            self.activity.push_back(event.clone());
+        }
         match event {
             AgentEvent::Tokens { input, output } => {
                 self.usage_known = true;
                 self.input_tokens = self.input_tokens.saturating_add(*input);
                 self.output_tokens = self.output_tokens.saturating_add(*output);
             }
-            AgentEvent::ToolCall { name, status, .. } => {
+            AgentEvent::ToolCall {
+                name,
+                status,
+                detail,
+            } => {
                 if *status != ToolStatus::InProgress
                     && let Some(call) =
                         self.tools.iter_mut().rev().find(|call| {
@@ -74,10 +93,14 @@ impl AgentModel {
                         })
                 {
                     call.status = *status;
+                    if detail.is_some() {
+                        call.detail.clone_from(detail);
+                    }
                 } else {
                     self.tools.push(ToolCall {
                         name: name.clone(),
                         status: *status,
+                        detail: detail.clone(),
                     });
                 }
             }
