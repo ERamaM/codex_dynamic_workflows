@@ -179,11 +179,28 @@ Linux de pruebas no conservan auth ni binario instalado. Recibo local
 
 No quedan toolchains, compilaciones, paquete ni implementación de hitos
 pendientes. Espacio no es bloqueo: el usuario pidió ignorarlo.
-No se instaló en configuración real ni se modificaron memorias.
+Los gates anteriores usaron homes temporales. La instalación real Windows
+posterior está autorizada y registrada debajo; no se modificaron memorias.
 
 ## Instalación real: órdenes para el usuario
 
-Estas órdenes no se han ejecutado contra su configuración real:
+Actualización 2026-11-07, petición explícita «Instala el plugin en nuestro codex
+para probarlo»: instalado en Codex Windows real, `%USERPROFILE%\.codex`.
+Binario `%USERPROFILE%\.codex-wf\bin\codex-wf.exe`, versión0.1.0, copia exacta
+del ejecutable del ZIP verificado. Config MCP absoluto y skills workflow/monitor/
+loop comprobados. Doctor exit0 y handshake MCP con tools/list: 17 herramientas.
+No se lanzaron agentes ni se leyó/copió auth. Entradas de configuración ajenas
+comparadas antes/después y conservadas; skill antigua conservada sin cambios.
+Respaldo exacto del config anterior:
+`%USERPROFILE%\.codex-wf\backups\config-example.toml`.
+Recibo local `.test-homes/real-install-latest.json`. Es instalación de usuario,
+no un test ejecutado contra configuración real. Reiniciar Codex para cargar
+el nuevo MCP y las skills; usar `$workflow`, no la skill antigua.
+CI posterior: `cargo xtask ci` Windows exit0, 227 tests, documentación y deny
+completos; log `.test-homes/real-install-windows-ci.log`. Esta comprobación usó
+CODEX_HOME temporal y no repitió agentes ni modificó la instalación real.
+
+Órdenes equivalentes para una instalación/actualización desde el ZIP:
 
 ```powershell
 Expand-Archive -LiteralPath "$env:CODEX_WF_REPO\dist\codex-wf-0.1.0.zip" -DestinationPath '$env:CODEX_WF_REPO\dist\extraido'
