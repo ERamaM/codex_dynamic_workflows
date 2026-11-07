@@ -3,7 +3,20 @@
 //! - `cargo xtask check`: formatting and lints.
 //! - `cargo xtask ci`: `check` plus tests, docs and dependency policy.
 
+use clap::Parser;
 use std::env;
+#[derive(Debug, Parser)]
+#[command(version)]
+struct Cli {
+    #[command(subcommand)]
+    task: Task,
+}
+#[derive(Debug, clap::Subcommand)]
+enum Task {
+    Check,
+    Ci,
+    Package(xtask::package::PackageOptions),
+}
 use std::path::Path;
 use std::process::{Command, ExitCode};
 
@@ -84,14 +97,23 @@ fn warn_if_target_dir_is_synced() {
 }
 
 fn main() -> ExitCode {
-    let task = env::args().nth(1);
+    let task = Cli::parse().task;
     warn_if_target_dir_is_synced();
-    let passed = match task.as_deref() {
-        Some("check") => run_all(CHECK),
-        Some("ci") => run_all(CHECK) && run_all(CI_EXTRA),
-        _ => {
-            eprintln!("usage: cargo xtask <check|ci>");
-            return ExitCode::from(2);
+    let passed = match task {
+        Task::Check => run_all(CHECK),
+        Task::Ci => run_all(CHECK) && run_all(CI_EXTRA),
+        Task::Package(options) => {
+            let result = workspace_root().and_then(|root| xtask::package::run(&root, &options));
+            match result {
+                Ok(path) => {
+                    println!("{}", path.display());
+                    return ExitCode::SUCCESS;
+                }
+                Err(error) => {
+                    eprintln!("package failed: {error}");
+                    return ExitCode::FAILURE;
+                }
+            }
         }
     };
     if passed {
@@ -101,6 +123,14 @@ fn main() -> ExitCode {
         eprintln!("\nChecks failed.");
         ExitCode::FAILURE
     }
+}
+
+fn workspace_root() -> Result<std::path::PathBuf, String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    cwd.ancestors()
+        .find(|p| p.join("xtask/Cargo.toml").is_file() && p.join("specs/README.md").is_file())
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "run xtask inside the codex-wf workspace".into())
 }
 
 #[cfg(test)]

@@ -45,6 +45,14 @@ ausentes y por purge con worktree retenido, después verde. Check/workspace Wind
 
 ## Tarea 2: Paquete
 
+Implementado el comando, version 0.1.0 y wrappers de instalacion. TDD rojo
+por APIs ausentes; tres pruebas verdes de arbol sucio, contenido/sumas y
+checksum alterado. El comando real rechaza el arbol sucio. Check y tests
+workspace pasan en Windows. ZIP 8 se descarta por advisory de cargo-deny;
+ZIP 9.4.1 pasa la politica sin excepciones. Compilacion release estatica
+real y generacion del zip pendientes tras confirmar esta tarea: el comando
+exige main limpio y comprueba el commit antes y despues de compilar.
+
 **Archivos:** modifica `xtask/src/main.rs`; crea `packaging/install.cmd`, `packaging/install.sh` y `packaging/LEEME.md`.
 
 **Produce:** `cargo xtask package`, ejecutado en Windows, que:

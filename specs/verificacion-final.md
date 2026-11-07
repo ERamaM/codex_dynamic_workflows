@@ -915,3 +915,20 @@ el orden obligatorio hasta aceptar M0. Entrega bajo la condición (b), no como p
 - Regresion `worktree_result_exposes_only_public_fields`: rojo real (snapshot interno visible); la proyeccion ahora limita worktree a path, branch y changed. El journal conserva snapshot para verificar reuso.
 - Regresion `busy_script_can_be_stopped_through_control`: rojo real, el bucle JS ocupa el executor y acaba por watchdog a los 30,10 s antes de poder detenerlo. VM en un hilo con runtime propio; el canal IPC sigue atendiendo y el interrupt existente observa stop. Misma prueba verde en 0,09 s, sin procesos ni red/modelos.
 - El usuario ha pedido ignorar el almacenamiento; no se aplican las paradas por espacio del README.
+
+
+## M7 T2: implementacion del paquete (2026-11-07)
+
+Version workspace 0.1.0. `cargo xtask package` exige main limpio, sincroniza
+WSL con fetch local y merge ff-only, compila MSVC crt-static y Linux musl
+nativo, ejecuta dumpbin/ldd y --version, incluye exactamente cinco payloads
+y SHA256SUMS con commit. Valida tamano, rutas, symlinks, duplicados y hashes;
+el zip no contiene config/auth/estado ni herramientas de desarrollo.
+
+TDD: APIs ausentes en rojo, tres tests de paquete verdes. Comando real
+`cargo xtask package` con cambios devuelve error explicito de arbol sucio.
+`cargo xtask check` y `cargo test --workspace --locked --offline`: exit 0.
+`cargo deny --locked check` con zip 8 detecto GHSA-q7v9-x93c-xqv3;
+se actualizo a zip 9.4.1, politica completa exit 0 sin excepciones
+(.test-homes/m7-package-deny-9.log). Aun no se afirma build release/zip:
+se ejecutan despues de este commit para cumplir la guarda de fuente limpia.

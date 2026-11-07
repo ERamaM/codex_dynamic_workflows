@@ -10,8 +10,8 @@ publish.workspace = true
 workspace = true
 
 [dependencies]
-wf-core = { path = "../wf-core", version = "0.0.0" }
-wf-store = { path = "../wf-store", version = "0.0.0" }
+wf-core = { path = "../wf-core", version = "0.1.0" }
+wf-store = { path = "../wf-store", version = "0.1.0" }
 serde_json = "1"
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 crossterm = "0.29"
