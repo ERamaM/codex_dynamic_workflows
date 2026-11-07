@@ -31,8 +31,17 @@ fn project_workflow_overrides_personal() {
     saved(root.path(), "audit", "project");
     let workflows = Workflows::new(personal.path().into());
     let found = workflows.find(root.path()).unwrap();
-    assert_eq!(found.len(), 1);
-    assert_eq!(fs::read_to_string(&found[0].path).unwrap(), "project");
+    assert_eq!(found.len(), 2);
+    assert_eq!(
+        found
+            .iter()
+            .find(|workflow| workflow.name == "audit")
+            .unwrap()
+            .source
+            .read_text()
+            .unwrap(),
+        "project"
+    );
 }
 #[test]
 fn closest_project_directory_wins() {
@@ -43,7 +52,16 @@ fn closest_project_directory_wins() {
     saved(root.path(), "audit", "root");
     saved(&child, "audit", "closest");
     let found = Workflows::new(personal.path().into()).find(&child).unwrap();
-    assert_eq!(fs::read_to_string(&found[0].path).unwrap(), "closest");
+    assert_eq!(
+        found
+            .iter()
+            .find(|workflow| workflow.name == "audit")
+            .unwrap()
+            .source
+            .read_text()
+            .unwrap(),
+        "closest"
+    );
 }
 #[test]
 fn save_rejects_path_traversal_in_name() {
@@ -83,6 +101,40 @@ fn save_never_overwrites_existing_workflow() {
             .unwrap()
             .starts_with(personal.path())
     );
+}
+
+#[test]
+fn save_refuses_builtin_scope() {
+    let root = project();
+    let personal = tempfile::tempdir().unwrap();
+    let run = run(root.path(), "audit");
+    assert!(
+        Workflows::new(personal.path().into())
+            .save(&run, Scope::Builtin, root.path())
+            .is_err()
+    );
+}
+
+#[test]
+fn builtin_workflow_is_available_without_writing_files() {
+    let root = project();
+    let personal = tempfile::tempdir().unwrap();
+    let found = Workflows::new(personal.path().into())
+        .find(root.path())
+        .unwrap();
+    let builtin = found
+        .iter()
+        .find(|workflow| workflow.name == "code-review")
+        .unwrap();
+    assert_eq!(builtin.scope, Scope::Builtin);
+    assert!(
+        builtin
+            .source
+            .read_text()
+            .unwrap()
+            .contains("name: 'code-review'")
+    );
+    assert!(!root.path().join(".codex-wf").exists());
 }
 #[test]
 fn cleanup_claim_prevents_new_runner_lease() {

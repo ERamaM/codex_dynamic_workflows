@@ -110,6 +110,8 @@ fn remove_assets(
         "skills/workflow",
         "skills/monitor",
         "skills/loop",
+        "skills/code-review/agents",
+        "skills/code-review",
     ] {
         let _ = fs::remove_dir(paths.codex_home.join(relative));
     }

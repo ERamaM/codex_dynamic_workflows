@@ -70,6 +70,35 @@ fn paths(root: &Path) -> InstallPaths {
         executable: binary,
     }
 }
+
+#[tokio::test]
+async fn install_and_uninstall_handle_code_review_skill() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    for relative in [
+        "skills/code-review/SKILL.md",
+        "skills/code-review/agents/openai.yaml",
+    ] {
+        assert!(paths.codex_home.join(relative).is_file());
+    }
+    uninstall(&paths).unwrap();
+    assert!(!paths.codex_home.join("skills/code-review").exists());
+}
+
+#[tokio::test]
+async fn code_review_skill_disables_implicit_invocation() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let yaml = std::fs::read_to_string(
+        paths
+            .codex_home
+            .join("skills/code-review/agents/openai.yaml"),
+    )
+    .unwrap();
+    assert!(yaml.contains("allow_implicit_invocation: false"));
+}
 #[tokio::test]
 async fn install_is_idempotent_and_preserves_comments_and_other_servers() {
     let root = tempfile::tempdir().unwrap();

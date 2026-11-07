@@ -31,7 +31,10 @@ con `scope: "project"` o `"personal"`. También se puede pulsar `s` en el panel
 y elegir 1 proyecto o 2 personal. El nombre viene de `meta.name`: letras, números,
 guion o guion bajo, sin rutas ni puntos. Nunca se sobrescribe: usa otro nombre
 para una versión nueva. `workflow_prepare` con `name`, `cwd` y `args` encuentra
-primero el workflow del directorio de proyecto más cercano y después el personal.
+primero el workflow del directorio de proyecto más cercano, después el personal
+y finalmente los incluidos en el binario. `code-review` viene incluido; su skill
+se activa solo si se pide explícitamente. Una sustitución de proyecto/personal
+aparece con su origen y sandbox en la vista previa aprobada.
 Siempre requiere la misma aprobación antes de ejecutar, incluso tras reiniciar Codex.
 
 Explica el `runId`, el resultado de abrir el panel y el comando manual si no se pudo

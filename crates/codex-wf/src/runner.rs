@@ -19,6 +19,8 @@ pub struct RunConfig {
     pub args: Value,
     pub budget: Option<u64>,
     pub source_path: Option<PathBuf>,
+    #[serde(default)]
+    pub source_origin: Option<String>,
     pub max_concurrent: Option<usize>,
     #[serde(default)]
     pub notification_session: Option<wf_watch::SessionRef>,
@@ -31,6 +33,7 @@ impl RunConfig {
             args,
             budget,
             source_path: None,
+            source_origin: None,
             max_concurrent: None,
             notification_session: None,
         }

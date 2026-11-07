@@ -390,6 +390,23 @@ pub struct LoadedChild { pub parsed: ParsedScript, pub digest: String, pub sourc
 
 ## Tarea 8: Workflows incluidos y `code-review`
 
+**Implementada y comprobada en Windows (2026-11-07).** Workflows incluidos
+embebidos, búsqueda con prioridad proyecto/personal/incluido, source File/Builtin,
+save rechaza Builtin y CLI exige script o --name. Preview muestra origen y
+advierte sustituciones incluso con meta.name distinto; aprobación conservada.
+code-review implementa los cinco niveles, scope, pipeline, deduplicación global,
+crítico xhigh, rondas max y mayoría sobre N. Fallos/límites nunca producen clean;
+low conserva como máximo5 con aviso. 19 pruebas de lógica con backend en memoria
+cubren conteos/esfuerzo/votos/presupuesto/rondas/hijo y fallos de alcance.
+Los casos max superan20 solicitudes lógicas al fake para comprobar la tabla
+obligatoria de cinco rondas; lanzan cero procesos/modelos Codex. Los E2E reales
+siguen limitados a las3 ejecuciones de T9 y nunca prueban max.
+Skill original validada con skill-creator y YAML parseado: activación implícita
+false; instalación/desinstalación probadas en homes temporales, sin modificar
+la skill real existente. Se corrigió la sincronización de un test antiguo de
+controles tras observar una carrera runner-vivo/agent-no-iniciado. Check y tests
+workspace Windows: exit0; recibo m8-t8-workspace.log. E2E/CI Linux al cierre.
+
 **Archivos:** crea `assets/workflows/code-review.js`, `skills/code-review/SKILL.md`, `skills/code-review/agents/openai.yaml` y `crates/codex-wf/tests/code_review.rs`; modifica `crates/wf-store/src/workflows.rs`, `crates/codex-wf/src/embedded.rs`, `crates/codex-wf/src/commands/install.rs`, `crates/codex-wf/src/cli.rs`, `crates/codex-wf/src/commands/run.rs`, `crates/codex-wf/src/mcp/preview.rs`, `skills/workflow/SKILL.md` y `skills/workflow/references/api.md`.
 
 **Workflows incluidos:**

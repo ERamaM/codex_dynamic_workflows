@@ -235,6 +235,7 @@ async fn pause_continue_stop_and_restart_work_over_control_channel() {
                 outcome: AgentOutcome::Stopped,
             };
             let backend = Arc::new(FakeBackend::new(vec![plan.clone(), plan]));
+            let observed_backend = backend.clone();
             let task_dir = dir.clone();
             let task = tokio::task::spawn_local(async move { execute(task_dir, backend).await });
             for _ in 0..100 {
@@ -249,6 +250,15 @@ async fn pause_continue_stop_and_restart_work_over_control_channel() {
                 .await
                 .unwrap();
             assert_eq!(resumed["paused"], false);
+            // Runner/listener readiness precedes VM/agent startup. Observe the
+            // active fake before sending an agent-specific control command.
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while observed_backend.active() == 0 {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+            })
+            .await
+            .unwrap();
             control::send(
                 &dir,
                 &ControlCommand::RestartAgent {

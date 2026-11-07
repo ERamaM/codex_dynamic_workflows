@@ -61,10 +61,10 @@ impl StoredWorkflows {
                     .into_iter()
                     .find(|saved| saved.name.eq_ignore_ascii_case(name))
                     .ok_or_else(|| format!("saved child workflow not found: {name}"))?;
-                (
-                    saved.path.clone(),
-                    format!("{:?}: {}", saved.scope, saved.path.display()),
-                )
+                return Ok((
+                    saved.source.read_text().map_err(|e| e.to_string())?,
+                    saved.origin(),
+                ));
             }
             WorkflowRef::Path(path) => {
                 let cwd = self.cwd.canonicalize().map_err(|e| e.to_string())?;

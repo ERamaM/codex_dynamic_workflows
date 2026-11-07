@@ -121,6 +121,33 @@ check` y `cargo test --workspace --locked --offline`: Windows exit0, recibo
 `.test-homes/m8-t7-workspace.log`, CODEX_HOME temporal. T8–T9, enlaces POSIX,
 CI Windows/WSL, paquete y aceptación nativa siguen pendientes.
 
+T8: code-review incluido y embebido (sin instalar JS suelto), con búsqueda y
+prioridades uniformes por nombre desde CLI/MCP/hijos. SavedWorkflow usa source
+File/Builtin; JSON expone origen/tipo sin volcar todo el JS. Scope Builtin no
+admite save. CLI run exige exactamente script o --name; no se elimina aprobación.
+Preview indica origen y advierte reemplazos con su sandbox, incluso si el nombre
+de meta difiere del nombre guardado. RunConfig guarda origen opcional compatible.
+La revisión implementa scope low, cinco niveles, pipeline, deduplicación frente
+a todos los vistos, crítico xhigh, dos rondas secas/tope5 en max y votos sobre N.
+Un voto nunca confirma; fallos no aportan refutaciones. Se conserva UNVERIFIED/
+PLAUSIBLE/CONFIRMED según tabla; fallos, presupuesto <10%, corte low5 y tope de
+rondas son explícitos y producen incomplete. Los prompts tratan contenido como
+datos no fiables, el informe no usa agente y todo se ejecuta read-only.
+19 tests con backend en memoria cubren reglas, conteos, esfuerzo, límite low5,
+scope vacío/error, presupuesto y code-review como hijo. Los casos max de la
+tabla exigida superan20 solicitudes al fake; no son procesos/modelos ni pruebas
+de cuota. Las llamadas nativas siguen reservadas al máximo3 workflows de T9.
+Skill nueva y openai.yaml se embeben/instalan y se retiran solo si son propios;
+tests usan homes temporales. quick_validate de skill-creator pasó con PyYAML
+local privado (el Python base no tiene yaml); parseo YAML confirma false real.
+Se conserva aprobación y la instrucción de avisar ante origen/permisos distintos.
+Una suite reveló carrera en test runner/control: observaba runner running antes
+de arrancar agent-1. Ahora espera backend falso activo antes de reiniciar, sin
+relajar reglas del producto. Después, `cargo xtask check` y `cargo test
+--workspace --locked --offline` pasan en Windows, CODEX_HOME temporal, recibo
+`.test-homes/m8-t8-workspace.log`. No se cambió configuración/instalación real.
+T9 y gates finales siguen pendientes; no se declara aceptación nativa de revisión.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

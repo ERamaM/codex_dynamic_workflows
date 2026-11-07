@@ -1,6 +1,9 @@
 use crate::{
     commands::digest,
-    embedded::{LOOP_SKILL, MONITOR_SKILL, WORKFLOW_API, WORKFLOW_SKILL},
+    embedded::{
+        CODE_REVIEW_POLICY, CODE_REVIEW_SKILL, LOOP_SKILL, MONITOR_SKILL, WORKFLOW_API,
+        WORKFLOW_SKILL,
+    },
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -18,6 +21,8 @@ pub(super) const SKILLS: &[(&str, &str)] = &[
     ("skills/workflow/references/api.md", WORKFLOW_API),
     ("skills/monitor/SKILL.md", MONITOR_SKILL),
     ("skills/loop/SKILL.md", LOOP_SKILL),
+    ("skills/code-review/SKILL.md", CODE_REVIEW_SKILL),
+    ("skills/code-review/agents/openai.yaml", CODE_REVIEW_POLICY),
 ];
 pub(super) const ENV_VARS: &[&str] = &[
     "WT_SESSION",

@@ -13,12 +13,82 @@ use std::{
 pub enum Scope {
     Project,
     Personal,
+    Builtin,
+}
+pub const CODE_REVIEW_WORKFLOW: &str = include_str!("../../../assets/workflows/code-review.js");
+
+#[derive(Debug, Clone)]
+pub enum WorkflowSourceRef {
+    File(PathBuf),
+    Builtin(&'static str),
+}
+impl Serialize for WorkflowSourceRef {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        match self {
+            Self::File(path) => {
+                serde_json::json!({"kind":"file","path":path}).serialize(serializer)
+            }
+            Self::Builtin(_) => serde_json::json!({"kind":"builtin"}).serialize(serializer),
+        }
+    }
+}
+impl WorkflowSourceRef {
+    #[must_use]
+    pub fn file_path(&self) -> Option<&Path> {
+        if let Self::File(path) = self {
+            Some(path)
+        } else {
+            None
+        }
+    }
+    /// # Errors
+    /// Rejects linked paths, unreadable files and sources over the script limit.
+    pub fn read_text(&self) -> Result<String, StoreError> {
+        match self {
+            Self::Builtin(text) => Ok((*text).into()),
+            Self::File(path) => {
+                use std::io::Read;
+                refuse_links(path)?;
+                let mut bytes = vec![];
+                fs::File::open(path)
+                    .map_err(|e| io_error(path, e))?
+                    .take(64 * 1024 * 1024 + 1)
+                    .read_to_end(&mut bytes)
+                    .map_err(|e| io_error(path, e))?;
+                if bytes.len() > 64 * 1024 * 1024 {
+                    return Err(StoreError::InvalidPath(
+                        "workflow source exceeds 64 MiB".into(),
+                    ));
+                }
+                String::from_utf8(bytes).map_err(|e| StoreError::InvalidPath(e.to_string()))
+            }
+        }
+    }
 }
 #[derive(Debug, Clone, Serialize)]
 pub struct SavedWorkflow {
     pub name: String,
-    pub path: PathBuf,
+    pub source: WorkflowSourceRef,
     pub scope: Scope,
+}
+impl SavedWorkflow {
+    #[must_use]
+    pub fn origin(&self) -> String {
+        match self.scope {
+            Scope::Builtin => "incluido".into(),
+            Scope::Project | Scope::Personal => format!(
+                "{}: {}",
+                if self.scope == Scope::Project {
+                    "proyecto"
+                } else {
+                    "personal"
+                },
+                self.source
+                    .file_path()
+                    .map_or_else(|| "unknown".into(), |path| path.display().to_string())
+            ),
+        }
+    }
 }
 #[derive(Debug, Clone)]
 pub struct Workflows {
@@ -87,6 +157,13 @@ impl Workflows {
             }
         }
         Self::scan(&self.root.join("workflows"), Scope::Personal, &mut found)?;
+        found
+            .entry("code-review".into())
+            .or_insert_with(|| SavedWorkflow {
+                name: "code-review".into(),
+                source: WorkflowSourceRef::Builtin(CODE_REVIEW_WORKFLOW),
+                scope: Scope::Builtin,
+            });
         Ok(found.into_values().collect())
     }
     fn scan(
@@ -119,7 +196,7 @@ impl Workflows {
                 .entry(name.to_ascii_lowercase())
                 .or_insert_with(|| SavedWorkflow {
                     name: name.into(),
-                    path: path.clone(),
+                    source: WorkflowSourceRef::File(path.clone()),
                     scope,
                 });
         }
@@ -140,6 +217,11 @@ impl Workflows {
         let dir = match scope {
             Scope::Project => cwd.join(".codex-wf/workflows"),
             Scope::Personal => self.root.join("workflows"),
+            Scope::Builtin => {
+                return Err(StoreError::InvalidPath(
+                    "cannot save a workflow in builtin scope".into(),
+                ));
+            }
         };
         let path = dir.join(format!("{name}.js"));
         refuse_links(&path)?;

@@ -52,7 +52,7 @@ impl WorkflowService {
     /// As prepare, additionally binding completion delivery and approval to the caller.
     pub fn prepare_in_session(
         &mut self,
-        request: PrepareRequest,
+        mut request: PrepareRequest,
         session: Option<wf_watch::SessionRef>,
     ) -> Result<PreparedWorkflow, String> {
         let now = Instant::now();
@@ -80,42 +80,24 @@ impl WorkflowService {
         }
         let cwd = request
             .cwd
+            .take()
             .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
             .map_or_else(std::env::current_dir, Ok)
             .map_err(|e| e.to_string())?
             .canonicalize()
             .map_err(|e| e.to_string())?;
-        let saved = request
-            .name
-            .map(|name| {
-                wf_store::Workflows::new(self.root.clone())
-                    .find(&cwd)
-                    .map_err(|e| e.to_string())?
-                    .into_iter()
-                    .find(|w| w.name.eq_ignore_ascii_case(&name))
-                    .map(|w| w.path)
-                    .ok_or_else(|| format!("saved workflow not found: {name}"))
-            })
-            .transpose()?;
-        let source_path = request
-            .script_path
-            .or(saved)
-            .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
-            .map(|p| p.canonicalize().map_err(|e| e.to_string()))
-            .transpose()?;
-        let source = if let Some(script) = request.script {
-            script
-        } else if let Some(path) = &source_path {
-            std::fs::read_to_string(path).map_err(|e| e.to_string())?
-        } else if let Some(dir) = &resume {
-            let path = previous
-                .as_ref()
-                .and_then(|c| c.source_path.clone())
-                .unwrap_or_else(|| dir.script_path());
-            std::fs::read_to_string(path).map_err(|e| e.to_string())?
-        } else {
-            return Err("script is required".into());
-        };
+        let SelectedSource {
+            source,
+            source_path,
+            origin,
+        } = select_source(
+            &mut request,
+            &self.root,
+            &cwd,
+            resume.as_ref(),
+            previous.as_ref(),
+            selectors,
+        )?;
         // Parsing precedes state creation, including sandbox ceiling validation.
         wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
         let mut config = RunConfig::new(
@@ -129,6 +111,7 @@ impl WorkflowService {
                 .or_else(|| previous.as_ref().and_then(|c| c.budget)),
         );
         config.source_path = source_path;
+        config.source_origin = origin;
         config.notification_session = session;
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
         let mut preview = commands::preview_with_type_snapshots(&candidate, resume.as_ref())?;
@@ -154,6 +137,79 @@ impl WorkflowService {
             expires_in_seconds: 900,
         })
     }
+}
+
+#[derive(Debug)]
+struct SelectedSource {
+    source: String,
+    source_path: Option<PathBuf>,
+    origin: Option<String>,
+}
+fn select_source(
+    request: &mut PrepareRequest,
+    root: &std::path::Path,
+    cwd: &std::path::Path,
+    resume: Option<&wf_store::RunDir>,
+    previous: Option<&RunConfig>,
+    selectors: usize,
+) -> Result<SelectedSource, String> {
+    let saved = request
+        .name
+        .take()
+        .map(|name| {
+            wf_store::Workflows::new(root.into())
+                .find(cwd)
+                .map_err(|e| e.to_string())?
+                .into_iter()
+                .find(|w| w.name.eq_ignore_ascii_case(&name))
+                .ok_or_else(|| format!("saved workflow not found: {name}"))
+        })
+        .transpose()?;
+    let source_path = request
+        .script_path
+        .take()
+        .or_else(|| {
+            saved
+                .as_ref()
+                .and_then(|workflow| workflow.source.file_path().map(PathBuf::from))
+        })
+        .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
+        .map(|p| p.canonicalize().map_err(|e| e.to_string()))
+        .transpose()?;
+    let source = if let Some(script) = request.script.take() {
+        script
+    } else if let Some(path) = &source_path {
+        wf_store::WorkflowSourceRef::File(path.clone())
+            .read_text()
+            .map_err(|e| e.to_string())?
+    } else if let Some(saved) = &saved {
+        saved.source.read_text().map_err(|e| e.to_string())?
+    } else if let Some(dir) = &resume {
+        let path = previous
+            .as_ref()
+            .and_then(|c| c.source_path.clone())
+            .unwrap_or_else(|| dir.script_path());
+        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+    } else {
+        return Err("script is required".into());
+    };
+    let origin = saved
+        .as_ref()
+        .map(wf_store::SavedWorkflow::origin)
+        .or_else(|| {
+            if selectors == 0 {
+                previous
+                    .as_ref()
+                    .and_then(|previous| previous.source_origin.clone())
+            } else {
+                None
+            }
+        });
+    Ok(SelectedSource {
+        source,
+        source_path,
+        origin,
+    })
 }
 
 fn append_resume_preview(preview: &mut String, original: &wf_store::RunDir) -> Result<(), String> {

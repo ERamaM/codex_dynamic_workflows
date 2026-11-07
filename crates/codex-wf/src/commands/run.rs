@@ -88,6 +88,25 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
             .join(", ")
     );
     writeln!(text, "Args (JSON): {}", cfg.args).map_err(|e| e.to_string())?;
+    let origin = cfg
+        .source_origin
+        .as_deref()
+        .unwrap_or("archivo o script explícito");
+    writeln!(text, "Origen: {origin}").map_err(|e| e.to_string())?;
+    let review_name = meta.name == "code-review"
+        || cfg
+            .source_path
+            .as_ref()
+            .and_then(|path| path.file_stem())
+            .is_some_and(|stem| stem.eq_ignore_ascii_case("code-review"));
+    if review_name && origin != "incluido" {
+        writeln!(
+            text,
+            "WARNING: reemplaza al workflow incluido code-review; origen {origin}; sandbox {:?}",
+            meta.sandbox
+        )
+        .map_err(|e| e.to_string())?;
+    }
     text.push_str(&reference_preview(dir, &cfg, original)?);
     if cfg.budget.is_some() {
         text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");

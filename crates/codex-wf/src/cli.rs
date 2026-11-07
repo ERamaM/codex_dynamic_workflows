@@ -34,7 +34,10 @@ pub enum Command {
         prompt: Option<String>,
     },
     Run {
-        script: PathBuf,
+        #[arg(required_unless_present = "name", conflicts_with = "name")]
+        script: Option<PathBuf>,
+        #[arg(long, required_unless_present = "script", conflicts_with = "script")]
+        name: Option<String>,
         #[arg(long, default_value = "null")]
         args: String,
         #[arg(long)]
@@ -155,11 +158,20 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         } => clean_cli(&root, older_than, apply)?,
         Command::Run {
             script,
+            name,
             args,
             cwd,
             budget,
             yes,
-        } => run_cli(&root, &script, &args, cwd, budget, yes)?,
+        } => run_cli(
+            &root,
+            script.as_deref(),
+            name.as_deref(),
+            &args,
+            cwd,
+            budget,
+            yes,
+        )?,
         Command::Runner { run_id } => {
             let dir = commands::select_run(&root, Some(&run_id))?;
             let cfg = RunConfig::load(&dir)?;
@@ -252,24 +264,45 @@ fn resume_cli(
 
 fn run_cli(
     root: &std::path::Path,
-    script: &std::path::Path,
+    script: Option<&std::path::Path>,
+    name: Option<&str>,
     args: &str,
     cwd: Option<PathBuf>,
     budget: Option<u64>,
     yes: bool,
 ) -> Result<(), String> {
-    let source_path = script.canonicalize().map_err(|e| e.to_string())?;
-    let source = std::fs::read_to_string(&source_path).map_err(|e| e.to_string())?;
     let cwd = cwd
         .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
         .canonicalize()
         .map_err(|e| e.to_string())?;
+    let (source, source_path, origin) = if let Some(script) = script {
+        let path = script.canonicalize().map_err(|e| e.to_string())?;
+        let source = wf_store::WorkflowSourceRef::File(path.clone())
+            .read_text()
+            .map_err(|e| e.to_string())?;
+        (source, Some(path), None)
+    } else if let Some(name) = name {
+        let saved = wf_store::Workflows::new(root.into())
+            .find(&cwd)
+            .map_err(|e| e.to_string())?
+            .into_iter()
+            .find(|saved| saved.name.eq_ignore_ascii_case(name))
+            .ok_or_else(|| format!("saved workflow not found: {name}"))?;
+        (
+            saved.source.read_text().map_err(|e| e.to_string())?,
+            saved.source.file_path().map(PathBuf::from),
+            Some(saved.origin()),
+        )
+    } else {
+        return Err("provide a script or --name".into());
+    };
     let mut cfg = RunConfig::new(
         cwd,
         serde_json::from_str(args).map_err(|e| format!("invalid --args JSON: {e}"))?,
         budget,
     );
-    cfg.source_path = Some(source_path);
+    cfg.source_path = source_path;
+    cfg.source_origin = origin;
     let dir = commands::prepare_run(root, &source, &cfg)?;
     commands::approve(&commands::preview(&dir, false)?, yes)?;
     commands::launch_runner(&dir)?;

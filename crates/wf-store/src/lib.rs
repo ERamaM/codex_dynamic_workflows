@@ -18,6 +18,7 @@ pub use lock::RunLock;
 pub use paths::{RunDir, state_root};
 pub use sink::RunSink;
 pub use workflows::refuse_links;
+pub use workflows::{CODE_REVIEW_WORKFLOW, WorkflowSourceRef};
 pub use workflows::{SavedWorkflow, Scope, Workflows, find_workflows, save_workflow};
 
 #[cfg(test)]

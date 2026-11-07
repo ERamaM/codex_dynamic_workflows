@@ -28,6 +28,21 @@ concreto además del presupuesto cuando el uso pueda ser desconocido.
 
 ## Verificación adversarial
 
+Para la revisión incluida, prepara `name: "code-review"` con `args` objeto:
+`level` es `low`, `medium` (por defecto), `high`, `xhigh` o `max`; `target`
+opcional es revisión, rango o ruta. Sin target revisa el árbol frente a HEAD,
+incluidos archivos sin seguir. No admite PR, `ultra`, comentarios ni fixes.
+Los guardados del proyecto o personales pueden sustituir al incluido: revisa
+el origen y sandbox de la vista previa y conserva la aprobación habitual.
+El resultado incluye `findings`, `status` y `coverage` (intentos de agentes,
+fallidos o impedidos, rondas, motivo de parada y límites). `low` no verifica;
+un único voto en `medium` solo da `PLAUSIBLE`. Los otros niveles calculan la
+mayoría sobre todos los verificadores previstos, incluidos los fallidos.
+Con fallos, presupuesto insuficiente o cinco rondas máximas, `status` será
+`incomplete`, aunque no queden hallazgos. Por debajo del 10% del presupuesto
+conocido no comienzan otra ronda ni verificaciones. Agentes activos pueden
+superar el presupuesto; consulta el uso conocido/desconocido del sobre MCP.
+
 Una segunda revisión recibe la evidencia de la primera y busca errores concretos.
 No conviertas una opinión favorable en prueba de que se ejecutaron comandos.
 
