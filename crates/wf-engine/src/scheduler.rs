@@ -1,5 +1,5 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
-use crate::{EngineHost, ReuseDecision, ReusePolicy};
+use crate::{AgentRequest, EngineHost, ReuseDecision, ReusePolicy};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -31,6 +31,8 @@ struct State {
 pub struct Scheduler {
     backend: Arc<dyn AgentBackend>,
     defaults: Option<wf_core::ModelDefaults>,
+    agent_types: Option<Arc<dyn wf_core::AgentTypeRegistry>>,
+    ceiling: wf_core::SandboxMode,
     limits: Limits,
     budget: Option<u64>,
     spent: AtomicU64,
@@ -140,6 +142,60 @@ impl jsonschema::SchemaResolver for NoExternalSchemas {
 }
 
 impl Scheduler {
+    #[must_use]
+    pub fn with_agent_types(
+        mut self,
+        registry: Arc<dyn wf_core::AgentTypeRegistry>,
+        ceiling: wf_core::SandboxMode,
+    ) -> Self {
+        self.agent_types = Some(registry);
+        self.ceiling = ceiling;
+        self
+    }
+    /// Compatibility entry point for direct process-independent callers.
+    pub fn start_agent(
+        &self,
+        request: impl Into<AgentRequest>,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
+        <Self as EngineHost>::start_agent(self, request.into())
+    }
+    fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
+        let mut spec = request.spec;
+        if let Some(name) = &spec.agent_type {
+            let def = self
+                .agent_types
+                .as_ref()
+                .ok_or("agent type registry unavailable")?
+                .resolve(name)?;
+            if !request.sandbox_explicit {
+                spec.sandbox = def.sandbox.unwrap_or_default();
+            }
+            if def.sandbox == Some(wf_core::SandboxMode::ReadOnly)
+                && (spec.sandbox == wf_core::SandboxMode::WorkspaceWrite
+                    || spec.isolation.is_some())
+            {
+                return Err("agent exceeds agent type sandbox".into());
+            }
+            if spec.model.is_none() {
+                spec.model = def.model;
+            }
+            if spec.effort.is_none() {
+                spec.effort = def.effort;
+            }
+            spec.resolved_type = Some(wf_core::ResolvedAgentType {
+                name: def.name,
+                digest: def.digest,
+                source: def.source,
+                instructions: def.instructions,
+            });
+        }
+        if self.ceiling == wf_core::SandboxMode::ReadOnly
+            && (spec.sandbox == wf_core::SandboxMode::WorkspaceWrite || spec.isolation.is_some())
+        {
+            return Err("agent type exceeds approved meta.sandbox".into());
+        }
+        Ok(spec)
+    }
     /// # Errors
     /// Rejects limits outside the fixed security bounds.
     pub fn new(
@@ -156,6 +212,8 @@ impl Scheduler {
         let (paused, _) = watch::channel(false);
         Ok(Self {
             defaults: backend.model_defaults(),
+            agent_types: None,
+            ceiling: wf_core::SandboxMode::WorkspaceWrite,
             backend,
             permits: Arc::new(Semaphore::new(limits.max_concurrent)),
             limits,
@@ -566,7 +624,7 @@ impl Scheduler {
         self.record(RunEvent::AgentStarted {
             id: id.clone(),
             key,
-            spec: spec.clone(),
+            spec: Box::new(spec.clone()),
             attempt: 1,
             defaults: self.defaults.clone(),
         })?;
@@ -583,9 +641,12 @@ impl Scheduler {
 impl EngineHost for Scheduler {
     fn start_agent(
         &self,
-        spec: AgentSpec,
+        request: AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
-        Box::pin(self.agent(spec))
+        Box::pin(async move {
+            let spec = self.resolve_agent(request)?;
+            self.agent(spec).await
+        })
     }
     fn phase(&self, title: &str) {
         if let Ok(mut state) = self.state.lock() {

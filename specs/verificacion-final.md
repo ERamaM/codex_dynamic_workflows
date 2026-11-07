@@ -76,6 +76,29 @@ xtask check` y `cargo test --workspace --locked --offline`: Windows exit0,
 recibo local `.test-homes/m8-t5-workspace.log`. No hay nuevas llamadas Codex.
 D8 limita la aceptación nativa de herramientas; no limita tests sintéticos.
 
+T6: agentType completo: búsqueda cercana hasta raíz Git, personal e incluidos,
+nombres portables sin rutas, campos TOML estrictos, sandbox enum y256KiB.
+Copias inmutables TOML + origen, caché por ejecución y uso de la copia al
+reanudar; vista previa solo lee, indica el origen real y advierte sustitución
+de incluidos, referencias dinámicas o literales inexistentes. Recorrido oxc
+sin ejecutar JavaScript. Instrucciones inglesas originales embebidas para
+general-purpose/explore/plan/code-reviewer; llegan al backend por stdin.
+AgentRequest conserva si sandbox fue explícito, aplica tipo y techo aprobado,
+y rechaza resolvedType desde scripts. AgentStarted conserva origen/digest e
+instrucciones, con JSON compatible. Se guarda spec en Box para evitar agrandar
+el enum sin relajar large_enum_variant; no cambia su representación JSON.
+El hash de referencia sin tipo se calculó ANTES del cambio y sigue siendo
+28a15e53586c75caf694c4c5d9f333a9f790c4c6f1bdd1a5aeba3cf035eda7ed.
+El digest solo se añade con tipo resuelto. Tests prueban precedencias, techos,
+campos host reservados, stdin Unicode, clave, snapshot tras editar y runner
+con reanudación sin segunda llamada al backend falso. Panel muestra origen
+y solo expande instrucciones a petición. `cargo xtask check` y
+`cargo test --workspace --locked --offline` pasan en Windows (exit0), usando
+CODEX_HOME temporal; recibo `.test-homes/m8-t6-workspace.log`.
+oxc_ast_visit0.157 no estaba en caché: fetch offline y red sandbox fallaron;
+fetch escalado pasó. Se vuelve a offline. Test POSIX de enlaces y CI Linux
+pendientes al gate final. T7–T9 y gates finales de M8 siguen pendientes.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

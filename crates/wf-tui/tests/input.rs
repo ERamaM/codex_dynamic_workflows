@@ -16,7 +16,7 @@ fn app() -> App {
         model.apply(&RunEvent::AgentStarted {
             id: id.into(),
             key: AgentKey(id.into()),
-            spec,
+            spec: Box::new(spec),
             attempt: 1,
             defaults: None,
         });

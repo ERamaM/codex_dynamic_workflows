@@ -2,6 +2,28 @@ use crate::{AgentSpec, SandboxMode, agent_key, default_concurrency};
 use serde_json::json;
 
 #[test]
+fn key_without_type_is_unchanged() {
+    assert_eq!(
+        agent_key(&AgentSpec::new("review"), 0).0,
+        "28a15e53586c75caf694c4c5d9f333a9f790c4c6f1bdd1a5aeba3cf035eda7ed"
+    );
+}
+
+#[test]
+fn changing_definition_changes_key() {
+    let mut spec = AgentSpec::new("review");
+    let original = agent_key(&spec, 0);
+    spec.resolved_type = Some(crate::ResolvedAgentType {
+        digest: "first".into(),
+        ..Default::default()
+    });
+    let first = agent_key(&spec, 0);
+    assert_ne!(first, original);
+    spec.resolved_type.as_mut().unwrap().digest = "second".into();
+    assert_ne!(agent_key(&spec, 0), first);
+}
+
+#[test]
 fn agent_key_ignores_display_fields() {
     let original = AgentSpec::new("Review a file");
     let mut displayed = original.clone();

@@ -126,7 +126,7 @@ fn durable_sink_records_outcomes_and_owns_lease() {
     sink.emit(&RunEvent::AgentStarted {
         id: "1".into(),
         key,
-        spec,
+        spec: Box::new(spec),
         attempt: 1,
         defaults: None,
     })

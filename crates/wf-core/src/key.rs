@@ -40,7 +40,7 @@ fn canonical(value: &Value, hash: &mut Sha256) {
 
 #[must_use]
 pub fn agent_key(spec: &AgentSpec, occurrence: u32) -> AgentKey {
-    let value = serde_json::json!({
+    let mut value = serde_json::json!({
         "prompt": spec.prompt,
         "schema": spec.schema,
         "model": spec.model,
@@ -49,6 +49,9 @@ pub fn agent_key(spec: &AgentSpec, occurrence: u32) -> AgentKey {
         "isolation": spec.isolation,
         "occurrence": occurrence,
     });
+    if let Some(resolved) = &spec.resolved_type {
+        value["agent_type_digest"] = Value::String(resolved.digest.clone());
+    }
     let mut hash = Sha256::new();
     canonical(&value, &mut hash);
     let mut encoded = String::with_capacity(64);

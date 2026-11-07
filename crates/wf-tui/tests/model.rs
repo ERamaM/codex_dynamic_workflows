@@ -50,7 +50,7 @@ fn fixture() -> Vec<RunEvent> {
         RunEvent::AgentStarted {
             id: "agent-1".into(),
             key: AgentKey("key".into()),
-            spec,
+            spec: Box::new(spec),
             attempt: 1,
             defaults: None,
         },

@@ -34,6 +34,8 @@ pub struct AgentSpec {
     pub sandbox: SandboxMode,
     pub isolation: Option<Isolation>,
     pub stall_ms: Option<u64>,
+    pub agent_type: Option<String>,
+    pub resolved_type: Option<ResolvedAgentType>,
 }
 
 impl Default for AgentSpec {
@@ -56,6 +58,8 @@ impl AgentSpec {
             sandbox: SandboxMode::ReadOnly,
             isolation: None,
             stall_ms: None,
+            agent_type: None,
+            resolved_type: None,
         }
     }
 }
@@ -101,6 +105,33 @@ pub struct ToolDetail {
 pub struct ModelDefaults {
     pub model: Option<String>,
     pub effort: Option<String>,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ResolvedAgentType {
+    pub name: String,
+    pub digest: String,
+    pub source: String,
+    pub instructions: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AgentTypeDef {
+    pub name: String,
+    pub description: String,
+    pub instructions: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub sandbox: Option<SandboxMode>,
+    pub source: String,
+    pub digest: String,
+}
+
+pub trait AgentTypeRegistry: Send + Sync {
+    /// # Errors
+    /// Rejects unknown names, invalid definitions and unsafe paths.
+    fn resolve(&self, name: &str) -> Result<AgentTypeDef, String>;
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

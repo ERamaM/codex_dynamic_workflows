@@ -125,3 +125,28 @@ fn old_tool_call_event_still_deserializes() {
     assert!(matches!(event, AgentEvent::ToolCall { detail: None, .. }));
     assert!(!serde_json::to_string(&event).unwrap().contains("detail"));
 }
+
+#[test]
+fn instructions_precede_prompt_on_stdin() {
+    let mut spec = wf_core::AgentSpec::new("Café \"quotes\"\nnext");
+    spec.resolved_type = Some(wf_core::ResolvedAgentType {
+        instructions: "Instrucción \"uno\"\nline".into(),
+        ..Default::default()
+    });
+    let backend = wf_codex::CodexBackend {
+        program: "unused".into(),
+        cwd: "unused".into(),
+        run_dir: "unused".into(),
+    };
+    let command = wf_codex::build_command(&backend, &spec, None);
+    assert_eq!(
+        command.stdin,
+        format!("Instrucción \"uno\"\nline\n\n---\n\n{}", spec.prompt)
+    );
+    assert!(
+        !command
+            .args
+            .iter()
+            .any(|arg| arg.to_string_lossy().contains("Instrucción"))
+    );
+}

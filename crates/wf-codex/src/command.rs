@@ -58,7 +58,14 @@ pub fn build_command(
         program: cfg.program.clone(),
         cwd: cfg.cwd.clone(),
         args,
-        stdin: spec.prompt.clone(),
+        stdin: spec
+            .resolved_type
+            .as_ref()
+            .filter(|role| !role.instructions.is_empty())
+            .map_or_else(
+                || spec.prompt.clone(),
+                |role| format!("{}\n\n---\n\n{}", role.instructions, spec.prompt),
+            ),
     }
 }
 

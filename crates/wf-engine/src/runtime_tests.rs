@@ -6,7 +6,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use wf_core::{AgentSpec, Limits};
+use wf_core::Limits;
 
 #[derive(Default)]
 struct Host {
@@ -17,9 +17,10 @@ struct Host {
 impl EngineHost for Host {
     fn start_agent(
         &self,
-        spec: AgentSpec,
+        request: crate::AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
         Box::pin(async move {
+            let spec = request.spec;
             self.calls.lock().unwrap().push(spec.prompt.clone());
             if spec.prompt == "slow" {
                 tokio::time::sleep(Duration::from_millis(40)).await;

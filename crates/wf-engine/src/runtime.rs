@@ -12,10 +12,24 @@ use std::{
 };
 use wf_core::{AgentSpec, Limits, RunStatus, SandboxMode};
 
+#[derive(Debug, Clone)]
+pub struct AgentRequest {
+    pub spec: AgentSpec,
+    pub sandbox_explicit: bool,
+}
+impl From<AgentSpec> for AgentRequest {
+    fn from(spec: AgentSpec) -> Self {
+        Self {
+            spec,
+            sandbox_explicit: true,
+        }
+    }
+}
+
 pub trait EngineHost: Send + Sync {
     fn start_agent(
         &self,
-        spec: AgentSpec,
+        request: AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>>;
     fn phase(&self, title: &str);
     fn log(&self, message: &str);
@@ -91,12 +105,15 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
             let host = call_host.clone();
             let progress = call_progress.clone();
             async move {
-                let spec: AgentSpec = serde_json::from_str(&encoded).map_err(|error| host_error(error.to_string()))?;
+                let value:Value=serde_json::from_str(&encoded).map_err(|error|host_error(error.to_string()))?;
+                if value.get("resolvedType").is_some() {return Err(host_error("resolvedType is reserved for the host"));}
+                let sandbox_explicit=value.get("sandbox").is_some();
+                let spec: AgentSpec = serde_json::from_value(value).map_err(|error| host_error(error.to_string()))?;
                 if (spec.sandbox == SandboxMode::WorkspaceWrite || spec.isolation.is_some()) && ceiling != SandboxMode::WorkspaceWrite {
                     return Err(host_error("agent exceeds approved meta.sandbox"));
                 }
                 mark_progress(&progress);
-                let result = host.start_agent(spec).await;
+                let result = host.start_agent(AgentRequest {spec,sandbox_explicit}).await;
                 mark_progress(&progress);
                 serde_json::to_string(&result.map_err(host_error)?).map_err(|error| host_error(error.to_string()))
             }

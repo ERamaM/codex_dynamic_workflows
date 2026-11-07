@@ -200,7 +200,7 @@ impl RunModel {
                     .unwrap_or_else(|| "Sin fase".into());
                 self.ensure_phase(&phase);
                 let agent = self.agent_in_phase(id, phase.clone());
-                agent.spec = spec.clone();
+                agent.spec = spec.as_ref().clone();
                 agent.defaults.clone_from(defaults);
                 agent.phase = phase;
                 agent.attempt = *attempt;

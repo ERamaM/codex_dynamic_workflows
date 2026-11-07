@@ -131,7 +131,7 @@ impl WorkflowService {
         config.source_path = source_path;
         config.notification_session = session;
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
-        let mut preview = commands::preview(&candidate, false)?;
+        let mut preview = commands::preview_with_type_snapshots(&candidate, resume.as_ref())?;
         if let Some(session) = &config.notification_session {
             writeln!(
                 preview,

@@ -2,8 +2,10 @@
 
 mod meta;
 pub use meta::{ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script};
+mod refs;
 mod runtime;
-pub use runtime::{EngineHost, RunInput, RunOutput, run_workflow};
+pub use refs::{ScriptRefs, scan_refs};
+pub use runtime::{AgentRequest, EngineHost, RunInput, RunOutput, run_workflow};
 pub use wf_core::RunStatus;
 mod scheduler;
 pub use scheduler::{EventSink, Scheduler};
@@ -19,5 +21,7 @@ mod runtime_tests;
 #[cfg(test)]
 mod scheduler_tests;
 
+#[cfg(test)]
+mod agent_types_tests;
 #[cfg(test)]
 mod reuse_tests;

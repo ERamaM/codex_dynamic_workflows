@@ -127,8 +127,9 @@ pub async fn execute_with_notifier(
     if let Some(concurrency) = config.max_concurrent {
         limits.max_concurrent = concurrency;
     }
-    let mut scheduler =
-        Scheduler::new(backend, limits.clone(), config.budget)?.with_sink(sink.clone());
+    let mut scheduler = Scheduler::new(backend, limits.clone(), config.budget)?
+        .with_sink(sink.clone())
+        .with_agent_types(agent_registry(&dir, &config.cwd)?, script.meta.sandbox);
     if !entries.is_empty() {
         scheduler = scheduler.with_reuse(
             ReusePolicy::from_journal(&entries)?.with_verifier(Arc::new(GitVerifier)),
@@ -217,6 +218,18 @@ pub async fn execute_with_notifier(
 
 // Keep synchronous JS execution off the IPC executor. QuickJS's interrupt handler
 // observes Scheduler::stop from the control thread, including during a busy loop.
+fn agent_registry(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_store::AgentTypes>, String> {
+    let root = dir
+        .path()
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("state root missing")?;
+    Ok(Arc::new(
+        wf_store::AgentTypes::new(root.into(), cwd.into(), crate::embedded::AGENT_TYPES)
+            .with_run(dir.path().into()),
+    ))
+}
+
 fn spawn_vm(
     input: RunInput,
     scheduler: Arc<Scheduler>,

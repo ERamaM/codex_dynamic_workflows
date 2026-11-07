@@ -1,0 +1,214 @@
+//! Scoped role discovery and immutable per-run source snapshots.
+use crate::workflows::{refuse_links, validate_name};
+use sha2::{Digest, Sha256};
+use std::fmt::Write as _;
+use std::{
+    collections::BTreeMap,
+    fs,
+    io::{Read, Write},
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use wf_core::{AgentTypeDef, AgentTypeRegistry};
+
+const MAX_BYTES: usize = 256 * 1024;
+type Builtins = &'static [(&'static str, &'static str)];
+
+#[derive(Debug)]
+pub struct AgentTypes {
+    root: PathBuf,
+    cwd: PathBuf,
+    builtins: Builtins,
+    run: Option<PathBuf>,
+    persist_snapshots: bool,
+    cache: Mutex<BTreeMap<String, AgentTypeDef>>,
+}
+impl AgentTypes {
+    #[must_use]
+    pub fn new(root: PathBuf, cwd: PathBuf, builtins: Builtins) -> Self {
+        Self {
+            root,
+            cwd,
+            builtins,
+            run: None,
+            persist_snapshots: true,
+            cache: Mutex::new(BTreeMap::new()),
+        }
+    }
+    #[must_use]
+    pub fn with_run(mut self, run: PathBuf) -> Self {
+        self.run = Some(run);
+        self
+    }
+    /// Read existing run snapshots during preview, without creating new copies.
+    #[must_use]
+    pub fn preview_snapshots(mut self, run: PathBuf) -> Self {
+        self.run = Some(run);
+        self.persist_snapshots = false;
+        self
+    }
+
+    fn local(&self, name: &str) -> Result<(String, String), String> {
+        refuse_links(&self.cwd).map_err(|e| e.to_string())?;
+        let cwd = self.cwd.canonicalize().map_err(|e| e.to_string())?;
+        let boundary = cwd
+            .ancestors()
+            .find(|dir| dir.join(".git").exists())
+            .unwrap_or(&cwd);
+        for ancestor in cwd.ancestors() {
+            if let Some(path) = candidate(&ancestor.join(".codex-wf/agents"), name)? {
+                return Ok((read(&path)?, format!("proyecto: {}", path.display())));
+            }
+            if ancestor == boundary {
+                break;
+            }
+        }
+        if let Some(path) = candidate(&self.root.join("agents"), name)? {
+            return Ok((read(&path)?, format!("personal: {}", path.display())));
+        }
+        self.builtins
+            .iter()
+            .find(|(key, _)| key.to_lowercase() == name)
+            .map(|(_, text)| ((*text).into(), "incluido".into()))
+            .ok_or_else(|| format!("unknown agent type: {name}"))
+    }
+    fn load(&self, name: &str) -> Result<AgentTypeDef, String> {
+        if let Some(run) = &self.run {
+            let path = run.join("agent-types").join(format!("{name}.toml"));
+            refuse_links(&path).map_err(|e| e.to_string())?;
+            if path.exists() {
+                let origin = path.with_extension("origin");
+                // Fail closed on an interrupted snapshot rather than replacing its version.
+                let source = read(&origin)?;
+                return parse(name, &read(&path)?, source);
+            }
+            let (text, source) = self.local(name)?;
+            let definition = parse(name, &text, source.clone())?;
+            if !self.persist_snapshots {
+                return Ok(definition);
+            }
+            let parent = path.parent().ok_or("snapshot parent missing")?;
+            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
+            refuse_links(&path).map_err(|e| e.to_string())?;
+            persist(&path.with_extension("origin"), source.as_bytes())?;
+            persist(&path, text.as_bytes())?;
+            Ok(definition)
+        } else {
+            let (text, source) = self.local(name)?;
+            parse(name, &text, source)
+        }
+    }
+}
+impl AgentTypeRegistry for AgentTypes {
+    fn resolve(&self, name: &str) -> Result<AgentTypeDef, String> {
+        validate_name(name).map_err(|e| e.to_string())?;
+        let name = name.to_lowercase();
+        let mut cache = self
+            .cache
+            .lock()
+            .map_err(|_| "agent type cache lock poisoned")?;
+        if let Some(def) = cache.get(&name) {
+            return Ok(def.clone());
+        }
+        let def = self.load(&name)?;
+        cache.insert(name, def.clone());
+        Ok(def)
+    }
+}
+fn candidate(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
+    refuse_links(dir).map_err(|e| e.to_string())?;
+    let entries = match fs::read_dir(dir) {
+        Ok(entries) => entries,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(e) => return Err(e.to_string()),
+    };
+    let mut found = None;
+    for entry in entries {
+        let entry = entry.map_err(|e| e.to_string())?;
+        let path = entry.path();
+        if path
+            .extension()
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("toml"))
+            && path
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .is_some_and(|s| s.to_lowercase() == name)
+        {
+            refuse_links(&path).map_err(|e| e.to_string())?;
+            if !entry.file_type().map_err(|e| e.to_string())?.is_file() {
+                return Err("agent type must be a regular file".into());
+            }
+            if found.is_some() {
+                return Err(format!("ambiguous agent type: {name}"));
+            }
+            found = Some(path);
+        }
+    }
+    Ok(found)
+}
+fn read(path: &Path) -> Result<String, String> {
+    refuse_links(path).map_err(|e| e.to_string())?;
+    let file = fs::File::open(path).map_err(|e| e.to_string())?;
+    let mut bytes = vec![];
+    file.take((MAX_BYTES + 1) as u64)
+        .read_to_end(&mut bytes)
+        .map_err(|e| e.to_string())?;
+    if bytes.len() > MAX_BYTES {
+        return Err("agent type exceeds 256 KiB".into());
+    }
+    String::from_utf8(bytes).map_err(|e| e.to_string())
+}
+fn persist(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    refuse_links(path).map_err(|e| e.to_string())?;
+    let mut temp = tempfile::NamedTempFile::new_in(path.parent().ok_or("snapshot parent missing")?)
+        .map_err(|e| e.to_string())?;
+    temp.write_all(bytes).map_err(|e| e.to_string())?;
+    temp.as_file().sync_all().map_err(|e| e.to_string())?;
+    temp.persist_noclobber(path).map_err(|e| e.to_string())?;
+    Ok(())
+}
+fn parse(name: &str, text: &str, source: String) -> Result<AgentTypeDef, String> {
+    if text.len() > MAX_BYTES {
+        return Err("agent type exceeds 256 KiB".into());
+    }
+    let doc = text
+        .parse::<toml_edit::DocumentMut>()
+        .map_err(|e| e.to_string())?;
+    for (key, _) in doc.iter() {
+        if !matches!(
+            key,
+            "description" | "instructions" | "model" | "effort" | "sandbox"
+        ) {
+            return Err(format!("unknown agent type field: {key}"));
+        }
+    }
+    let string = |key: &str| -> Result<Option<String>, String> {
+        doc.get(key)
+            .map(|value| {
+                value
+                    .as_str()
+                    .map(str::to_owned)
+                    .ok_or_else(|| format!("agent type {key} must be a string"))
+            })
+            .transpose()
+    };
+    let sandbox = string("sandbox")?
+        .map(|s| serde_json::from_value(serde_json::Value::String(s)).map_err(|e| e.to_string()))
+        .transpose()?;
+    Ok(AgentTypeDef {
+        name: name.into(),
+        description: string("description")?.ok_or("agent type description missing")?,
+        instructions: string("instructions")?.ok_or("agent type instructions missing")?,
+        model: string("model")?,
+        effort: string("effort")?,
+        sandbox,
+        source,
+        digest: Sha256::digest(text.as_bytes()).iter().fold(
+            String::with_capacity(64),
+            |mut output, byte| {
+                let _ = write!(output, "{byte:02x}");
+                output
+            },
+        ),
+    })
+}

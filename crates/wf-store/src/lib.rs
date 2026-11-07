@@ -1,5 +1,6 @@
 //! Durable per-run data and ownership; no processes or network.
 
+mod agent_types;
 mod error;
 mod events;
 mod journal;
@@ -7,6 +8,9 @@ mod lock;
 mod paths;
 mod sink;
 mod workflows;
+pub use agent_types::AgentTypes;
+#[cfg(test)]
+mod agent_types_tests;
 pub use error::StoreError;
 pub use events::{append_event, read_events};
 pub use journal::{Journal, JournalEntry, StoredOutcome, read_journal};

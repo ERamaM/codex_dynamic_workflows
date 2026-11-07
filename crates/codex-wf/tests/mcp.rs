@@ -293,7 +293,7 @@ fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path(
         RunEvent::AgentStarted {
             id: "agent-1".into(),
             key: wf_core::agent_key(&AgentSpec::new("test"), 1),
-            spec: AgentSpec::new("test"),
+            spec: Box::new(AgentSpec::new("test")),
             attempt: 1,
             defaults: None,
         },

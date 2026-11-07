@@ -220,6 +220,20 @@ exit0. La aceptación visual/nativa y Linux continúan pendientes al cierre.
 
 ## Tarea 6: `agentType`
 
+**Implementada y comprobada en Windows (2026-11-07).** Registro proyecto más
+cercano/personal/incluidos, nombres sin rutas y sin distinguir mayúsculas,
+rechazo de campos desconocidos y sandbox no admitido; límite256KiB.
+Primera resolución guarda TOML y origen en agent-types; preview no crea copias.
+Reanudación usa la copia, probado también pasando por el runner y el journal.
+Modelo/esfuerzo y sandbox respetan precedencia y ambos techos; resolvedType
+desde JavaScript se rechaza antes de deserializar. Instrucciones por stdin,
+cuatro roles originales embebidos y origen visible/advertido en preview y TUI.
+Clave antigua fijada antes del cambio: 28a15e53586c75caf694c4c5d9f333a9f790c4c6f1bdd1a5aeba3cf035eda7ed.
+RED de registro/API, stdin y preview observado; `cargo xtask check` y tests
+workspace pasan (exit0). Prueba de enlaces POSIX y gates Linux al cierre.
+Se añadió oxc_ast_visit0.157 para el recorrido AST, descargado con escalación
+tras fallo de red del sandbox. Sin llamadas a modelos ni configuración real.
+
 **Archivos:** crea `crates/wf-store/src/agent_types.rs`, `assets/agents/{general-purpose,explore,plan,code-reviewer}.toml` y `crates/wf-engine/src/refs.rs`; modifica `crates/wf-core/src/types.rs`, `crates/wf-core/src/key.rs`, `crates/wf-engine/src/runtime.rs`, `crates/wf-engine/src/scheduler.rs`, `crates/wf-codex/src/command.rs`, `crates/codex-wf/src/embedded.rs`, `crates/codex-wf/src/mcp/preview.rs`, `crates/codex-wf/src/commands/run.rs` y `crates/wf-tui/src/views/detail.rs`.
 
 **Formato** de `<nombre>.toml`; campos desconocidos, como `tools`, son un error con mensaje claro:

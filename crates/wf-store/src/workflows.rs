@@ -25,7 +25,7 @@ pub struct Workflows {
     root: PathBuf,
 }
 
-fn validate_name(name: &str) -> Result<(), StoreError> {
+pub(crate) fn validate_name(name: &str) -> Result<(), StoreError> {
     let upper = name.to_ascii_uppercase();
     let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
         || (1..=9).any(|i| upper == format!("COM{i}") || upper == format!("LPT{i}"));
@@ -41,7 +41,7 @@ fn validate_name(name: &str) -> Result<(), StoreError> {
     }
     Ok(())
 }
-fn refuse_links(path: &Path) -> Result<(), StoreError> {
+pub(crate) fn refuse_links(path: &Path) -> Result<(), StoreError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) => {

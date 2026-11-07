@@ -56,6 +56,17 @@ pub fn run_id(dir: &RunDir) -> Result<String, String> {
 /// # Errors
 /// Reports saved metadata/configuration errors.
 pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
+    preview_inner(dir, resume, resume.then_some(dir))
+}
+/// # Errors
+/// Reports candidate input errors; existing role snapshots are only read.
+pub fn preview_with_type_snapshots(
+    dir: &RunDir,
+    original: Option<&RunDir>,
+) -> Result<String, String> {
+    preview_inner(dir, false, original)
+}
+fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Result<String, String> {
     let meta: wf_engine::WorkflowMeta = crate::runner::read_json(&dir.path().join("meta.json"))?;
     let cfg = RunConfig::load(dir)?;
     let mut text = format!(
@@ -77,6 +88,7 @@ pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
             .join(", ")
     );
     writeln!(text, "Args (JSON): {}", cfg.args).map_err(|e| e.to_string())?;
+    text.push_str(&reference_preview(dir, &cfg, original)?);
     if cfg.budget.is_some() {
         text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");
     }
@@ -93,6 +105,51 @@ pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
         if let Some(warning) = super::resume_warning(dir)? {
             writeln!(text, "WARNING: {warning}").map_err(|e| e.to_string())?;
         }
+    }
+    Ok(text)
+}
+fn reference_preview(
+    dir: &RunDir,
+    cfg: &RunConfig,
+    original: Option<&RunDir>,
+) -> Result<String, String> {
+    use wf_core::AgentTypeRegistry;
+    let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
+    let refs = wf_engine::scan_refs(&source);
+    let root = dir
+        .path()
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("state root missing")?;
+    let mut registry =
+        wf_store::AgentTypes::new(root.into(), cfg.cwd.clone(), crate::embedded::AGENT_TYPES);
+    let mut text = String::new();
+    if let Some(original) = original {
+        registry = registry.preview_snapshots(original.path().into());
+        text.push_str(
+            "Reanudación: los tipos ya usados conservan la copia guardada en la ejecución.\n",
+        );
+    }
+    for name in refs.agent_types {
+        match registry.resolve(&name) {
+            Ok(def) => {
+                writeln!(text, "Tipos: {} ({})", def.name, def.source)
+                    .map_err(|e| e.to_string())?;
+                if def.source != "incluido"
+                    && crate::embedded::AGENT_TYPES
+                        .iter()
+                        .any(|(builtin, _)| builtin.eq_ignore_ascii_case(&name))
+                {
+                    writeln!(text,"WARNING: {} reemplaza al incluido; origen real: {}; sandbox del tipo: {:?}",def.name,def.source,def.sandbox).map_err(|e|e.to_string())?;
+                }
+            }
+            Err(error) => {
+                writeln!(text, "WARNING: tipo {name}: {error}").map_err(|e| e.to_string())?;
+            }
+        }
+    }
+    if refs.dynamic {
+        text.push_str("WARNING: referencias dinámicas; se resuelven en ejecución, siempre bajo el techo de sandbox\n");
     }
     Ok(text)
 }

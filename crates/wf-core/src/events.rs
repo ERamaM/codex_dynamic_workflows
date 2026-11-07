@@ -35,7 +35,9 @@ pub enum RunEvent {
     AgentStarted {
         id: String,
         key: AgentKey,
-        spec: AgentSpec,
+        // Indirection bounds the event enum as role instructions add metadata;
+        // serde preserves the previous JSON object representation.
+        spec: Box<AgentSpec>,
         attempt: u32,
         #[serde(default, skip_serializing_if = "Option::is_none")]
         defaults: Option<crate::ModelDefaults>,

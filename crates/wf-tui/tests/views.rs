@@ -23,7 +23,7 @@ fn fixture() -> Vec<RunModel> {
         model.apply(&RunEvent::AgentStarted {
             id: id.clone(),
             key: AgentKey(id.clone()),
-            spec,
+            spec: Box::new(spec),
             attempt: 1,
             defaults: None,
         });
@@ -383,6 +383,41 @@ fn old_run_without_activity_renders() {
     );
     assert!(text.contains("Sin actividad registrada"));
     assert!(text.contains("agents/agent-1.jsonl"));
+}
+
+#[test]
+fn detail_shows_type_origin_and_only_expands_instructions() {
+    let mut models = fixture();
+    models[0]
+        .agents
+        .get_mut("agent-1")
+        .unwrap()
+        .spec
+        .resolved_type = Some(wf_core::ResolvedAgentType {
+        name: "explore".into(),
+        source: "proyecto: role.toml".into(),
+        instructions: "ROLE_INSTRUCTIONS\u{1b}[2J".into(),
+        digest: "digest".into(),
+    });
+    let view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    let text = draw(&models, &view, 120, 35, false);
+    assert!(text.contains("Tipo: explore · origen: proyecto: role.toml"));
+    assert!(!text.contains("ROLE_INSTRUCTIONS"));
+    let mut state = RenderState::new(&models, &view);
+    state.expanded = true;
+    let mut terminal = Terminal::new(TestBackend::new(120, 35)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let expanded = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(expanded.contains("ROLE_INSTRUCTIONS"));
+    assert!(!expanded.chars().any(char::is_control));
 }
 #[test]
 fn does_not_panic_at_20x5_or_resize() {

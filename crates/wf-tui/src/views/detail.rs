@@ -53,29 +53,22 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
             .lines()
             .map(|s| Line::raw(s.to_owned())),
     );
-    lines.extend(activity_lines(agent, expanded));
-    let count = agent.tools.len();
-    lines.push(Line::raw(if count <= 10 {
-        format!("Herramientas ({count})")
-    } else {
-        format!("Herramientas (últimas 10 de {count})")
-    }));
-    for call in agent.tools.iter().rev().take(10).rev() {
-        lines.push(Line::raw(theme::tool_line(
-            &call.name,
-            call.status,
-            call.detail.as_ref(),
-        )));
-        if expanded
-            && let Some(output) = call
-                .detail
-                .as_ref()
-                .and_then(|detail| detail.output_tail.as_deref())
-        {
-            lines.push(Line::raw("Salida (cola):"));
-            lines.extend(theme::safe(output).lines().map(|s| Line::raw(s.to_owned())));
+    if let Some(role) = &agent.spec.resolved_type {
+        lines.push(Line::raw(theme::line(&format!(
+            "Tipo: {} · origen: {}",
+            role.name, role.source
+        ))));
+        if expanded && !role.instructions.is_empty() {
+            lines.push(Line::raw("Instrucciones del tipo"));
+            lines.extend(
+                theme::safe(&role.instructions)
+                    .lines()
+                    .map(|s| Line::raw(s.to_owned())),
+            );
         }
     }
+    lines.extend(activity_lines(agent, expanded));
+    lines.extend(tool_lines(agent, expanded));
     lines.push(Line::raw("Resultado"));
     let result = match &agent.outcome {
         Some(AgentOutcome::Completed { text, value, .. }) => value.as_ref().map_or_else(
@@ -108,6 +101,32 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     }
     for message in &agent.diagnostics {
         lines.push(Line::raw(theme::line(message)));
+    }
+    lines
+}
+fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
+    let mut lines = vec![];
+    let count = agent.tools.len();
+    lines.push(Line::raw(if count <= 10 {
+        format!("Herramientas ({count})")
+    } else {
+        format!("Herramientas (últimas 10 de {count})")
+    }));
+    for call in agent.tools.iter().rev().take(10).rev() {
+        lines.push(Line::raw(theme::tool_line(
+            &call.name,
+            call.status,
+            call.detail.as_ref(),
+        )));
+        if expanded
+            && let Some(output) = call
+                .detail
+                .as_ref()
+                .and_then(|detail| detail.output_tail.as_deref())
+        {
+            lines.push(Line::raw("Salida (cola):"));
+            lines.extend(theme::safe(output).lines().map(|s| Line::raw(s.to_owned())));
+        }
     }
     lines
 }
