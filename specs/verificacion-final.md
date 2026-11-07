@@ -974,3 +974,20 @@ explicito. Runner nativo 13/13 y CI completo posterior 223 tests verdes.
 documentacion y deny completos, .test-homes/m7-t2-windows-ci-final-native.log.
 Antes, sandbox paso tests/docs pero deny no pudo tomar advisory-dbs/db.lock;
 se repitio con escalacion, sin cambiar politicas. No se repitieron modelos.
+
+
+## M7 T3: comando smoke implementado
+
+`cargo xtask smoke --package ZIP --codex NATIVE --auth-file SOURCE --root NEW`
+requiere CODEX_WF_E2E=1 para el unico agente real read-only, salida {ok:true}
+validada por schema. Primero verifica todos los hashes del ZIP. Crea homes
+y PATH aislados (Windows: sistema + Codex; Linux: enlaces solo sh/bash/
+dirname/uname/chmod), permisos privados verificados antes de copiar auth.
+Usa wrappers empaquetados, doctor, QuickJS sin cuota, agente y self-uninstall
+--purge; continua comprobaciones independientes si falla un caso. Informe
+con commit/hash, cada resultado y comprobacion de auth retirado por guard.
+
+Tests nuevos: rojo real por modulo ausente; archivo invalido no crea home,
+PATH con python.exe se rechaza. Dos verdes, check y workspace completos
+Windows exit 0. Falta ejecutar smoke real sobre paquete actualizado; esta
+seccion no afirma que el agente, instalador ni smoke hayan pasado aun.

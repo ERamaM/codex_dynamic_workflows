@@ -81,6 +81,16 @@ codex-wf-<versión>/
 
 ## Tarea 3: Prueba de instalación limpia
 
+Implementado `cargo xtask smoke --package <zip> --codex <binario-nativo>`.
+`CODEX_WF_E2E=1` y `--auth-file` habilitan el unico agente real del gate;
+`--root` debe ser un directorio nuevo. Rechaza ZIP no verificado antes de
+crear homes. PATH sin herramientas de desarrollo, ACL/0700 privados, env
+separado, wrappers reales, doctor, QuickJS, agente con esquema y uninstall
+--purge. Informe JSON por comprobacion, hash/commit y retirada del auth
+incluso ante fallo. Los tests normales no lanzan Codex ni modelos.
+TDD: modulo ausente rojo; dos pruebas verdes de archivo invalido/PATH.
+Check/workspace Windows pasan. Smoke real tras regenerar ZIP limpio.
+
 Prueba el zip real en un entorno sin herramientas de desarrollo, en PowerShell y en WSL:
 
 - `PATH` reducido a sistema más Codex; sin `cargo`, `node`, `python`, `gcc`.

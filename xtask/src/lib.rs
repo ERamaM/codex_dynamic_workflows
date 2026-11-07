@@ -2,3 +2,4 @@
 pub mod archive;
 pub(crate) mod inspect;
 pub mod package;
+pub mod smoke;

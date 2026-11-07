@@ -16,6 +16,7 @@ enum Task {
     Check,
     Ci,
     Package(xtask::package::PackageOptions),
+    Smoke(xtask::smoke::SmokeOptions),
 }
 use std::path::Path;
 use std::process::{Command, ExitCode};
@@ -116,6 +117,15 @@ fn main() -> ExitCode {
     let passed = match task {
         Task::Check => run_all(CHECK),
         Task::Ci => run_all(CHECK) && run_all(CI_EXTRA),
+        Task::Smoke(options) => {
+            match workspace_root().and_then(|root| xtask::smoke::run(&root, &options)) {
+                Ok(_) => return ExitCode::SUCCESS,
+                Err(error) => {
+                    eprintln!("{error}");
+                    return ExitCode::FAILURE;
+                }
+            }
+        }
         Task::Package(options) => {
             let result = workspace_root().and_then(|root| xtask::package::run(&root, &options));
             match result {
