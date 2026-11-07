@@ -55,11 +55,25 @@ const CI_EXTRA: &[(&str, &[&str])] = &[
     ("cargo", &["deny", "--locked", "check"]),
 ];
 
+// Cargo test may rebuild this binary through integration-test feature unification.
+// Windows locks a running executable, so test binaries use the explicit native
+// target directory while the orchestration binary remains in target/debug.
+fn command_args(args: &[&str], windows: bool) -> Vec<String> {
+    let mut result: Vec<_> = args.iter().map(|arg| (*arg).to_string()).collect();
+    if windows && args.first() == Some(&"test") {
+        result.extend([
+            "--target".into(),
+            format!("{}-pc-windows-msvc", std::env::consts::ARCH),
+        ]);
+    }
+    result
+}
 fn run(program: &str, args: &[&str]) -> bool {
+    let args = command_args(args, cfg!(windows));
     println!("\n==> {program} {}", args.join(" "));
     let mut command = Command::new(program);
-    command.args(args);
-    if args.first() == Some(&"doc") {
+    command.args(&args);
+    if args.first().is_some_and(|arg| arg == "doc") {
         command.env("RUSTDOCFLAGS", "-D warnings");
     }
     match command.status() {
@@ -135,9 +149,21 @@ fn workspace_root() -> Result<std::path::PathBuf, String> {
 
 #[cfg(test)]
 mod tests {
-    use super::target_dir_is_synced;
+    use super::{command_args, target_dir_is_synced};
     use std::path::Path;
 
+    #[test]
+    fn ci_tests_do_not_replace_the_running_windows_xtask() {
+        let args = command_args(&["test", "--workspace"], true);
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "--target" && pair[1].ends_with("-pc-windows-msvc"))
+        );
+        assert_eq!(
+            command_args(&["test", "--workspace"], false),
+            ["test", "--workspace"]
+        );
+    }
     #[test]
     fn default_target_inside_onedrive_is_flagged() {
         let repo = Path::new("C:/Users/me/OneDrive/Desktop/repo");

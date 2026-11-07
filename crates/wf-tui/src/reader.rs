@@ -37,6 +37,8 @@ impl EventReader {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
             Err(error) => return Err(io_error(error)),
         };
+        // Coordinate with the writer: mandatory Windows byte locks also cover reads.
+        file.lock_shared().map_err(io_error)?;
         if file.metadata().map_err(io_error)?.len() < self.offset {
             return Err(StoreError::Corrupt {
                 line: self.line + 1,

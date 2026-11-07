@@ -193,3 +193,33 @@ fn reader_does_not_silently_skip_corrupt_or_truncated_logs() {
     fs::write(&path, b"").unwrap();
     assert!(reader.poll().is_err());
 }
+
+#[test]
+fn panel_reader_waits_for_an_in_progress_append() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .unwrap();
+    file.lock().unwrap();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || sender.send(EventReader::open(path).poll()).unwrap());
+    assert!(
+        receiver
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
+    file.unlock().unwrap();
+    assert_eq!(
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap(),
+        vec![]
+    );
+    thread.join().unwrap();
+}

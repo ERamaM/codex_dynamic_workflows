@@ -932,3 +932,45 @@ TDD: APIs ausentes en rojo, tres tests de paquete verdes. Comando real
 se actualizo a zip 9.4.1, politica completa exit 0 sin excepciones
 (.test-homes/m7-package-deny-9.log). Aun no se afirma build release/zip:
 se ejecutan despues de este commit para cumplir la guarda de fuente limpia.
+
+
+### M7 T2: generacion real completada
+
+`cargo xtask package` Windows y, por separado, el mismo comando en la copia
+nativa WSL: exit 0. ZIP `$env:CODEX_WF_REPO\dist\codex-wf-0.1.0.zip`,
+source ac40003b3673c47cef369854d41b51b33705e628,
+SHA256 50f6e9fe5982fa72d4e751bf8c93126d950c782ce511295f58fc9c2c30daec66.
+La copia Linux en ~/code/dynamic_workflow/dist tiene el mismo hash.
+Ambos releases ejecutaron --version; dumpbin solo DLL del sistema, ldd confirma
+musl estatico. La primera fase WSL fallo por self-replace ausente de su cache;
+`cargo fetch --locked` nativo con escalacion resolvio el requisito y el
+empaquetado repetido paso. No hay dependencias de desarrollo en el zip.
+
+CI reprodujo un fallo de producto en Windows: cargo test intenta reemplazar
+el xtask.exe que esta ejecutando ci (acceso denegado tambien con escalacion).
+Se corrige usando --target nativo explicito para los tests Windows: otro
+directorio de salida, misma toolchain/lints/tests. Test de argumentos rojo
+por funcion ausente, despues verde; check y workspace test exit 0. La
+atribucion inicial a permisos del sandbox queda descartada por la repeticion.
+
+
+CI con salida aislada reprodujo despues `run_returns_run_id_while_runner_continues`:
+status paso indebidamente de stopped a interrupted. Causa: status leia running
+antes de adquirir el lease; el runner terminaba y status sobrescribia el estado
+final con su lectura vieja. Ahora relee bajo el lease y conserva estados
+terminales. Regresion adicional lease_recovery_preserves_a_terminal_state_written_after_initial_read
+verde y check/workspace test completos exit 0. El ZIP ac40003 es anterior a
+esta correccion; se regenerara antes del smoke final.
+
+
+Lectores de eventos: CI reprodujo Windows ERROR_LOCK_VIOLATION al leer durante
+append_event. Dos regresiones nuevas (store y panel) rojas mientras un escritor
+retiene el lock; ahora ambos lectores toman lock compartido y esperan snapshot
+coherente. Check/workspace verdes. La prueba CLI capturada tuvo un exit temprano
+sin log conservado; se anadio diagnostico de runner.log y CODEX_HOME temporal
+explicito. Runner nativo 13/13 y CI completo posterior 223 tests verdes.
+
+`cargo xtask ci` Windows final de esta correccion: exit 0, 223 tests,
+documentacion y deny completos, .test-homes/m7-t2-windows-ci-final-native.log.
+Antes, sandbox paso tests/docs pero deny no pudo tomar advisory-dbs/db.lock;
+se repitio con escalacion, sin cambiar politicas. No se repitieron modelos.

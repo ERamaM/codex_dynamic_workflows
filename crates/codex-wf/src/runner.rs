@@ -84,10 +84,9 @@ pub fn status(dir: &RunDir) -> Result<RunnerState, String> {
     if matches!(state.status.as_str(), "running" | "paused") {
         match RunLock::acquire(dir) {
             Ok(_lease) => {
-                state.status = "interrupted".into();
-                state.pid = None;
-                state.endpoint = None;
-                state.save(dir)?;
+                // The runner can finish between our first read and acquiring its
+                // lease. Re-read under the lease before classifying it as dead.
+                state = recover_unleased(dir)?;
             }
             Err(wf_store::StoreError::AlreadyRunning(_)) => {}
             Err(error) => return Err(error.to_string()),
@@ -242,4 +241,43 @@ fn spawn_vm(
         })
         .map_err(|error| format!("cannot start workflow worker: {error}"))?;
     Ok(receiver)
+}
+
+fn recover_unleased(dir: &RunDir) -> Result<RunnerState, String> {
+    let mut state: RunnerState = read_json(&dir.state_path())?;
+    if matches!(state.status.as_str(), "running" | "paused") {
+        state.status = "interrupted".into();
+        state.pid = None;
+        state.endpoint = None;
+        state.save(dir)?;
+    }
+    Ok(state)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // Disposable state/lease fixtures and test assertions only.
+mod recovery_tests {
+    #[test]
+    fn lease_recovery_preserves_a_terminal_state_written_after_initial_read() {
+        let root = tempfile::tempdir().unwrap();
+        let config = super::RunConfig::new(root.path().into(), serde_json::Value::Null, None);
+        let dir = crate::commands::prepare_run(
+            root.path(),
+            "export const meta={name:'race',description:'state race'}; return 1;",
+            &config,
+        )
+        .unwrap();
+        let mut previous: super::RunnerState = super::read_json(&dir.state_path()).unwrap();
+        previous.status = "running".into();
+        previous.save(&dir).unwrap();
+        let lease = wf_store::RunLock::acquire(&dir).unwrap();
+        let mut final_state = previous.clone();
+        final_state.status = "stopped".into();
+        final_state.pid = None;
+        final_state.endpoint = None;
+        final_state.save(&dir).unwrap();
+        drop(lease);
+        let _lease = wf_store::RunLock::acquire(&dir).unwrap();
+        assert_eq!(super::recover_unleased(&dir).unwrap().status, "stopped");
+    }
 }

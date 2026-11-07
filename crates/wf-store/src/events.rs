@@ -60,10 +60,16 @@ pub fn append_event(dir: &RunDir, event: &RunEvent) -> Result<(), StoreError> {
 /// Returns an error for corruption in complete lines or filesystem failures.
 pub fn read_events(dir: &RunDir) -> Result<Vec<RunEvent>, StoreError> {
     let path = dir.events_path();
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
+    let mut file = match fs::File::open(&path) {
+        Ok(file) => file,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(vec![]),
         Err(error) => return Err(io_error(&path, error)),
     };
+    // Windows byte-range locks are mandatory even for readers. Take a shared
+    // lock for a coherent snapshot instead of racing the append's exclusive lock.
+    file.lock_shared().map_err(|error| io_error(&path, error))?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes)
+        .map_err(|error| io_error(&path, error))?;
     decode_lines(&bytes).map(|(events, _)| events)
 }

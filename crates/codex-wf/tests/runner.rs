@@ -158,6 +158,7 @@ async fn captured_cli_returns_before_background_agent_finishes() {
         .arg("--cwd")
         .arg(root.path())
         .env("CODEX_WF_HOME", &state_root)
+        .env("CODEX_HOME", root.path().join("codex-home"))
         .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_wf-runner-test"));
     let mut task = tokio::task::spawn_blocking(move || command.output().unwrap());
     let result = tokio::time::timeout(NATIVE_STARTUP_TIMEOUT, &mut task).await;
@@ -171,6 +172,17 @@ async fn captured_cli_returns_before_background_agent_finishes() {
         return;
     }
     let output = result.unwrap().unwrap();
+    if !output.status.success() {
+        for run in std::fs::read_dir(state_root.join("runs"))
+            .unwrap()
+            .flatten()
+        {
+            eprintln!(
+                "runner diagnostic: {}",
+                std::fs::read_to_string(run.path().join("runner.log")).unwrap_or_default()
+            );
+        }
+    }
     assert!(
         output.status.success(),
         "{}",

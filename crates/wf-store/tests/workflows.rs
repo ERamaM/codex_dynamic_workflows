@@ -105,3 +105,34 @@ fn save_refuses_symlink_target() {
     );
     assert!(!outside.path().join("workflows").exists());
 }
+
+#[test]
+fn event_replay_waits_for_an_in_progress_append() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "locked-read").unwrap();
+    let file = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(dir.events_path())
+        .unwrap();
+    file.lock().unwrap();
+    let reader = dir.clone();
+    let (sender, receiver) = std::sync::mpsc::channel();
+    let thread = std::thread::spawn(move || sender.send(wf_store::read_events(&reader)).unwrap());
+    assert!(
+        receiver
+            .recv_timeout(std::time::Duration::from_millis(100))
+            .is_err()
+    );
+    file.unlock().unwrap();
+    assert_eq!(
+        receiver
+            .recv_timeout(std::time::Duration::from_secs(5))
+            .unwrap()
+            .unwrap(),
+        vec![]
+    );
+    thread.join().unwrap();
+}
