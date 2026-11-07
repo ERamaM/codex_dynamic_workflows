@@ -991,3 +991,26 @@ Tests nuevos: rojo real por modulo ausente; archivo invalido no crea home,
 PATH con python.exe se rechaza. Dos verdes, check y workspace completos
 Windows exit 0. Falta ejecutar smoke real sobre paquete actualizado; esta
 seccion no afirma que el agente, instalador ni smoke hayan pasado aun.
+
+
+### Primer smoke real M7 y correccion del harness
+
+Paquete de 4ec1db0f2cbae67d4389cd46aeb85b38eff53502, SHA256
+ba4023447812369b616c62dc0f7535e97b1e533796bbb88a46ad7bc50da9c5b6.
+CI Windows .test-homes/m7-t3-windows-ci.log: exit0, 225 tests, docs y deny.
+Windows smoke fallo antes de inferencia: cmd.exe construido como
+System32/cmd.exe interpreta mal su argv[0]; stderr "No se puede crear el
+directorio o archivo". Un fixture real CMD sin Codex/auth/modelos reproduce
+el fallo con PATH reducido y streams de archivo. join por componentes nativos
+corrige la prueba (verde). Probe de wrapper sin gate reprodujo el mismo error;
+no consumio modelos. Se aislaron causas con wrappers privados, nunca config real.
+
+Linux smoke: static/ldd, PATH reducido, install.sh (sin bit de ejecucion),
+doctor, QuickJS answer42 y uninstall/purge pasan. El agente devuelve null;
+el informe anterior no preservaba su motivo antes del purge. No se atribuye
+ese intento a login sin el diagnostico. Se conserva ahora solo id/reason/
+retryable de agent_finished fallido (regresion roja por API ausente, luego
+verde; excluye razonamiento/campos extra). Se repetira ese caso fallido con
+informe mejorado. Auth temporal retirado en ambos intentos, informes privados
+m7-smoke-windows-final/report.json y m7-smoke-linux-report.json.
+Check y workspace completos de estas correcciones: exit0.

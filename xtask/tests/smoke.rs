@@ -28,3 +28,15 @@ fn smoke_reduced_path_detects_development_tools() {
     std::fs::write(temp.path().join("python.exe"), b"tool fixture").unwrap();
     assert!(verify_path(&env).unwrap_err().contains("python"));
 }
+
+#[test]
+fn smoke_preserves_failure_cause_without_reasoning_or_extra_fields() {
+    let events = concat!(
+        "{\"type\":\"agent_update\",\"text\":\"PRIVATE_REASONING\"}\n",
+        "{\"type\":\"agent_finished\",\"id\":\"agent-1\",\"outcome\":{\"type\":\"failed\",\"reason\":\"refresh denied\",\"retryable\":false,\"extra\":\"PRIVATE_DATA\"}}\n"
+    );
+    assert_eq!(
+        xtask::smoke::failure_summaries(events).unwrap(),
+        vec![serde_json::json!({"id":"agent-1","reason":"refresh denied","retryable":false})]
+    );
+}

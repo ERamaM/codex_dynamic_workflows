@@ -108,16 +108,25 @@ impl Smoke {
             }
             std::thread::sleep(Duration::from_millis(50));
         }
-        let value: Value = serde_json::from_slice(&fs::read(result).map_err(|e| e.to_string())?)
+        let value: Value = serde_json::from_slice(&fs::read(&result).map_err(|e| e.to_string())?)
             .map_err(|e| e.to_string())?;
         fs::write(
             self.root.join(format!("{label}-result.json")),
             serde_json::to_vec_pretty(&value).map_err(|e| e.to_string())?,
         )
         .map_err(|e| e.to_string())?;
+        let failures = failure_summaries(
+            &fs::read_to_string(result.with_file_name("events.jsonl"))
+                .map_err(|e| e.to_string())?,
+        )?;
+        fs::write(
+            self.root.join(format!("{label}-failures.json")),
+            serde_json::to_vec_pretty(&failures).map_err(|e| e.to_string())?,
+        )
+        .map_err(|e| e.to_string())?;
         if value["status"]["type"] != "completed" || &value["result"] != expected {
             return Err(format!(
-                "{label}: workflow failed or result differs; see private result"
+                "{label}: workflow failed or result differs: {failures:?}; see private result"
             ));
         }
         Ok(json!({"id":id,"status":"passed"}))
@@ -317,4 +326,55 @@ fn extract(root: &Path, package: &archive::VerifiedPackage) -> Result<PathBuf, S
         fs::write(&path, bytes).map_err(|e| e.to_string())?;
     }
     Ok(extracted)
+}
+
+#[cfg(all(test, windows))]
+#[allow(clippy::unwrap_used)] // Native shell fixture only; no Codex, auth, or models.
+mod shell_tests {
+    #[test]
+    fn cmd_wrapper_runs_with_isolated_environment_and_file_streams() {
+        let root = tempfile::Builder::new()
+            .prefix("wf smoke ")
+            .tempdir()
+            .unwrap();
+        super::environment::private(root.path()).unwrap();
+        let env =
+            super::environment::isolated(root.path(), &std::env::current_exe().unwrap()).unwrap();
+        let cwd = root.path().join("package with spaces");
+        std::fs::create_dir(&cwd).unwrap();
+        std::fs::write(
+            cwd.join("install.cmd"),
+            b"@echo off\r\necho SMOKE_CMD_READY\r\n",
+        )
+        .unwrap();
+        let smoke = super::Smoke {
+            root: root.path().into(),
+            auth: root.path().join("no-auth"),
+            env,
+        };
+        let mut command = smoke.command(&super::environment::system_shell().unwrap());
+        command.current_dir(&cwd).args(["/d", "/c", "install.cmd"]);
+        let result = smoke.run(command, "wrapper");
+        assert!(
+            result.is_ok(),
+            "{:?}; stderr={}",
+            result,
+            std::fs::read_to_string(root.path().join("wrapper.stderr")).unwrap()
+        );
+        assert!(result.unwrap().contains("SMOKE_CMD_READY"));
+    }
+}
+
+/// Return only normalized terminal failure fields, never streamed reasoning.
+/// # Errors
+/// Rejects invalid event records rather than hiding a corrupt diagnostic log.
+pub fn failure_summaries(events: &str) -> Result<Vec<Value>, String> {
+    let mut failures = Vec::new();
+    for line in events.lines() {
+        let value: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if value["type"] == "agent_finished" && value["outcome"]["type"] == "failed" {
+            failures.push(json!({"id":value["id"],"reason":value["outcome"]["reason"],"retryable":value["outcome"]["retryable"]}));
+        }
+    }
+    Ok(failures)
 }

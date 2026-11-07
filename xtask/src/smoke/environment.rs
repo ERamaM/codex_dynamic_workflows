@@ -22,7 +22,7 @@ pub fn verify(env: &BTreeMap<OsString, OsString>) -> Result<(), String> {
 }
 pub(super) fn system_shell() -> Result<PathBuf, String> {
     let root = std::env::var_os("SystemRoot").ok_or("SystemRoot required")?;
-    Ok(PathBuf::from(root).join("System32/cmd.exe"))
+    Ok(PathBuf::from(root).join("System32").join("cmd.exe"))
 }
 pub(super) fn isolated(root: &Path, codex: &Path) -> Result<BTreeMap<OsString, OsString>, String> {
     let mut env = BTreeMap::new();
