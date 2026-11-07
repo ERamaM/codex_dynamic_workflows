@@ -59,6 +59,18 @@ pub fn wrap_scheduled_prompt(job_id: &str, prompt: &str) -> String;
 
 ## Tarea 2: Planificador
 
+Implementado con tiempo inyectado, sin procesos/red: Every/Cron/Once/SelfPaced,
+cron 5 campos local con rangos/listas/pasos/nombres, DOM/DOW OR al restringir ambos.
+Min 60 s (aviso), autoajuste 60..3600 s, máximo 200 despertares (cap visible),
+7 días para recurrencias y un pendiente por job cuando busy. Caducidad produce
+solo aviso externo final, no ejecuta otro prompt expirado; si busy espera para
+ese único aviso. Once termina tras el primer envío, con gracia acotada de 7 días
+tras su fecha. SelfPaced usa espera inicial 60 s y fallback 3600 s visible si el
+modelo no elige otra. Nueve tests rojos por API y por límites persistidos, verdes.
+El estado persistido no puede alargar TTL ni acortar el mínimo del intervalo.
+Cargo xtask check y cargo test --workspace --locked --offline pasan en Windows.
+Launcher/tools/proceso watcher y E2E quedan pendientes de T3/T4.
+
 **Archivos:** crea `crates/wf-watch/src/{schedule,cron,jobs}.rs`.
 
 **Produce:**

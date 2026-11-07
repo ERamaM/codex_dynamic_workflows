@@ -1,0 +1,172 @@
+#![allow(clippy::unwrap_used)] // Simulated time and deterministic schedule assertions only.
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use wf_core::SessionStatus;
+use wf_watch::{
+    CronExpr, Job, JobAction, JobEnd, Schedule, SessionRef, next_fire, parse_interval,
+    parse_interval_report,
+};
+fn time(seconds: u64) -> SystemTime {
+    UNIX_EPOCH + Duration::from_secs(seconds)
+}
+fn job(schedule: Schedule, max: u32) -> Job {
+    Job::new(
+        "job".into(),
+        SessionRef {
+            thread_id: "thread".into(),
+            host_id: "host".into(),
+        },
+        "approved scope".into(),
+        schedule,
+        time(0),
+        max,
+    )
+    .unwrap()
+}
+#[test]
+fn parse_interval_accepts_units_and_rejects_invalid() {
+    for (text, seconds) in [("5m", 300), ("2h", 7200), ("1d", 86400), ("60s", 60)] {
+        assert_eq!(parse_interval(text).unwrap(), Duration::from_secs(seconds));
+    }
+    for text in ["", "0s", "-1m", "1.5m", "m", "5x", "999999999999999999999d"] {
+        assert!(parse_interval(text).is_err(), "{text}");
+    }
+}
+#[test]
+fn sub_minute_interval_rounds_up_and_reports_it() {
+    let interval = parse_interval_report("30s").unwrap();
+    assert_eq!(interval.duration, Duration::from_secs(60));
+    assert!(interval.notice.is_some());
+    assert!(parse_interval_report("1m").unwrap().notice.is_none());
+}
+#[test]
+fn cron_fires_in_local_time_and_day_fields_follow_crontab_or() {
+    use chrono::{FixedOffset, TimeZone};
+    let zone = FixedOffset::east_opt(2 * 3600).unwrap();
+    let start = zone.with_ymd_and_hms(2026, 11, 7, 8, 59, 0).unwrap();
+    let after: SystemTime = start.into();
+    let until = after + Duration::from_hours(24);
+    let cron = CronExpr::parse("0 9 * * *").unwrap();
+    assert_eq!(
+        cron.next_in_timezone(after, until, &zone).unwrap(),
+        Some(after + Duration::from_mins(1))
+    );
+    let sunday_or_7th = CronExpr::parse("0 9 7 * 0").unwrap();
+    assert_eq!(
+        sunday_or_7th.next_in_timezone(after, until, &zone).unwrap(),
+        Some(after + Duration::from_mins(1))
+    );
+    for invalid in [
+        "* * * *",
+        "61 * * * *",
+        "*/0 * * * *",
+        "* * * 0 *",
+        "* * * * 8",
+    ] {
+        assert!(CronExpr::parse(invalid).is_err());
+    }
+}
+#[test]
+fn recurring_job_expires_after_seven_days_with_final_fire() {
+    let mut job = job(Schedule::Every(Duration::from_mins(1)), 200);
+    let deadline = time(7 * 86400);
+    assert_eq!(
+        job.tick(deadline, SessionStatus::Idle),
+        JobAction::Wake { final_notice: true }
+    );
+    job.delivered(deadline).unwrap();
+    assert_eq!(job.ended(), Some(JobEnd::Expired));
+    assert_eq!(next_fire(&job, deadline + Duration::from_mins(1)), None);
+}
+#[test]
+fn missed_fires_coalesce_into_one() {
+    let mut job = job(Schedule::Every(Duration::from_mins(1)), 200);
+    for minute in 1..=10 {
+        assert_eq!(
+            job.tick(time(minute * 60), SessionStatus::Busy),
+            JobAction::Wait
+        );
+    }
+    assert_eq!(job.wakes, 0);
+    assert_eq!(
+        job.tick(time(601), SessionStatus::Idle),
+        JobAction::Wake {
+            final_notice: false
+        }
+    );
+    job.delivered(time(601)).unwrap();
+    assert_eq!(job.wakes, 1);
+    assert_eq!(job.tick(time(602), SessionStatus::Idle), JobAction::Wait);
+    assert_eq!(next_fire(&job, time(602)), Some(time(661)));
+}
+#[test]
+fn max_wakes_stops_job_and_reports_it() {
+    let mut job = job(Schedule::Every(Duration::from_mins(1)), 1);
+    assert_eq!(
+        job.tick(time(60), SessionStatus::Idle),
+        JobAction::Wake {
+            final_notice: false
+        }
+    );
+    job.delivered(time(60)).unwrap();
+    assert_eq!(job.ended(), Some(JobEnd::MaxWakes));
+    assert!(job.limits.iter().any(|text| text.contains("max_wakes")));
+    assert_eq!(next_fire(&job, time(1000)), None);
+    let capped = self::job(Schedule::Every(Duration::from_mins(1)), 999);
+    assert_eq!(capped.max_wakes, 200);
+    assert!(
+        capped
+            .limits
+            .iter()
+            .any(|text| text.contains("capped at 200"))
+    );
+}
+#[test]
+fn closed_session_stops_jobs_without_resuming() {
+    let mut job = job(Schedule::Every(Duration::from_mins(1)), 200);
+    assert_eq!(
+        job.tick(time(60), SessionStatus::Closed),
+        JobAction::Stopped(JobEnd::SessionClosed)
+    );
+    assert_eq!(next_fire(&job, time(61)), None);
+    assert_eq!(job.wakes, 0);
+}
+#[test]
+fn persisted_jobs_cannot_extend_lifetime_or_shorten_minimum_interval() {
+    let mut extended = job(Schedule::Every(Duration::from_mins(1)), 200);
+    extended.expires_at = time(8 * 86400);
+    assert_eq!(
+        extended.tick(time(60), SessionStatus::Idle),
+        JobAction::Stopped(JobEnd::InvalidState)
+    );
+    let mut too_fast = job(Schedule::Every(Duration::from_mins(1)), 200);
+    too_fast.schedule = Schedule::Every(Duration::from_secs(1));
+    assert_eq!(
+        too_fast.tick(time(60), SessionStatus::Idle),
+        JobAction::Stopped(JobEnd::InvalidState)
+    );
+}
+#[test]
+fn self_paced_delay_is_bounded_and_once_only_fires_once() {
+    let mut job = job(Schedule::SelfPaced, 200);
+    job.schedule_wakeup(time(0), Duration::from_secs(3), false)
+        .unwrap();
+    assert_eq!(next_fire(&job, time(0)), Some(time(60)));
+    job.schedule_wakeup(time(0), Duration::from_hours(2), false)
+        .unwrap();
+    assert_eq!(next_fire(&job, time(0)), Some(time(3600)));
+    job.schedule_wakeup(time(0), Duration::ZERO, true).unwrap();
+    assert_eq!(job.ended(), Some(JobEnd::Stopped));
+    let mut once = self::job(Schedule::Once(time(10)), 200);
+    assert!(
+        once.schedule_wakeup(time(0), Duration::from_mins(1), false)
+            .is_err()
+    );
+    assert_eq!(
+        once.tick(time(10), SessionStatus::Idle),
+        JobAction::Wake {
+            final_notice: false
+        }
+    );
+    once.delivered(time(10)).unwrap();
+    assert_eq!(once.ended(), Some(JobEnd::OnceCompleted));
+}

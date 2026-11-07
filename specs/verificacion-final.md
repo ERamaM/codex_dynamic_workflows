@@ -5,6 +5,19 @@ Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M6 en curso
 
+T2 planificador implementado, nueve tests con reloj inyectado: intervalos/unidades,
+redondeo visible, cron local/DOM-DOW, caducidad/final, agrupación busy, max_wakes,
+cierre, SelfPaced/Once y límites persistidos. Cron soporta rangos, listas, pasos
+y nombres, domingo 0/7. Se recorren minutos UTC y convierten a zona local de
+chrono para cron; búsqueda acotada a TTL (API rechaza ventanas >8 días).
+Límites: 60 s mínimo, SelfPaced 60..3600 s, cap 200 con aviso, recurrencias 7 días.
+La caducidad envía solo aviso externo final cuando libre, sin repetir prompt
+expirado; cuenta dentro de max_wakes. Once tiene 7 días de gracia tras su fecha.
+SelfPaced inicial60 s, fallback3600 s visible si no se llama schedule_wakeup.
+Dos límites persistidos manipulados dieron rojo; ahora detienen con InvalidState.
+No se lanzaron Codex/modelos/procesos para este planificador. Check y workspace
+Windows pasan. Falta integrar T3/T4.
+
 T1 biblioteca/codec terminados: seis pruebas wf-watch y tres de WebSocket en
 memoria, inicialmente rojas por API ausente, verdes. Idle/busy/closed/unknown y
 respuesta de otro hilo se manejan sin resume; se revalida lease tras leer estado.

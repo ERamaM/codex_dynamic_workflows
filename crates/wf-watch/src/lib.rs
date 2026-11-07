@@ -1,7 +1,15 @@
 //! Delivery and bounded watches scoped to an explicitly hosted Codex session.
+mod cron;
 mod delivery;
 mod envelope;
+mod jobs;
+mod schedule;
 mod session;
+pub use cron::CronExpr;
 pub use delivery::{CodexQueueDelivery, Delivery, DeliveryError};
 pub use envelope::{wrap_external_event, wrap_scheduled_prompt};
+pub use jobs::{Job, JobAction, JobEnd, next_fire};
+pub use schedule::{
+    ParsedInterval, Schedule, ScheduleError, parse_interval, parse_interval_report,
+};
 pub use session::{HostEndpoint, SessionHost, SessionRef};
