@@ -169,7 +169,7 @@ pub async fn execute_with_notifier(
         .lock()
         .map_err(|_| "state lock poisoned")?
         .save(&dir)?;
-    let workflow = run_workflow(
+    let receiver = spawn_vm(
         RunInput {
             script,
             args: config.args,
@@ -177,7 +177,15 @@ pub async fn execute_with_notifier(
             limits,
         },
         scheduler.clone(),
-    );
+    )?;
+    let workflow = async {
+        receiver.await.unwrap_or_else(|error| RunOutput {
+            result: Value::Null,
+            status: RunStatus::Failed {
+                message: format!("workflow worker stopped: {error}"),
+            },
+        })
+    };
     tokio::pin!(workflow);
     let control = control::serve(listener, dir.clone(), scheduler.clone(), state.clone());
     let output = tokio::select! {
@@ -206,4 +214,32 @@ pub async fn execute_with_notifier(
     state.save(&dir)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
+}
+
+// Keep synchronous JS execution off the IPC executor. QuickJS's interrupt handler
+// observes Scheduler::stop from the control thread, including during a busy loop.
+fn spawn_vm(
+    input: RunInput,
+    scheduler: Arc<Scheduler>,
+) -> Result<tokio::sync::oneshot::Receiver<RunOutput>, String> {
+    let (sender, receiver) = tokio::sync::oneshot::channel();
+    std::thread::Builder::new()
+        .name("workflow-vm".into())
+        .spawn(move || {
+            let output = match tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+            {
+                Ok(runtime) => runtime.block_on(run_workflow(input, scheduler)),
+                Err(error) => RunOutput {
+                    result: Value::Null,
+                    status: RunStatus::Failed {
+                        message: format!("workflow runtime: {error}"),
+                    },
+                },
+            };
+            let _ = sender.send(output);
+        })
+        .map_err(|error| format!("cannot start workflow worker: {error}"))?;
+    Ok(receiver)
 }

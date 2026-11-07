@@ -474,7 +474,7 @@ impl Scheduler {
         })
     }
 
-    fn outcome_value(outcome: &AgentOutcome) -> Result<Value, String> {
+    fn outcome_value(outcome: &AgentOutcome) -> Value {
         match outcome {
             AgentOutcome::Completed {
                 text,
@@ -487,14 +487,14 @@ impl Scheduler {
                     wrapper.insert("result".into(), result);
                     wrapper.insert(
                         "worktree".into(),
-                        serde_json::to_value(worktree).map_err(|error| error.to_string())?,
+                        serde_json::json!({"path": worktree.path, "branch": worktree.branch, "changed": worktree.changed}),
                     );
-                    Ok(Value::Object(wrapper))
+                    Value::Object(wrapper)
                 } else {
-                    Ok(result)
+                    result
                 }
             }
-            _ => Ok(Value::Null),
+            _ => Value::Null,
         }
     }
 
@@ -530,7 +530,7 @@ impl Scheduler {
             }
         };
         if let Some((source_id, outcome)) = reused {
-            let value = Self::outcome_value(&outcome)?;
+            let value = Self::outcome_value(&outcome);
             self.record(RunEvent::AgentReused {
                 id: source_id,
                 key,
@@ -568,7 +568,7 @@ impl Scheduler {
             attempt: 1,
         })?;
         let final_outcome = self.run_attempts(&id, spec, validator.as_ref()).await?;
-        let value = Self::outcome_value(&final_outcome)?;
+        let value = Self::outcome_value(&final_outcome);
         self.record(RunEvent::AgentFinished {
             id,
             outcome: final_outcome,

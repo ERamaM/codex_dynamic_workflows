@@ -255,3 +255,21 @@ async fn schema_const_data_named_ref_is_not_a_reference() {
         json!({"$ref":"literal-data"})
     );
 }
+
+#[tokio::test]
+async fn worktree_result_exposes_only_public_fields() {
+    let mut plan = completed("done");
+    if let AgentOutcome::Completed { worktree, .. } = &mut plan.outcome {
+        *worktree = Some(wf_core::WorktreeInfo {
+            path: "tree".into(),
+            branch: "wf/test".into(),
+            changed: true,
+            snapshot: Some("internal-digest".into()),
+        });
+    }
+    let (scheduler, _) = setup(vec![plan], Limits::default(), None);
+    assert_eq!(
+        scheduler.start_agent(AgentSpec::new("work")).await.unwrap(),
+        json!({"result":"done","worktree":{"path":"tree","branch":"wf/test","changed":true}})
+    );
+}

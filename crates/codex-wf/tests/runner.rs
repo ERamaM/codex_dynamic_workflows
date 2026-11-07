@@ -432,3 +432,42 @@ async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn busy_script_can_be_stopped_through_control() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = prepare_run(
+                root.path(),
+                "export const meta={name:'busy',description:'control'}; while(true) {}",
+                &config(root.path()),
+            )
+            .unwrap();
+            let run_dir = dir.clone();
+            let task = tokio::task::spawn_local(async move {
+                execute(run_dir, Arc::new(FakeBackend::new(vec![]))).await
+            });
+            let started = std::time::Instant::now();
+            tokio::time::timeout(Duration::from_secs(3), async {
+                loop {
+                    if codex_wf::runner::read_json::<codex_wf::runner::RunnerState>(
+                        &dir.state_path(),
+                    )
+                    .is_ok_and(|state| state.status == "running")
+                    {
+                        break;
+                    }
+                    assert!(!task.is_finished(), "workflow ended before receiving stop");
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                control::send(&dir, &ControlCommand::Stop).await.unwrap();
+                let result = task.await.unwrap().unwrap();
+                assert_eq!(result.status, RunStatus::Stopped);
+            })
+            .await
+            .unwrap();
+            assert!(started.elapsed() < Duration::from_secs(3));
+        })
+        .await;
+}

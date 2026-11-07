@@ -908,3 +908,10 @@ Los planes conservan todas sus tareas: no se retiró alcance para aparentar cier
 La continuación requiere resolver B1; los pasos exclusivamente humanos B2/B3 no se
 confunden con ese bloqueo técnico. No queda una tarea de implementación habilitada por
 el orden obligatorio hasta aceptar M0. Entrega bajo la condición (b), no como producto terminado.
+
+
+## Correcciones antes del paquete M7 (2026-11-07)
+
+- Regresion `worktree_result_exposes_only_public_fields`: rojo real (snapshot interno visible); la proyeccion ahora limita worktree a path, branch y changed. El journal conserva snapshot para verificar reuso.
+- Regresion `busy_script_can_be_stopped_through_control`: rojo real, el bucle JS ocupa el executor y acaba por watchdog a los 30,10 s antes de poder detenerlo. VM en un hilo con runtime propio; el canal IPC sigue atendiendo y el interrupt existente observa stop. Misma prueba verde en 0,09 s, sin procesos ni red/modelos.
+- El usuario ha pedido ignorar el almacenamiento; no se aplican las paradas por espacio del README.
