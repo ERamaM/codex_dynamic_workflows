@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)] // Test assertions only.
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use wf_core::{AgentKey, AgentSpec, ControlCommand, RunEvent};
-use wf_tui::{AgentFilter, App, Dialog, RunModel, View};
+use wf_tui::{AgentFilter, App, Dialog, ProgressRow, RunModel, View};
 
 fn app() -> App {
     let mut model = RunModel::default();
@@ -32,6 +32,142 @@ fn app() -> App {
 }
 fn key(code: KeyCode) -> KeyEvent {
     KeyEvent::new(code, KeyModifiers::NONE)
+}
+
+#[test]
+fn progress_selects_agent_rows() {
+    let mut app = app();
+    assert_eq!(
+        app.progress_rows(),
+        vec![
+            ProgressRow::Phase("Review".into()),
+            ProgressRow::Agent("agent-1".into()),
+            ProgressRow::Agent("agent-2".into())
+        ]
+    );
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.selected, 1);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.selected, 2);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(app.selected, 2);
+    press(&mut app, 'f');
+    assert_eq!(
+        app.progress_rows(),
+        vec![
+            ProgressRow::Phase("Review".into()),
+            ProgressRow::Agent("agent-1".into())
+        ]
+    );
+    assert_eq!(app.selected, 1);
+}
+
+#[test]
+fn enter_on_agent_row_opens_detail() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.view,
+        View::Detail {
+            agent: "agent-1".into()
+        }
+    );
+}
+
+#[test]
+fn enter_on_phase_row_opens_agents() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Enter));
+    assert_eq!(
+        app.view,
+        View::Agents {
+            phase: "Review".into()
+        }
+    );
+}
+
+#[test]
+fn back_returns_to_same_agent_row() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Down));
+    app.handle_key(key(KeyCode::Enter));
+    app.models[0].phases.insert(0, "Inserted".into());
+    app.handle_key(key(KeyCode::Esc));
+    assert_eq!(app.view, View::Progress);
+    assert_eq!(
+        app.progress_rows()[app.selected],
+        ProgressRow::Agent("agent-2".into())
+    );
+}
+
+#[test]
+fn selection_follows_identity_when_rows_change() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    app.models[0].phases.insert(0, "Inserted".into());
+    app.reconcile_selection();
+    assert_eq!(app.selected, 2);
+    assert_eq!(
+        app.progress_rows()[app.selected],
+        ProgressRow::Agent("agent-1".into())
+    );
+    // A surviving row keeps its identity when the filter removes a different row.
+    press(&mut app, 'f');
+    assert_eq!(
+        app.progress_rows()[app.selected],
+        ProgressRow::Agent("agent-1".into())
+    );
+}
+
+#[test]
+fn initial_phase_identity_survives_updates_before_first_key() {
+    let mut app = app();
+    app.models[0].phases.insert(0, "Inserted".into());
+    app.reconcile_selection();
+    assert_eq!(
+        app.progress_rows()[app.selected],
+        ProgressRow::Phase("Review".into())
+    );
+}
+
+#[test]
+fn x_on_agent_row_stops_agent_without_confirmation() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(
+        press(&mut app, 'x'),
+        Some(ControlCommand::StopAgent {
+            id: "agent-1".into()
+        })
+    );
+    assert_eq!(app.dialog, Dialog::None);
+    assert_eq!(
+        press(&mut app, 'r'),
+        Some(ControlCommand::RestartAgent {
+            id: "agent-1".into()
+        })
+    );
+}
+
+#[test]
+fn x_on_phase_row_requires_confirmation() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    assert_eq!(press(&mut app, 'x'), None);
+    assert_eq!(app.dialog, Dialog::ConfirmStop);
+}
+
+#[test]
+fn read_only_agent_row_sends_no_commands() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    for ch in ['x', 'r', 'p', 'y'] {
+        assert_eq!(press(&mut app, ch), None);
+    }
+    assert_eq!(app.dialog, Dialog::None);
 }
 fn press(app: &mut App, ch: char) -> Option<ControlCommand> {
     app.handle_key(key(KeyCode::Char(ch)))

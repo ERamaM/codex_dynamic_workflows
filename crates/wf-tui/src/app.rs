@@ -1,5 +1,5 @@
 use crate::{
-    AgentFilter, AgentModel, AgentState, Dialog, RenderState, RunModel, View,
+    AgentFilter, AgentModel, AgentState, Dialog, ProgressRow, RenderState, RunModel, View,
     input::{self, Action},
 };
 use crossterm::event::KeyEvent;
@@ -18,12 +18,19 @@ pub struct App {
     pub notice: Option<String>,
     run: usize,
     alive: Vec<bool>,
-    history: Vec<(View, usize)>,
+    history: Vec<(View, usize, Option<ProgressCursor>)>,
+    progress_cursor: Option<ProgressCursor>,
     confirm_target: Option<String>,
     command_target: Option<String>,
     scroll_limit: Option<usize>,
     save_target: Option<String>,
     save_request: Option<(String, wf_store::Scope)>,
+}
+#[derive(Debug, Clone)]
+struct ProgressCursor {
+    run: String,
+    row: ProgressRow,
+    index: usize,
 }
 impl App {
     #[must_use]
@@ -34,7 +41,7 @@ impl App {
             View::Runs
         };
         let alive = vec![false; models.len()];
-        Self {
+        let mut app = Self {
             models,
             view,
             selected: 0,
@@ -47,12 +54,15 @@ impl App {
             run: 0,
             alive,
             history: vec![],
+            progress_cursor: None,
             confirm_target: None,
             command_target: None,
             scroll_limit: None,
             save_target: None,
             save_request: None,
-        }
+        };
+        app.remember_progress_selection();
+        app
     }
     pub fn extend_runs(&mut self, models: Vec<RunModel>) {
         let empty = self.models.is_empty();
@@ -60,6 +70,7 @@ impl App {
         self.alive.resize(self.models.len(), false);
         if empty && self.models.len() == 1 {
             self.view = View::Progress;
+            self.remember_progress_selection();
         }
     }
     pub fn set_alive(&mut self, id: &str, alive: bool) {
@@ -133,7 +144,11 @@ impl App {
         let id = match &self.view {
             View::Detail { agent } => Some(agent.clone()),
             View::Agents { .. } => self.visible_agent_ids().get(self.selected).cloned(),
-            _ => None,
+            View::Progress => match self.progress_rows().get(self.selected) {
+                Some(ProgressRow::Agent(id)) => Some(id.clone()),
+                _ => None,
+            },
+            View::Runs => None,
         }?;
         self.model()?.agents.get(&id)
     }
@@ -148,7 +163,7 @@ impl App {
     fn move_selection(&mut self, down: bool) {
         let count = match &self.view {
             View::Runs => self.run_indices().len(),
-            View::Progress => self.model().map_or(0, |m| m.phases.len()),
+            View::Progress => self.progress_rows().len(),
             View::Agents { .. } => self.visible_agent_ids().len(),
             View::Detail { .. } => {
                 self.scroll_by(down);
@@ -160,11 +175,43 @@ impl App {
         } else {
             self.selected.saturating_sub(1)
         };
+        self.remember_progress_selection();
+    }
+    #[must_use]
+    pub fn progress_rows(&self) -> Vec<ProgressRow> {
+        self.model().map_or_else(Vec::new, |model| {
+            crate::views::progress_rows(model, self.filter)
+        })
+    }
+    fn remember_progress_selection(&mut self) {
+        if matches!(self.view, View::Progress) {
+            self.progress_cursor = self
+                .selected_run_id()
+                .zip(self.progress_rows().get(self.selected))
+                .map(|(run, row)| ProgressCursor {
+                    run: run.into(),
+                    row: row.clone(),
+                    index: self.selected,
+                });
+        }
     }
     pub fn reconcile_selection(&mut self) {
+        if matches!(self.view, View::Progress) {
+            let rows = self.progress_rows();
+            if let Some(cursor) = &self.progress_cursor
+                && cursor.index == self.selected
+                && self.selected_run_id() == Some(cursor.run.as_str())
+                && let Some(index) = rows.iter().position(|row| row == &cursor.row)
+            {
+                self.selected = index;
+            }
+            self.selected = self.selected.min(rows.len().saturating_sub(1));
+            self.remember_progress_selection();
+            return;
+        }
         let count = match &self.view {
             View::Runs => self.run_indices().len(),
-            View::Progress => self.model().map_or(0, |m| m.phases.len()),
+            View::Progress => self.progress_rows().len(),
             View::Agents { .. } => self.visible_agent_ids().len(),
             View::Detail { .. } => return,
         };
@@ -199,16 +246,15 @@ impl App {
                 self.run = index;
                 View::Progress
             }
-            View::Progress => {
-                let Some(phase) = self
-                    .model()
-                    .and_then(|m| m.phases.get(self.selected))
-                    .cloned()
-                else {
-                    return;
-                };
-                View::Agents { phase }
-            }
+            View::Progress => match self.progress_rows().get(self.selected) {
+                Some(ProgressRow::Phase(phase)) => View::Agents {
+                    phase: phase.clone(),
+                },
+                Some(ProgressRow::Agent(agent)) => View::Detail {
+                    agent: agent.clone(),
+                },
+                None => return,
+            },
             View::Agents { .. } => {
                 let Some(agent) = self.visible_agent_ids().get(self.selected).cloned() else {
                     return;
@@ -221,16 +267,22 @@ impl App {
                 return;
             }
         };
-        self.history.push((self.view.clone(), self.selected));
+        self.history.push((
+            self.view.clone(),
+            self.selected,
+            self.progress_cursor.clone(),
+        ));
         self.view = next;
         self.selected = 0;
         self.scroll = 0;
         self.expanded = false;
+        self.remember_progress_selection();
     }
     fn back(&mut self) {
-        if let Some((view, selected)) = self.history.pop() {
+        if let Some((view, selected, cursor)) = self.history.pop() {
             self.view = view;
             self.selected = selected;
+            self.progress_cursor = cursor;
         } else {
             self.view = if self.models.len() > 1 {
                 View::Runs
@@ -241,12 +293,15 @@ impl App {
         }
         self.scroll = 0;
         self.expanded = false;
+        self.reconcile_selection();
     }
     fn stop(&mut self) -> Option<ControlCommand> {
         if !self.writable() {
             return None;
         }
-        if matches!(self.view, View::Agents { .. } | View::Detail { .. }) {
+        if matches!(self.view, View::Agents { .. } | View::Detail { .. })
+            || self.selected_agent().is_some()
+        {
             if let Some(agent) = self.selected_agent()
                 && matches!(agent.state, AgentState::Running | AgentState::Queued)
             {
@@ -278,6 +333,7 @@ impl App {
     /// Translate input without terminal, filesystem, process or network access.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
         let action = input::action(key)?;
+        self.reconcile_selection();
         self.notice = None;
         self.command_target = None;
         if action == Action::Quit {
@@ -355,7 +411,11 @@ impl App {
                     self.back();
                 }
                 self.filter = self.filter.next();
-                self.selected = 0;
+                if matches!(self.view, View::Progress) {
+                    self.reconcile_selection();
+                } else {
+                    self.selected = 0;
+                }
             }
             Action::Pause => {
                 if self.writable() {

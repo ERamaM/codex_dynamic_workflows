@@ -1,4 +1,4 @@
-use super::{RenderState, list};
+use super::{ProgressRow, RenderState, list, progress_rows};
 use crate::{RunModel, theme};
 use ratatui::{
     Frame,
@@ -20,43 +20,38 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
     }
     let log_height = if messages.is_empty() { 0 } else { 4 };
     let layout = Layout::vertical([Constraint::Min(0), Constraint::Length(log_height)]).split(area);
-    let items = model
-        .phases
-        .iter()
-        .map(|phase| {
-            let counts = model.phase_counts(phase);
-            let symbol = if counts.running > 0 {
-                "●"
-            } else if counts.failed > 0 {
-                "✗"
-            } else if counts.stopped > 0 {
-                "○"
-            } else if counts.total > 0 {
-                "✓"
-            } else {
-                "○"
-            };
-            let total = if counts.total == 0 && model.terminal.is_none() {
-                "?".into()
-            } else {
-                counts.total.to_string()
-            };
-            let mut lines = vec![Line::raw(format!(
-                "{symbol} {} {}/{total}",
-                theme::line(phase),
-                counts.finished
-            ))];
-            for agent in model
-                .agent_order
-                .iter()
-                .filter_map(|id| model.agents.get(id))
-                .filter(|a| a.phase == *phase && state.filter.matches(a))
-            {
+    let items = progress_rows(model, state.filter)
+        .into_iter()
+        .filter_map(|row| match row {
+            ProgressRow::Phase(phase) => {
+                let counts = model.phase_counts(&phase);
+                let symbol = if counts.running > 0 {
+                    "●"
+                } else if counts.failed > 0 {
+                    "✗"
+                } else if counts.stopped > 0 {
+                    "○"
+                } else if counts.total > 0 {
+                    "✓"
+                } else {
+                    "○"
+                };
+                let total = if counts.total == 0 && model.terminal.is_none() {
+                    "?".into()
+                } else {
+                    counts.total.to_string()
+                };
+                Some(ListItem::new(Line::raw(format!(
+                    "{symbol} {} {}/{total}",
+                    theme::line(&phase),
+                    counts.finished
+                ))))
+            }
+            ProgressRow::Agent(id) => model.agents.get(&id).map(|agent| {
                 let mut line = theme::agent_line(agent, state.monochrome);
                 line.spans.insert(0, Span::raw("  "));
-                lines.push(line);
-            }
-            ListItem::new(lines)
+                ListItem::new(line)
+            }),
         })
         .collect();
     list(

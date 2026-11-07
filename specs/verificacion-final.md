@@ -52,6 +52,17 @@ Snapshots60/120 revisados. `cargo xtask check` y
 `cargo test --workspace --locked --offline`: Windows exit0, recibo local
 `.test-homes/m8-t3-workspace.log`. Linux y comprobación visual real pendientes.
 
+T4: ProgressRow Phase/Agent comparte filas entre App y renderer; cada agente
+es seleccionable desde fases. Enter abre fase o detalle según la fila, Esc
+recupera la identidad incluso tras insertar filas, x/r actúan sobre agente
+activo y x en fase conserva confirmación de ejecución. Solo lectura no emite
+órdenes. La selección inicial y los cambios/filtros se prueban explícitamente;
+se mantiene el índice válido más próximo si desaparece la identidad filtrada.
+RED observado para la API nueva y para la identidad antes de la primera tecla.
+`cargo xtask check` y `cargo test --workspace --locked --offline`: Windows
+exit0; recibo local `.test-homes/m8-t4-workspace.log`. Snapshots60/120 pasan
+sin cambios de texto; la inspección visual humana continúa pendiente.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

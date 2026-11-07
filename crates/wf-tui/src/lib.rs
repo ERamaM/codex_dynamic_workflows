@@ -9,4 +9,4 @@ pub mod views;
 pub use app::App;
 pub use model::{AgentModel, AgentState, PhaseCounts, RunModel, ToolCall};
 pub use reader::EventReader;
-pub use views::{AgentFilter, Dialog, RenderState, View, render};
+pub use views::{AgentFilter, Dialog, ProgressRow, RenderState, View, render};

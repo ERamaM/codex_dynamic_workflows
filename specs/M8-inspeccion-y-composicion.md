@@ -154,6 +154,13 @@ fn model_defaults(&self) -> Option<ModelDefaults> { None }
 
 ## Tarea 4: Seleccionar agentes desde las fases
 
+**Implementada y comprobada en Windows (2026-11-07).** Filas planas compartidas
+por render y navegación, filtrado de agentes, Enter/Esc directo y controles
+ligados a la fila. Selección por identidad, también al volver del detalle y
+si llegan filas antes de la primera tecla (regresión RED corregida).
+22 tests de entrada, snapshots existentes60/120, `cargo xtask check` y tests
+workspace completos: exit0. No se lanzan procesos Codex; Linux al gate final.
+
 **Archivos:** modifica `crates/wf-tui/src/app.rs`, `crates/wf-tui/src/views/progress.rs` y `crates/wf-tui/src/views/mod.rs`.
 
 **Produce:** `enum ProgressRow { Phase(String), Agent(String) }`, y `App::progress_rows()`, que respeta el filtro activo.

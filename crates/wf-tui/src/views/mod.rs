@@ -12,6 +12,33 @@ use ratatui::{
 };
 use std::time::Duration;
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum ProgressRow {
+    Phase(String),
+    Agent(String),
+}
+
+pub(crate) fn progress_rows(model: &RunModel, filter: AgentFilter) -> Vec<ProgressRow> {
+    let mut rows = vec![];
+    for phase in &model.phases {
+        rows.push(ProgressRow::Phase(phase.clone()));
+        rows.extend(
+            model
+                .agent_order
+                .iter()
+                .filter(|id| {
+                    model
+                        .agents
+                        .get(*id)
+                        .is_some_and(|agent| agent.phase == *phase && filter.matches(agent))
+                })
+                .cloned()
+                .map(ProgressRow::Agent),
+        );
+    }
+    rows
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub enum View {
     #[default]
