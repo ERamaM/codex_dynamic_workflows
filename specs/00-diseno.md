@@ -52,7 +52,7 @@ añade dependencias de desarrollo ni runtimes al ZIP.
 - Aprobar permisos de agentes desde el panel (requiere `app-server`; ver §7).
 - La app de escritorio de Codex como entorno soportado. Si funciona, será por el fallback de ventana aparte.
 - macOS y Linux fuera de WSL. No se bloquean a propósito, pero no se prueban.
-- Workflows anidados.
+- Workflows anidados de más de un nivel (§17).
 
 ### Antiobjetivos
 Sería un fracaso aunque técnicamente funcione:
@@ -215,7 +215,7 @@ const reviews = await pipeline(
 return reviews.filter(Boolean);
 ```
 
-- **`agent(prompt, opts?)`**. Opciones: `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `sandbox`, `stallMs`.
+- **`agent(prompt, opts?)`**. Opciones: `label`, `phase`, `schema`, `model`, `effort`, `isolation: 'worktree'`, `sandbox`, `stallMs` y `agentType` (§17).
   - Sin `schema` devuelve texto; con `schema`, el objeto validado.
   - Devuelve `null` si el agente se detiene o falla de forma irrecuperable.
   - Con `isolation: 'worktree'` devuelve `{ result, worktree: { path, branch, changed } }`, para que un agente posterior pueda revisar o integrar ese trabajo. v1 no fusiona automáticamente: integrar es tarea de un agente del script o del usuario. Sin M0 favorable, `isolation` se retira de v1.
@@ -224,6 +224,7 @@ return reviews.filter(Boolean);
 - **`pipeline(items, ...stages)`**. Cada elemento avanza sin esperar a los demás. Cada etapa recibe `(prev, item, index)`. Si una etapa lanza un error, ese elemento pasa a `null` y omite el resto.
 - **`parallel(thunks)`**. Espera a todos. Un fallo pasa a `null`; la llamada nunca rechaza.
 - **`phase(title)`, `log(message)`, `args`**. Agrupan agentes, informan al usuario y reciben la entrada.
+- **`workflow(nombre | { scriptPath }, args?)`**. Ejecuta otro workflow como parte de este y devuelve su resultado (§17).
 - **`budget`**. `total`, `spent()` y `remaining()`, en tokens. `total` viene del parámetro `budget` de `workflow_start`; sin él, es `null` y no hay límite. Lo gastado se acumula entre reanudaciones. Superar `total` hace que el siguiente `agent()` lance un error; los agentes activos pueden excederlo al terminar.
 - **`return`** en el nivel superior es el resultado de la ejecución. Como un módulo ES no admite `return`, el host debe envolver el cuerpo para permitirlo.
 
@@ -370,7 +371,7 @@ Tras el split, el foco debe volver a Codex (`move-focus`). No abrir el panel nun
 └──────────────────────────────────────────────────────────────┘
 ```
 
-**Vistas**: lista de ejecuciones (se omite si solo hay una), progreso por fases, agentes de una fase y detalle (prompt, herramientas recientes, resultado, tokens).
+**Vistas**: lista de ejecuciones (se omite si solo hay una), progreso por fases, agentes de una fase y detalle (modelo pedido, prompt, actividad reciente, herramientas con su resultado, resultado final, tokens). Los agentes se pueden seleccionar directamente en la vista de fases (§17).
 
 | Tecla | Acción |
 |---|---|
@@ -485,3 +486,55 @@ Monitor y `/loop` comparten una misma pieza: algo externo despierta la sesión c
 - Hay caducidad y límite de despertares, para contener el gasto.
 
 **Viabilidad:** depende de M0, Tarea 6. Si no hay forma de despertar una sesión, M6 no se construye. El plan está en [`M6-monitor-loop.md`](M6-monitor-loop.md).
+
+## 17. Inspección y composición
+
+Añadido el 2026-11-07. Plan: [`M8-inspeccion-y-composicion.md`](M8-inspeccion-y-composicion.md).
+
+**Por qué.** Al usar v0.1.0, el panel no permitía ver qué hacía un agente en curso ni con qué modelo trabajaba, y `Enter` no llegaba directamente a un agente. Además, cada script repetía sus roles y no podía reutilizar otros workflows. La revisión de código, la tarea que más se quiere repetir, tampoco venía incluida.
+
+### Decisiones
+
+| Decisión | Elección | Quién decide |
+|---|---|---|
+| Alcance | Las cuatro mejoras del panel, `agentType`, `workflow()` y `code-review`, solo como specs; implementa Codex | Usuario |
+| Revisión de código | Reimplementada como workflow con niveles `low` a `max`, sin `ultra` | Usuario |
+| Roles a portar | Los de Claude Code que tengan sentido: `general-purpose`, `explore`, `plan`, más `code-reviewer` | Usuario, con concreción propuesta |
+| Registro de tipos | Propio, en `.codex-wf/agents/`; sin `--profile` | Propuesta |
+| Reanudar | Hijos y tipos usan la copia guardada en la ejecución | Propuesta |
+| Aislamiento de hijos | Runtime propio y solo JSON entre padre e hijo | Propuesta, tras revisión |
+| Votos de verificación | Mayoría sobre N; un fallo nunca descarta un hallazgo | Propuesta, tras revisión |
+| Nivel por defecto | `medium` | Propuesta |
+| Instrucciones de agentes incluidos | Escritas desde cero | Propuesta |
+
+### Actividad y modelo
+
+- `exec --json` entrega ítems completos, no texto carácter a carácter. La actividad se actualiza por ítem, y no se finge streaming.
+- El panel muestra el modelo **pedido**. El heredado se lee de la configuración y se marca como no confirmado, porque el evento `thread.started` no informa del modelo, salvo que M8 Tarea 1 demuestre lo contrario.
+- `events.jsonl` guarda fragmentos acotados; la traza completa sigue en `agents/<id>.jsonl`.
+
+### `agentType`
+
+Es un rol con nombre definido en un archivo: instrucciones y, opcionalmente, modelo, esfuerzo y sandbox. Búsqueda: proyecto más cercano, personal e incluidos.
+
+- El tipo nunca supera `meta.sandbox`. Una definición que pida `danger-full-access` falla al cargar.
+- Las instrucciones se anteponen al prompt por stdin.
+- La definición forma parte de la clave de reanudación; sin tipo, las claves no cambian.
+- No limita herramientas: `codex exec` no ofrece una vía comprobada, y el sandbox sigue siendo el control real.
+
+### `workflow()`
+
+Un hijo se ejecuta en su propio runtime de QuickJS, en el mismo hilo, y solo cruza JSON con el padre. Comparte concurrencia, contador de agentes, presupuesto y cancelación. Solo admite un nivel.
+
+- El aislamiento es una frontera, no una comodidad: con un contexto compartido, un hijo podría alterar prototipos y hacer que el padre lanzara agentes con su propio techo. Por eso, un repositorio puede aportar un hijo sin heredar los permisos del padre.
+- El techo efectivo de un agente del hijo es el menor entre padre e hijo.
+- Lo que el padre haga con el resultado sigue siendo cosa suya: ese texto puede influir en sus prompts, como el de cualquier agente.
+- `scriptPath` debe quedar dentro del `cwd`.
+- La vista previa anuncia los hijos e indica el origen. Como las referencias pueden ser dinámicas, esa lista es orientativa; **el techo de sandbox aprobado es la garantía**.
+- Esto no contradice "ningún workflow arranca sin aprobación": el hijo forma parte del workflow aprobado, y la vista previa advierte de que puede lanzar otros.
+
+### `code-review`
+
+Es un workflow incluido en el binario y de solo lectura. Uno de proyecto o personal con el mismo nombre lo reemplaza y puede declarar otro sandbox; la vista previa lo advierte con su origen y su sandbox, y esa aprobación es la garantía. Las tablas de niveles y de votos están en M8, Tarea 8. Reimplementa el comportamiento público de `/code-review` sin copiar su contenido, conforme a §2. `ultra` queda fuera porque se ejecuta en la nube de Anthropic.
+
+Un fallo de agente o un límite aplicado nunca se presenta como "sin hallazgos": `status` será `incomplete`.

@@ -1,5 +1,36 @@
 # Verificación final
 
+## M8 en curso (2026-11-07)
+
+El objetivo vigente es M8, tarea por tarea en main. Los estados de cierre M7
+inferiores son históricos; no declaran M8 terminado. Se conservan los cambios
+de entrada del usuario en specs/README.md y 00-diseno.md y el ejemplo ajeno
+examples/luna-dos-tres.js, que no se incorpora a commits de implementación.
+
+T1: captura única real por AgentBackend, CODEX_HOME temporal privado y auth
+retirada al terminar. CLI Windows0.167 aceptó xhigh solicitado con modelo
+configurado gpt-6.1-sol; no emitió modelo/esfuerzo efectivo. Fixture real:
+crates/wf-codex/tests/fixtures/windows/exec-activity.jsonl, cinco registros y
+dos mensajes. No hay eventos de comando/cambio/razonamiento/plan porque las
+operaciones fueron rechazadas por política; created.txt no existe. No se
+confunde la terminación exitosa de exec con éxito de esas operaciones.
+
+**D8-actividad:** limita la comprobación nativa de herramientas en esta captura.
+No se relaja sandbox ni se reintenta un turno terminado. El esquema oficial
+de la misma versión permite implementar lectura opcional de campos y probarla
+con casos sintéticos marcados; eso no sustituye la cobertura real pendiente.
+T3 debe distinguir pedido/configurado de efectivo. Linux continúa D2: el auth
+no se renovó desde abril, anterior al fallo real de refresh. Se continúa el
+resto de M8 sin simular aceptación Linux.
+
+T1: `cargo xtask check` y `cargo test --workspace --locked --offline` pasan
+en Windows, exit0; la captura sigue ignorada en los tests normales. Recibo
+saneado en `specs/evidence/m8-activity-windows.json`. Captura, metadatos y
+decisiones detallados en M0-resultados.
+Las comprobaciones finales de M8 y la limpieza periódica quedan pendientes.
+
+## Registro del cierre M7
+
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7
 implementados y confirmados; CI y package Windows/WSL pasan, smoke completo
 Windows pasa. Solo quedan D2/P1/P2 y los pasos humanos indicados. No se declara

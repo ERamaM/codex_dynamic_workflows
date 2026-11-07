@@ -10,7 +10,7 @@
 
 ## Cómo trabajar
 
-**Implementa M0 a M7 en un solo bloque**, en orden y directamente en `main`, sin ramas, sin esperar revisión entre hitos. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+M0 a M7 ya están implementados. **El trabajo pendiente es M8.** Hazlo en un solo bloque, en orden y directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
 
 No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 
@@ -24,6 +24,7 @@ No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprob
 | 5 | [M5: Acabado](M5-acabado.md) | Workflows guardados y `budget` completos |
 | 6 | [M6: Monitor y loop](M6-monitor-loop.md) | `monitor_start`, `$loop`, recordatorios y cron |
 | 7 | [M7: Empaquetado](M7-empaquetado.md) | Un zip autocontenido que se instala de una vez |
+| 8 | [M8: Inspección y composición](M8-inspeccion-y-composicion.md) | Actividad y modelo en el panel, `agentType`, `workflow()` y `code-review` |
 
 Para cada tarea:
 1. Escribe el test que se indica y comprueba que falla.
@@ -71,7 +72,7 @@ No reintentes en bucle una acción denegada: prueba una alternativa permitida o 
 - Estado en `~/.codex-wf/`. Workflows de proyecto en `<repo>/.codex-wf/workflows/`.
 - Concurrencia por defecto `max(1, min(6, CPUs - 2))`, hasta 16. Máximo de 1000 agentes por ejecución y 4096 elementos en `parallel` o `pipeline`.
 - Los scripts tienen 64 MiB de memoria, sin `import`, temporizadores, archivos, red ni procesos. `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error.
-- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan una vez al cerrar M2, M4, M5, M6 y M7; repítelos solo si un fallo lo exige.
+- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan una vez al cerrar M2, M4, M5, M6, M7 y M8; repítelos solo si un fallo lo exige. M8 Tarea 1 hace además una captura real de eventos.
 - **Autocontenido:** para usar `codex-wf` no hacen falta Node, Rust, un compilador, Python ni runtimes de C. Solo hace falta Codex; Git, Windows Terminal y tmux son opcionales.
 - Los límites aplicados nunca son silenciosos: aparecen en el log y en el resultado.
 

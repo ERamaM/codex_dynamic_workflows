@@ -1,5 +1,42 @@
 # M0: resultados y límites de la evidencia
 
+## Extensión M8 T1: captura de actividad (2026-11-07)
+
+Una sola ejecución Windows por `AgentBackend`, con CODEX_HOME privado temporal,
+workspace-write solicitado, modelo configurado gpt-6.1-sol y esfuerzo xhigh.
+El capturador ignorado se ejecutó con CODEX_WF_E2E=1 y terminó en25,15 s.
+La aceptación de xhigh significa que CLI no lo rechazó; no se afirma esfuerzo
+efectivo porque no hay ese campo en los eventos.
+
+La captura real `fixtures/windows/exec-activity.jsonl` tiene cinco registros:
+thread.started, turn.started, dos mensajes de agente y turn.completed.
+`thread.started` solo contiene type/thread_id. Los mensajes contienen id/type/text.
+`turn.completed.usage` incluye input_tokens, cached_input_tokens,
+cache_write_input_tokens, output_tokens y reasoning_output_tokens. Este último
+es un contador, **no texto de razonamiento** ni confirmación de modelo.
+
+**D8-actividad:** la política rechazó lectura y ambos comandos; apply_patch fue
+rechazado por sandbox de solo lectura, pese a workspace-write solicitado. No hay
+eventos de esas herramientas en stdout y created.txt no existe. No se deduce
+que esos campos no existan en el protocolo, ni se fabrica una captura positiva.
+No se usa bypass, se ignoran reglas ni se repite el turno para forzar cobertura.
+Auth temporal retirada en finally; reportes/diagnósticos bajo
+`.test-homes/m8-activity-windows/`, y recibo saneado en specs/evidence.
+
+Para implementar el parser sin inventar valores se contrastó el
+[esquema oficial de exec0.167.0](https://raw.githubusercontent.com/openai/codex/rust-v0.167.0/codex-rs/exec/src/exec_events.rs):
+command_execution declara command, aggregated_output, exit_code y status;
+file_change declara changes (path/kind) y status; reasoning declara text;
+todo_list declara items (text/completed). Estos datos se mostrarán **solo cuando
+un evento los traiga**. Los tests sintéticos se identificarán como tales y no
+se presentarán como otra ejecución real.
+
+Decisiones: Activity Message procede de los dos mensajes reales; Reasoning/Plan
+y detalles de herramientas son capacidades opcionales del protocolo, cuya
+aceptación nativa queda limitada por D8. Modelo heredado permanece sin confirmar.
+Linux: auth real tiene mtime2026-04-23, anterior al smoke de refresh rechazado;
+no se gasta otra ejecución intentando superar D2.
+
 Fecha: 2026-11-05/06. Codex Windows `0.166.0`; Rust `1.99.0`.
 M0 **verificado automáticamente**, con pasos interactivos pendientes documentados.
 El bloqueo inicial de toolchain WSL se resolvió con instalación local sin sudo.

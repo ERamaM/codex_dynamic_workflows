@@ -1,0 +1,27 @@
+{
+  "rawSha256": "752650c2d23d5d37343eb1b68f12f631ad03980c795da3fc72ba4cfece334a3e",
+  "fixtureSha256": "9913974dd9caefcf9c7f85ea0e33dd5f956caba393b3d4799d73ed3a9e11b2d0",
+  "records": 5,
+  "itemCounts": {
+    "agent_message": 2
+  },
+  "fields": {
+    "thread.started": [
+      "thread_id",
+      "type"
+    ],
+    "agent_message": [
+      "id",
+      "text",
+      "type"
+    ]
+  },
+  "commandStatuses": [],
+  "reasoningLengths": [],
+  "modelFields": [],
+  "createdFileExists": false,
+  "createdFileContentsMatch": false,
+  "authRemoved": true,
+  "requestedEffort": "xhigh",
+  "configuredDefaultModel": "gpt-6.1-sol"
+}
