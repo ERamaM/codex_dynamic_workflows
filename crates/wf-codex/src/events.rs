@@ -1,6 +1,76 @@
-//! Normalize the public exec JSONL protocol observed in Codex 0.166.0.
+//! Normalize exec JSONL observations (0.166/0.167) and optional 0.167 schema fields.
 use serde_json::Value;
-use wf_core::{AgentEvent, ToolStatus};
+use wf_core::{ActivityKind, AgentEvent, ToolDetail, ToolStatus};
+
+const TEXT_LIMIT: usize = 4096;
+const FILE_LIMIT: usize = 50;
+
+pub(crate) fn activity(kind: ActivityKind, text: &str) -> AgentEvent {
+    let end = text.floor_char_boundary(TEXT_LIMIT.min(text.len()));
+    AgentEvent::Activity {
+        kind,
+        text: text[..end].into(),
+        truncated: end < text.len(),
+    }
+}
+
+fn tool_detail(item: &Value) -> Option<ToolDetail> {
+    let exit_code = item.get("exit_code").and_then(Value::as_i64);
+    let output = item.get("aggregated_output").and_then(Value::as_str);
+    let mut truncated = output.is_some_and(|s| s.len() > TEXT_LIMIT);
+    let output_tail = output.map(|s| {
+        let start = s.ceil_char_boundary(s.len().saturating_sub(TEXT_LIMIT));
+        s[start..].to_owned()
+    });
+    let mut files = vec![];
+    if let Some(changes) = item.get("changes").and_then(Value::as_array) {
+        for path in changes
+            .iter()
+            .filter_map(|c| c.get("path").and_then(Value::as_str))
+        {
+            if files.len() == FILE_LIMIT {
+                truncated = true;
+                break;
+            }
+            files.push(path.to_owned());
+        }
+    }
+    (exit_code.is_some() || output_tail.is_some() || !files.is_empty()).then_some(ToolDetail {
+        exit_code,
+        output_tail,
+        files,
+        truncated,
+    })
+}
+
+fn content(kind: ActivityKind, text: &str) -> ParsedLine {
+    ParsedLine::Event(if text.is_empty() {
+        AgentEvent::Heartbeat
+    } else {
+        activity(kind, text)
+    })
+}
+
+fn plan(item: &Value) -> ParsedLine {
+    let mut lines = vec![];
+    if let Some(items) = item.get("items").and_then(Value::as_array) {
+        for entry in items {
+            if let Some(text) = entry
+                .get("text")
+                .and_then(Value::as_str)
+                .filter(|s| !s.is_empty())
+            {
+                let mark = match entry.get("completed").and_then(Value::as_bool) {
+                    Some(true) => "[x] ",
+                    Some(false) => "[ ] ",
+                    None => "",
+                };
+                lines.push(format!("{mark}{text}"));
+            }
+        }
+    }
+    content(ActivityKind::Plan, &lines.join("\n"))
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum IgnoreReason {
@@ -60,7 +130,14 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
         return ParsedLine::Ignored(IgnoreReason::MalformedKnownType("item.type"));
     };
     let status = match item.get("status").and_then(Value::as_str) {
-        Some("failed" | "cancelled") => ToolStatus::Failed,
+        Some("failed" | "cancelled" | "declined") => ToolStatus::Failed,
+        _ if item
+            .get("exit_code")
+            .and_then(Value::as_i64)
+            .is_some_and(|c| c != 0) =>
+        {
+            ToolStatus::Failed
+        }
         Some("completed") => ToolStatus::Completed,
         _ if event_type == "item.completed" => ToolStatus::Completed,
         _ => ToolStatus::InProgress,
@@ -72,6 +149,11 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
                 |text| ParsedLine::Final(text.into()),
             )
         }
+        "reasoning" if event_type == "item.completed" => content(
+            ActivityKind::Reasoning,
+            item.get("text").and_then(Value::as_str).unwrap_or(""),
+        ),
+        "todo_list" if event_type == "item.completed" => plan(item),
         "agent_message" | "reasoning" | "todo_list" => ParsedLine::Event(AgentEvent::Heartbeat),
         "command_execution" => ParsedLine::Event(AgentEvent::ToolCall {
             name: item
@@ -80,6 +162,7 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
                 .unwrap_or("command_execution")
                 .into(),
             status,
+            detail: tool_detail(item),
         }),
         "mcp_tool_call" => {
             let Some(tool) = item.get("tool").and_then(Value::as_str) else {
@@ -89,11 +172,16 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
                 .get("server")
                 .and_then(Value::as_str)
                 .map_or_else(|| tool.into(), |server| format!("{server}.{tool}"));
-            ParsedLine::Event(AgentEvent::ToolCall { name, status })
+            ParsedLine::Event(AgentEvent::ToolCall {
+                name,
+                status,
+                detail: None,
+            })
         }
         "file_change" | "web_search" => ParsedLine::Event(AgentEvent::ToolCall {
             name: kind.into(),
             status,
+            detail: tool_detail(item),
         }),
         "error" => ParsedLine::Ignored(IgnoreReason::Diagnostic(message(item))),
         _ => ParsedLine::Ignored(IgnoreReason::UnknownType(format!("{event_type}:{kind}"))),

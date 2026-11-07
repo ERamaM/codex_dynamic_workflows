@@ -64,7 +64,7 @@ impl AgentModel {
                 self.input_tokens = self.input_tokens.saturating_add(*input);
                 self.output_tokens = self.output_tokens.saturating_add(*output);
             }
-            AgentEvent::ToolCall { name, status } => {
+            AgentEvent::ToolCall { name, status, .. } => {
                 if *status != ToolStatus::InProgress
                     && let Some(call) =
                         self.tools.iter_mut().rev().find(|call| {
@@ -80,7 +80,7 @@ impl AgentModel {
                 }
             }
             AgentEvent::Diagnostic { message } => self.diagnostics.push(message.clone()),
-            AgentEvent::Started { .. } | AgentEvent::Heartbeat => {}
+            AgentEvent::Started { .. } | AgentEvent::Heartbeat | AgentEvent::Activity { .. } => {}
         }
     }
     fn finish(&mut self, outcome: &AgentOutcome) {

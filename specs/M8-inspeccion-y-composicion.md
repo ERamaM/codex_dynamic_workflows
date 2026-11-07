@@ -59,6 +59,15 @@ Anota en `M0-resultados.md`:
 
 ## Tarea 2: Eventos de actividad
 
+**Implementada y comprobada en Windows (2026-11-07).** RED observado por tipos
+ausentes; después pasan el parser, la conservación de mensajes intermedios y
+traza íntegra, los límites UTF-8, la compatibilidad JSON anterior y el reloj
+de inactividad con backend falso. `cargo xtask check` y
+`cargo test --workspace --locked --offline`: exit0. La representación de esta
+actividad en el panel corresponde a T5; la comprobación Linux queda para el
+gate nativo de M8. Los casos de herramientas son sintéticos, identificados
+como tales; no resuelven D8-actividad.
+
 **Archivos:** modifica `crates/wf-core/src/types.rs`, `crates/wf-codex/src/events.rs` y `crates/wf-codex/src/backend.rs`.
 
 **Produce:**

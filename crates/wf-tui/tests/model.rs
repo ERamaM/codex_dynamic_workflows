@@ -26,6 +26,7 @@ fn fixture() -> Vec<RunEvent> {
             event: AgentEvent::ToolCall {
                 name: "read".into(),
                 status: ToolStatus::InProgress,
+                detail: None,
             },
         },
         RunEvent::AgentUpdate {
@@ -33,6 +34,7 @@ fn fixture() -> Vec<RunEvent> {
             event: AgentEvent::ToolCall {
                 name: "read".into(),
                 status: ToolStatus::Completed,
+                detail: None,
             },
         },
         RunEvent::AgentUpdate {

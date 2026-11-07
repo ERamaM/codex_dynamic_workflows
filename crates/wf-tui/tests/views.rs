@@ -51,6 +51,7 @@ fn fixture() -> Vec<RunModel> {
                 event: AgentEvent::ToolCall {
                     name: "read users.ts".into(),
                     status: ToolStatus::Completed,
+                    detail: None,
                 },
             });
         }

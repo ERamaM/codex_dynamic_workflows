@@ -29,6 +29,17 @@ saneado en `specs/evidence/m8-activity-windows.json`. Captura, metadatos y
 decisiones detallados en M0-resultados.
 Las comprobaciones finales de M8 y la limpieza periódica quedan pendientes.
 
+T2: normalización de Activity (mensaje, razonamiento y plan) y ToolDetail
+opcionales compatibles con ToolCall antiguo. Fragmentos de texto hasta4KiB,
+cola de salida hasta4KiB y50 rutas con indicador de truncado; cortes UTF-8
+válidos. Cada mensaje completado se emite y sigue actualizando final_text
+completo; la traza original se conserva. RED observado antes de implementar
+tipos/eventos; luego pasan los tests específicos, incluido el temporizador
+de inactividad con backend falso. `cargo xtask check` y
+`cargo test --workspace --locked --offline` pasan en Windows (exit0), recibo
+local `.test-homes/m8-t2-workspace.log`. No se han lanzado modelos en T2.
+Linux y representación TUI se comprobarán en las tareas/gates correspondientes.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

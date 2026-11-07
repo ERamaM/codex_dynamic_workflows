@@ -32,7 +32,7 @@ fn tool_fixture_gives_tool_call() {
         .lines()
         .map(parse_event_line)
         .collect();
-    assert!(events.iter().any(|line|matches!(line,ParsedLine::Event(AgentEvent::ToolCall{name,status:ToolStatus::InProgress}) if name=="m0-probe.ping")));
+    assert!(events.iter().any(|line|matches!(line,ParsedLine::Event(AgentEvent::ToolCall{name,status:ToolStatus::InProgress,..}) if name=="m0-probe.ping")));
     assert!(events.iter().any(|line| matches!(
         line,
         ParsedLine::Event(AgentEvent::ToolCall {

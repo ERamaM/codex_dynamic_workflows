@@ -78,13 +78,51 @@ pub enum ToolStatus {
     Failed,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ActivityKind {
+    #[default]
+    Message,
+    Reasoning,
+    Plan,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ToolDetail {
+    pub exit_code: Option<i64>,
+    pub output_tail: Option<String>,
+    pub files: Vec<String>,
+    pub truncated: bool,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {
-    Started { session_id: Option<String> },
-    ToolCall { name: String, status: ToolStatus },
-    Tokens { input: u64, output: u64 },
-    Diagnostic { message: String },
+    Started {
+        session_id: Option<String>,
+    },
+    ToolCall {
+        name: String,
+        status: ToolStatus,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        detail: Option<ToolDetail>,
+    },
+    Activity {
+        #[serde(default)]
+        kind: ActivityKind,
+        #[serde(default)]
+        text: String,
+        #[serde(default)]
+        truncated: bool,
+    },
+    Tokens {
+        input: u64,
+        output: u64,
+    },
+    Diagnostic {
+        message: String,
+    },
     Heartbeat,
 }
 

@@ -17,6 +17,51 @@ fn completed(text: &str) -> FakePlan {
         },
     }
 }
+
+#[tokio::test(start_paused = true)]
+async fn activity_resets_stall_timer() {
+    struct Paced;
+    impl wf_core::AgentBackend for Paced {
+        fn run(
+            &self,
+            _spec: AgentSpec,
+            events: tokio::sync::mpsc::Sender<AgentEvent>,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AgentOutcome> + Send + '_>>
+        {
+            Box::pin(async move {
+                for _ in 0..3 {
+                    tokio::time::sleep(Duration::from_millis(6)).await;
+                    events
+                        .send(AgentEvent::Activity {
+                            kind: wf_core::ActivityKind::Reasoning,
+                            text: "working".into(),
+                            truncated: false,
+                        })
+                        .await
+                        .unwrap();
+                }
+                tokio::time::sleep(Duration::from_millis(6)).await;
+                AgentOutcome::Completed {
+                    text: "OK".into(),
+                    value: None,
+                    worktree: None,
+                }
+            })
+        }
+    }
+    let scheduler = Scheduler::new(Arc::new(Paced), Limits::default(), None).unwrap();
+    let mut spec = AgentSpec::new("paced");
+    spec.stall_ms = Some(10);
+    assert_eq!(scheduler.start_agent(spec).await.unwrap(), json!("OK"));
+    assert!(
+        !scheduler
+            .events()
+            .unwrap()
+            .iter()
+            .any(|event| matches!(event, RunEvent::Retry { .. }))
+    );
+}
 fn setup(
     plans: Vec<FakePlan>,
     limits: Limits,

@@ -24,6 +24,34 @@ static TRACE: AtomicU64 = AtomicU64::new(0);
 const MAX_LINE: usize = 8 * 1024 * 1024;
 const TAIL: usize = 64 * 1024;
 
+#[cfg(test)]
+mod activity_tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn intermediate_message_emits_activity_and_keeps_final_text()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let first = "intermediate";
+        let last = "界".repeat(2000);
+        let trace = [first, last.as_str()].map(|text| {
+            serde_json::json!({"type":"item.completed","item":{"type":"agent_message","text":text}}).to_string() + "\n"
+        }).concat();
+        let raw = tempfile::NamedTempFile::new()?;
+        let (send, mut receive) = mpsc::channel(8);
+        let output = stdout(trace.as_bytes(), raw.reopen()?, send).await?;
+        assert_eq!(output.final_text.as_deref(), Some(last.as_str()));
+        assert!(
+            matches!(receive.recv().await, Some(AgentEvent::Activity { kind: wf_core::ActivityKind::Message, text, truncated:false }) if text==first)
+        );
+        assert!(
+            matches!(receive.recv().await, Some(AgentEvent::Activity { kind: wf_core::ActivityKind::Message, text, truncated:true }) if text.len()<=4096)
+        );
+        assert!(receive.recv().await.is_none());
+        assert_eq!(std::fs::read_to_string(raw.path())?, trace);
+        Ok(())
+    }
+}
+
 #[derive(Debug, Default)]
 struct Output {
     final_text: Option<String>,
@@ -52,7 +80,15 @@ async fn stdout(
                     ParsedLine::Event(event) => {
                         let _ = events.send(event).await;
                     }
-                    ParsedLine::Final(text) => output.final_text = Some(text),
+                    ParsedLine::Final(text) => {
+                        let _ = events
+                            .send(crate::events::activity(
+                                wf_core::ActivityKind::Message,
+                                &text,
+                            ))
+                            .await;
+                        output.final_text = Some(text);
+                    }
                     ParsedLine::Completed { tokens } => {
                         output.completed = true;
                         let event = tokens.map_or_else(|| AgentEvent::Diagnostic { message: "Codex completed without token usage; budget cannot be measured for this agent".into() }, |(input,output)| AgentEvent::Tokens { input, output });
