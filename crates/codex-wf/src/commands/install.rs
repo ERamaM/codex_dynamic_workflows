@@ -1,6 +1,6 @@
 use crate::{
     commands::digest,
-    embedded::{WORKFLOW_API, WORKFLOW_SKILL},
+    embedded::{LOOP_SKILL, MONITOR_SKILL, WORKFLOW_API, WORKFLOW_SKILL},
 };
 use serde::{Deserialize, Serialize};
 use std::{
@@ -15,6 +15,8 @@ use wf_core::{AgentBackend, BackendRequest};
 pub(super) const SKILLS: &[(&str, &str)] = &[
     ("skills/workflow/SKILL.md", WORKFLOW_SKILL),
     ("skills/workflow/references/api.md", WORKFLOW_API),
+    ("skills/monitor/SKILL.md", MONITOR_SKILL),
+    ("skills/loop/SKILL.md", LOOP_SKILL),
 ];
 pub(super) const ENV_VARS: &[&str] = &[
     "WT_SESSION",
@@ -22,6 +24,7 @@ pub(super) const ENV_VARS: &[&str] = &[
     "TMUX",
     "TMUX_PANE",
     "CODEX_WF_CODEX",
+    "CODEX_WF_SESSION_HOST",
 ];
 #[derive(Debug, Clone)]
 pub struct InstallPaths {

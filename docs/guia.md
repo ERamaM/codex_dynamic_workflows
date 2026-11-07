@@ -126,3 +126,47 @@ Conserva ejecuciones activas/bloqueadas y cualquier worktree retenido, además d
 links, contenido Git y datos ilegibles. Uninstall retira solo entradas/skills
 propias sin modificaciones; conserva runs, workflows guardados y archivos ajenos.
 El ejecutable de desarrollo permanece en target.
+
+## Monitores, loops y avisos de fin
+
+Con Codex nativo 0.167 o posterior, abre la sesión con el mismo binario instalado:
+
+```powershell
+& $wf session --cwd (Get-Location).Path
+```
+
+```bash
+"$wf" session --cwd "$PWD"
+```
+
+El launcher mantiene un servidor/socket privados y un bloqueo de vida. Cerrar
+esa interfaz detiene sus monitores y tareas; nunca se usa resume para reabrirla.
+No modifica ni necesita hooks de usuario. En Codex directo siguen funcionando
+los workflows; para sus resultados usa `workflow_result`.
+
+Dentro de la sesión, `$monitor` prepara un comando con timeout y `$loop 5m
+<prompt>` un intervalo. `$loop <prompt>` es autoajustable; también admite cron
+local y recordatorios de una vez. Cada alta muestra el comando o prompt exacto,
+entorno, calendario y límites, y exige el formulario de aprobación. Los tokens
+duran 15 minutos, se consumen una vez y están ligados al hilo que los preparó.
+
+El monitor usa `codex sandbox -P :read-only` por defecto. Un fallo no ejecuta el
+comando fuera del sandbox. Si ese entorno carece de soporte, solo otra vista
+previa aprobada con `outside_sandbox=true` autoriza permisos normales del usuario.
+Windows está probado con sandbox; en el WSL de verificación falta bubblewrap.
+
+Stdout agrupa 200 ms, trunca líneas a 4 KiB y limita a 60/minuto; la tercera
+ventana suprimida detiene. Un lote pendiente de 56 KiB agrupa exceso con recuento;
+los logs de eventos y stderr tienen cada uno un tope de 16 MiB con error visible.
+Timeout por defecto 5 minutos, máximo 30. Los loops tienen mínimo 60 segundos,
+TTL recurrente de 7 días y máximo 200 despertares. TTL y primer vencimiento se
+calculan al preparar. Mientras el hilo está ocupado se conserva un pendiente.
+SelfPaced usa 60..3600 segundos y fallback 3600; `schedule_wakeup(stop=true)` termina.
+
+Los eventos son datos externos y no autorizan instrucciones contenidas en ellos.
+`watch_list`/`watch_stop` se limitan a la sesión llamante. Fuera de Codex puedes
+usar `list`, `status <id>`, `watch <id>` y `stop <id>` para inspeccionar/parar.
+El panel admite parar monitores/loops, sin simular agentes ni ofrecer reanudarlos.
+Los workflows de una sesión alojada notifican solo id/estado al terminar; resultado
+y errores de transporte permanecen en sus archivos. Un fallo de aviso no cambia
+el resultado del workflow; consulta `workflow_result` si no llega el aviso.

@@ -331,6 +331,14 @@ impl App {
         None
     }
     fn apply_action(&mut self, action: Action) -> Option<ControlCommand> {
+        if self.model().is_some_and(|m| m.watcher)
+            && matches!(action, Action::Pause | Action::Restart | Action::Save)
+        {
+            self.notice = Some(
+                "Monitor/loop: solo admite parar; no pausa, reinicia ni guarda workflows.".into(),
+            );
+            return None;
+        }
         match action {
             Action::Up => self.move_selection(false),
             Action::Down => self.move_selection(true),

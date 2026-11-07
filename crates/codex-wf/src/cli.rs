@@ -5,6 +5,7 @@ use crate::{
 };
 use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc};
+use wf_core::AgentBackend;
 use wf_store::state_root;
 
 #[derive(Debug, Parser)]
@@ -19,6 +20,16 @@ pub enum Command {
     Uninstall,
     Doctor,
     Mcp,
+    /// Start a native Codex frontend whose monitors and loops stop when it closes.
+    Session {
+        #[arg(long)]
+        cwd: Option<PathBuf>,
+        #[arg(long)]
+        model: Option<String>,
+        #[arg(long, default_value="read-only", value_parser=["read-only","workspace-write"])]
+        sandbox: String,
+        prompt: Option<String>,
+    },
     Run {
         script: PathBuf,
         #[arg(long, default_value = "null")]
@@ -36,6 +47,14 @@ pub enum Command {
     },
     #[command(hide = true)]
     Watcher {
+        id: String,
+    },
+    #[command(hide = true)]
+    Notify {
+        id: String,
+    },
+    #[command(hide = true)]
+    SessionServer {
         id: String,
     },
     Status {
@@ -116,7 +135,15 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Mcp => crate::mcp::serve(root).await?,
+        Command::Session {
+            cwd,
+            model,
+            sandbox,
+            prompt,
+        } => session_cli(&root, cwd, model, prompt, sandbox).await?,
         Command::Watcher { id } => commands::watcher::run_current(&root, &id).await?,
+        Command::Notify { id } => crate::notify::run_current(&root, &id).await?,
+        Command::SessionServer { id } => session_server_cli(&root, &id).await?,
         Command::Clean {
             older_than,
             dry_run: _,
@@ -139,25 +166,11 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             };
             runner::execute(dir, Arc::new(backend)).await?;
         }
-        Command::List => {
-            for dir in commands::list_runs(&root)? {
-                println!(
-                    "{}\t{}",
-                    commands::run_id(&dir)?,
-                    runner::status(&dir)?.status
-                );
-            }
-        }
+        Command::List => print_list(&root)?,
         Command::Watch { run_id, state_root } => {
             commands::watch::run(state_root.as_deref().unwrap_or(&root), run_id.as_deref()).await?;
         }
-        Command::Status { run_id } => {
-            let dir = commands::select_run(&root, run_id.as_deref())?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&runner::status(&dir)?).map_err(|e| e.to_string())?
-            );
-        }
+        Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume { run_id, force, yes } => resume_cli(&root, run_id.as_deref(), force, yes)?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
         Command::Pause { run_id } => print_control(&root, run_id, ControlCommand::Pause).await?,
@@ -258,4 +271,80 @@ fn run_cli(
     commands::launch_runner(&dir)?;
     println!("{}", commands::run_id(&dir)?);
     Ok(())
+}
+
+async fn session_cli(
+    root: &std::path::Path,
+    cwd: Option<PathBuf>,
+    model: Option<String>,
+    prompt: Option<String>,
+    sandbox: String,
+) -> Result<(), String> {
+    let home = commands::InstallPaths::current(root.into())?.codex_home;
+    let cwd = cwd
+        .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let backend = Arc::new(wf_codex::CodexBackend {
+        program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+        cwd: cwd.clone(),
+        run_dir: root.into(),
+    });
+    commands::session::require_host_version(
+        &backend.manage(wf_core::BackendRequest::Version).await?,
+    )?;
+    commands::session::run(
+        root,
+        &home,
+        commands::session::SessionOptions {
+            cwd,
+            model,
+            prompt,
+            sandbox,
+        },
+        backend,
+    )
+    .await
+}
+
+fn print_list(root: &std::path::Path) -> Result<(), String> {
+    for dir in commands::list_runs(root)? {
+        println!(
+            "{}\t{}",
+            commands::run_id(&dir)?,
+            runner::status(&dir)?.status
+        );
+    }
+    for paths in commands::watcher::list(root)? {
+        println!(
+            "{}\t{}",
+            paths.id(),
+            commands::watcher::status(root, paths.id())?.status
+        );
+    }
+    Ok(())
+}
+fn print_status(root: &std::path::Path, id: Option<&str>) -> Result<(), String> {
+    let value = if let Some(id) = id.filter(|id| {
+        commands::watcher::WatchPaths::open(root, id).is_ok_and(|paths| paths.spec().is_file())
+    }) {
+        commands::watcher::details(root, id)?
+    } else {
+        serde_json::to_value(runner::status(&commands::select_run(root, id)?)?)
+            .map_err(|e| e.to_string())?
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+async fn session_server_cli(root: &std::path::Path, id: &str) -> Result<(), String> {
+    let backend = Arc::new(wf_codex::CodexBackend {
+        program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
+        run_dir: root.join("sessions").join(id),
+    });
+    commands::session::serve_server(root, id, backend).await
 }

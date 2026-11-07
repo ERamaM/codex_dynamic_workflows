@@ -1,8 +1,9 @@
+mod loops;
 mod paths;
 mod process;
 use crate::runner::write_json;
 pub use paths::WatchPaths;
-pub use process::launch;
+pub use process::{launch, launch_with_program};
 use serde::{Deserialize, Serialize};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
@@ -27,12 +28,14 @@ use wf_watch::{
 )]
 pub enum WatchDefinition {
     Monitor(MonitorSpec),
+    Loop(wf_watch::Job),
 }
 impl WatchDefinition {
     #[must_use]
     pub fn session(&self) -> &SessionRef {
         match self {
             Self::Monitor(spec) => &spec.session,
+            Self::Loop(job) => &job.session,
         }
     }
 }
@@ -162,6 +165,22 @@ pub fn list(root: &Path) -> Result<Vec<WatchPaths>, String> {
     output.sort_by(|a, b| a.id().cmp(b.id()));
     Ok(output)
 }
+/// # Errors
+/// Returns durable definition and current job state, not a stale prepared wake count.
+pub fn details(root: &Path, id: &str) -> Result<serde_json::Value, String> {
+    let paths = WatchPaths::open(root, id)?;
+    let definition = paths.definition()?;
+    let job = if matches!(definition, WatchDefinition::Loop(_)) {
+        Some(crate::runner::read_json::<wf_watch::Job>(
+            &paths.path().join("job.json"),
+        )?)
+    } else {
+        None
+    };
+    Ok(
+        serde_json::json!({"id":id,"status":status(root,id)?.status,"state":status(root,id)?,"definition":definition,"job":job,"path":paths.path(),"resultPath":paths.result(),"eventsPath":paths.events(),"stderrPath":paths.stderr()}),
+    )
+}
 fn finish(paths: &WatchPaths, end: MonitorEnd) -> Result<(), String> {
     let (status, run_status) = match &end {
         MonitorEnd::Exited { code: Some(0), .. } => ("completed", RunStatus::Completed),
@@ -217,7 +236,17 @@ pub async fn run_worker(
     if paths.saved_state()?.status != "approved" {
         return Err("watcher is not approved; no command started".into());
     }
-    let WatchDefinition::Monitor(spec) = paths.definition()?;
+    let approved_hash: String = crate::runner::read_json(&paths.path().join("approval.json"))?;
+    if crate::mcp::watch::watch_fingerprint(&paths)? != approved_hash {
+        return Err("approved definition changed; no work started".into());
+    }
+    let definition = paths.definition()?;
+    if let WatchDefinition::Loop(job) = definition {
+        return loops::run(&paths, job, delivery).await;
+    }
+    let WatchDefinition::Monitor(spec) = definition else {
+        return Err("expected monitor".into());
+    };
     if spec.id != id || spec.stderr_path != paths.stderr() {
         return Err("watcher definition paths/id changed".into());
     }
@@ -266,10 +295,13 @@ pub async fn run_worker(
 pub async fn run_current(root: &Path, id: &str) -> Result<(), String> {
     let paths = WatchPaths::open(root, id)?;
     let definition = paths.definition()?;
-    let WatchDefinition::Monitor(spec) = definition;
+    let cwd = match definition {
+        WatchDefinition::Monitor(spec) => spec.cwd,
+        WatchDefinition::Loop(_) => std::env::current_dir().map_err(|e| e.to_string())?,
+    };
     let backend = Arc::new(wf_codex::CodexBackend {
         program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
-        cwd: spec.cwd,
+        cwd,
         run_dir: paths.path().into(),
     });
     let delivery = Arc::new(CodexQueueDelivery::new(root.into(), backend.clone()));

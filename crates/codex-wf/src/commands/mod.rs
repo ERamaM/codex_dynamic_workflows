@@ -9,6 +9,7 @@ mod uninstall;
 pub use doctor::{DoctorCheck, DoctorReport, doctor, doctor_current};
 pub use install::{InstallPaths, InstallReport, install};
 pub use uninstall::uninstall;
+pub mod session;
 pub mod watch;
 pub mod watcher;
 pub use resume::{resume_warning, validate_resume};

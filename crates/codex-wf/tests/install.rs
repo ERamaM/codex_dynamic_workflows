@@ -29,6 +29,33 @@ impl AgentBackend for AdminFixture {
         })
     }
 }
+#[tokio::test]
+async fn install_preserves_existing_user_hooks_and_uninstall_removes_only_own_assets() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let hooks = b"{\"foreign\":\"do not rewrite even whitespace\"}\n";
+    std::fs::write(paths.codex_home.join("hooks.json"), hooks).unwrap();
+    let original = "# foreign hook settings\n[hooks]\nenabled=true # retained\n";
+    std::fs::write(paths.codex_home.join("config.toml"), original).unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    assert!(
+        std::fs::read_to_string(paths.codex_home.join("config.toml"))
+            .unwrap()
+            .contains(original)
+    );
+    uninstall(&paths).unwrap();
+    assert_eq!(
+        std::fs::read(paths.codex_home.join("hooks.json")).unwrap(),
+        hooks
+    );
+    assert!(
+        std::fs::read_to_string(paths.codex_home.join("config.toml"))
+            .unwrap()
+            .contains(original)
+    );
+    assert!(!paths.codex_home.join("skills/loop/SKILL.md").exists());
+}
 fn paths(root: &Path) -> InstallPaths {
     let binary = root.join("bin café spaces").join(if cfg!(windows) {
         "codex-wf.exe"
@@ -57,6 +84,9 @@ async fn install_is_idempotent_and_preserves_comments_and_other_servers() {
     assert!(first.contains("WT_SESSION") && first.contains("TMUX_PANE"));
     assert!(first.contains("codex-wf"));
     assert!(paths.codex_home.join("skills/workflow/SKILL.md").is_file());
+    assert!(paths.codex_home.join("skills/monitor/SKILL.md").is_file());
+    assert!(paths.codex_home.join("skills/loop/SKILL.md").is_file());
+    assert!(first.contains("CODEX_WF_SESSION_HOST"));
     install(&paths, &AdminFixture).await.unwrap();
     assert_eq!(std::fs::read_to_string(config).unwrap(), first);
     assert!(

@@ -159,6 +159,29 @@ pub enum MonitorEnd { Exited { code: Option<i32>, events: u64 }, TimedOut { even
 
 ## Tarea 4: Herramientas, skills y panel
 
+Implementada: siete herramientas con caller tomado de metadata MCP, host propio
+por entorno heredado, tokens de 15 min/uso ?nico ligados a preview y SHA de
+spec/job. Start exige elicitation, revalida tras aprobar y el worker verifica
+approval.json antes de ejecutar. Schedule solo modifica SelfPaced aprobado de
+ese caller, con 60..3600 s y stop; listado/parada no cruzan sesiones. Estado de
+job actual separado del spec; panel y CLI muestran watchers y solo permiten stop.
+Skills embebidas v?lidas con quick_validate; hooks ajenos se conservan byte a byte.
+Launcher 0.167+ mantiene foreground Unix y supervisor independiente, sin controlar
+por PID: si pierde lease del launcher o recibe stop, cancela el app-server.
+Backend falso prueba muerte del lease; native Windows sin auth abre TUI, y matar
+solo el launcher propio eliminó toda la familia registrada. Workflow de caller
+hosted registra solo id/estado y notifica al quedar idle; fallo no altera resultado.
+
+Gates nativos Windows: monitor sandboxed, un evento/exit0, final M6_MONITOR_WOKE;
+loop every1m max2, un despertar y watch_stop, final M6_LOOP_WOKE_AND_STOPPED.
+Verificadores E2E TUI-asistidos ignorados ejecutados verdes sobre rollout real.
+Gate cierre con comando silencioso/job a un día pasa, comando PID desaparece.
+Aviso de workflow sin agentes también real: M6_WORKFLOW_READY y después
+M6_WORKFLOW_NOTIFIED, result answer42 y notification-delivery queued sin error.
+Homes privados, Allow una vez, elicitation True; auth y procesos propios retirados.
+No se repiten modelos verdes. CI final y WSL se registran al cerrar el hito;
+modelos/TUI Linux siguen bloqueados por login D2 y CLI instalado 0.166.
+
 **Archivos:** modifica `crates/codex-wf/src/mcp/tools.rs`, `commands/list.rs`, `commands/stop.rs` y `commands/install.rs`; crea `skills/loop/SKILL.md` y `skills/monitor/SKILL.md`, embebidas en el binario.
 
 **Herramientas MCP:**
@@ -191,7 +214,7 @@ pub enum MonitorEnd { Exited { code: Option<i32>, events: u64 }, TimedOut { even
 ## Aceptación
 
 - [ ] `cargo xtask ci` pasa en Windows y WSL.
-- [ ] Un monitor despierta una sesión inactiva con un evento marcado como externo.
-- [ ] `$loop 1m` dispara, y `watch_stop` lo detiene.
+- [x] Un monitor despierta una sesión inactiva con un evento marcado como externo.
+- [x] `$loop 1m` dispara, y `watch_stop` lo detiene.
 - [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos.
-- [ ] Si algo solo puede comprobarlo una persona, consta en `verificacion-final.md`.
+- [x] Si algo solo puede comprobarlo una persona, consta en `verificacion-final.md`.

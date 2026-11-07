@@ -1,9 +1,49 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0–M5 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M6.**
+**Estado actual: objetivo activo. M0–M6 implementados; CI WSL final M6 en preparación. E2E Linux requiere login y aceptación visual requiere persona. Sigue M7 tras el CI.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M6 en curso
+
+T4 completa en código. Siete herramientas, caller/token/fingerprint y worker
+sin ejecución previa; pruebas de rechazo, caducidad, manipulación, scope, clamps,
+stop, hooks y panel pasan. Skills loop/monitor validadas con quick_validate.
+CLI session exige0.167; supervisor propio vigila lease de launcher (no PID).
+Frontend conserva grupo foreground Unix; servidor en grupo/sesión separado.
+Nuevo test rojo por API host_server ausente, luego verde al soltar lease.
+Windows nativo sin auth: login UI alcanzada; muerte forzada solo de launcher
+PID31284, ruta/comando revalidados, eliminó toda familia registrada (JSON bajo
+.test-homes/m6-api/supervised-family-before/after). Cierre normal también probado.
+
+Gates M6 Windows nativos, homes privados y formularios normales Allow una vez/True:
+- Monitor monitor-bb0b057b6fab49e5baeb20318054793f: sandbox read-only, exit0,
+  events1. TUI pasó de M6_MONITOR_READY a M6_MONITOR_WOKE sin otra entrada.
+- Loop loop-cec7c780a6104e468f900f8319bcb3a6: every60 s, max2, wakes1,
+  watch_stop por MCP y estado stopped; final M6_LOOP_WOKE_AND_STOPPED.
+- Hilo real 01a1b38c-ed8b-7352-bf1a-1901c3427acc. Los dos verificadores
+  e2e_monitor_event_wakes_session y e2e_loop_fires_once_and_stops pasan contra
+  rollout nativo, con evento externo y respuesta final posterior, no solo ack.
+  Son gates asistidos por TUI; no lanzan otro modelo al verificar evidencia.
+- e2e_host_close_stops_quiet_monitor_and_job pasa25.72 s: TUI cerrada con monitor
+  silencioso propio activo y job a un día; session_closed ambos y PID30036 ausente.
+  close-ready/close-verified.json y visible-evidence.json en .test-homes/m6-e2e.
+- Workflow sin agentes run-1794014865182-cf49916e8476476f8de8a9d9fae0d93a:
+  result answer42, completed; notification solo id/status, delivery queued/errornull.
+  Hilo01a1b39c-1fd7-7121-9100-f58f6a21d14a respondió M6_WORKFLOW_READY y después
+  M6_WORKFLOW_NOTIFIED sin query/poll. Evidencia pública filtrada en
+  .test-homes/m6-notify-v2/visible-evidence.json.
+Auth temporal ausente y sin procesos propios tras ambos gates. Primer wrapper
+notify tenía BOM duplicado antes de inferencia; se canceló, corrigió y repitió
+solo ese arranque en raíz nueva. Auth del primer intento también ausente.
+Ningún modelo verde fue repetido. Cambios posteriores de supervisor se prueban
+sin auth/modelos: no cambian el transporte de encolado ni contenido de mensajes.
+
+CI final Windows208 con supervisor pasa completo con escalación por lock deny
+(sandbox dio read-only advisory-dbs); WSL tras commit. Log final
+.test-homes/m6-supervised-windows-ci.log/.exit0. Linux real sigue D2
+(login requiere persona), CLI instalado0.166 y bubblewrap ausente; alternativa
+outside sandbox se exige visible y aprobada, nunca automática. Resto continúa.
+
 
 T3 implementada: cargo test -p wf-watch --test monitor --locked --offline
 pasa 9/9 Windows, incluido evento antes del fin, cancelación y comprobación del

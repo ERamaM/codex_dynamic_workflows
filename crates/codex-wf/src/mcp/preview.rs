@@ -46,6 +46,15 @@ impl WorkflowService {
     /// # Errors
     /// Reports invalid source, ambiguous selection, paths, resume state or pending limit.
     pub fn prepare(&mut self, request: PrepareRequest) -> Result<PreparedWorkflow, String> {
+        self.prepare_in_session(request, None)
+    }
+    /// # Errors
+    /// As prepare, additionally binding completion delivery and approval to the caller.
+    pub fn prepare_in_session(
+        &mut self,
+        request: PrepareRequest,
+        session: Option<wf_watch::SessionRef>,
+    ) -> Result<PreparedWorkflow, String> {
         let now = Instant::now();
         self.tokens
             .retain(|_, p| now.saturating_duration_since(p.issued_at()) < Duration::from_mins(15));
@@ -120,22 +129,19 @@ impl WorkflowService {
                 .or_else(|| previous.as_ref().and_then(|c| c.budget)),
         );
         config.source_path = source_path;
+        config.notification_session = session;
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
         let mut preview = commands::preview(&candidate, false)?;
-        if let Some(original) = &resume {
-            let entries =
-                wf_store::read_journal(original.journal_path()).map_err(|e| e.to_string())?;
-            let reuse = wf_engine::ReusePolicy::from_journal(&entries)?;
+        if let Some(session) = &config.notification_session {
             writeln!(
                 preview,
-                "Resume {}: at most {} cached agents",
-                commands::run_id(original)?,
-                reuse.cached_count()
+                "Completion notification to hosted session {} / {} (run id/status only).",
+                session.host_id, session.thread_id
             )
             .map_err(|e| e.to_string())?;
-            if let Some(warning) = commands::resume_warning(original)? {
-                writeln!(preview, "WARNING: {warning}").map_err(|e| e.to_string())?;
-            }
+        }
+        if let Some(original) = &resume {
+            append_resume_preview(&mut preview, original)?;
         }
         let run_id = commands::run_id(&candidate)?;
         let token = uuid::Uuid::new_v4().to_string();
@@ -148,4 +154,21 @@ impl WorkflowService {
             expires_in_seconds: 900,
         })
     }
+}
+
+fn append_resume_preview(preview: &mut String, original: &wf_store::RunDir) -> Result<(), String> {
+    let entries = wf_store::read_journal(original.journal_path()).map_err(|e| e.to_string())?;
+    let reuse = wf_engine::ReusePolicy::from_journal(&entries)?;
+    writeln!(
+        preview,
+        "Resume {}: at most {} cached agents",
+        commands::run_id(original)?,
+        reuse.cached_count()
+    )
+    .map_err(|e| e.to_string())?;
+    if let Some(warning) = commands::resume_warning(original)? {
+        writeln!(preview, "WARNING: {warning}").map_err(|e| e.to_string())?;
+    }
+
+    Ok(())
 }

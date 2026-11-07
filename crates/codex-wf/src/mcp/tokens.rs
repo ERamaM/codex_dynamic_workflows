@@ -16,6 +16,15 @@ pub struct PendingStart {
     issued: Instant,
 }
 impl PendingStart {
+    /// # Errors
+    /// A hosted workflow can only be started by the exact caller that prepared it.
+    pub fn verify_caller(&self, caller: Option<&wf_watch::SessionRef>) -> Result<(), String> {
+        let config = RunConfig::load(&self.candidate)?;
+        if config.notification_session.as_ref() != caller {
+            return Err("workflow caller changed since prepare".into());
+        }
+        Ok(())
+    }
     pub(super) fn issued_at(&self) -> Instant {
         self.issued
     }

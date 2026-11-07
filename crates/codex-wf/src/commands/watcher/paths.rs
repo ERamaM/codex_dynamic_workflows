@@ -47,7 +47,7 @@ impl WatchPaths {
             id: id.into(),
         })
     }
-    pub(super) fn create(&self) -> Result<(), String> {
+    pub(crate) fn create(&self) -> Result<(), String> {
         fs::create_dir_all(self.root.join("watchers")).map_err(|e| e.to_string())?;
         fs::create_dir(&self.directory).map_err(|e| e.to_string())
     }
@@ -87,13 +87,17 @@ impl WatchPaths {
     pub fn stop_marker(&self) -> PathBuf {
         self.directory.join("stop")
     }
-    pub(super) fn definition(&self) -> Result<WatchDefinition, String> {
+    /// # Errors
+    /// Reports a missing or malformed definition.
+    pub fn definition(&self) -> Result<WatchDefinition, String> {
         read_json(&self.spec())
     }
-    pub(super) fn saved_state(&self) -> Result<WatcherState, String> {
+    /// # Errors
+    /// Reports a missing or malformed state.
+    pub fn saved_state(&self) -> Result<WatcherState, String> {
         read_json(&self.state())
     }
-    pub(super) fn save_definition(&self, definition: &WatchDefinition) -> Result<(), String> {
+    pub(crate) fn save_definition(&self, definition: &WatchDefinition) -> Result<(), String> {
         write_json(&self.spec(), definition)
     }
 }

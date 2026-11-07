@@ -69,7 +69,13 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
             "Token usage unavailable for {unknown} agents; known usage is a lower bound."
         ));
     }
-    let budget = runner::RunConfig::load(dir)?.budget;
+    let config = runner::RunConfig::load(dir)?;
+    let budget = config.budget;
+    let notification = if config.notification_session.is_some() {
+        json!({"mode":"hosted-session","automatic":true,"delivery":dir.path().join("notification-delivery.json"),"message":"Id/status queued when idle; closing caller cancels pending delivery. Transport errors do not change workflow result."})
+    } else {
+        json!({"mode":"query","automatic":false,"message":"Read workflow_result; completion is shown in the panel. Use codex-wf session for automatic notices."})
+    };
     let spent = input.saturating_add(output);
     Ok(json!({
         "runId":commands::run_id(dir)?, "status":state.status, "paused":state.paused,
@@ -77,7 +83,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
         "failures":failures,"worktrees":worktrees,
         "tokens":{"inputKnown":input,"outputKnown":output,"totalKnown":input.saturating_add(output),"total":if unknown==0 {Some(input.saturating_add(output))} else {None},"agentsWithUnknownUsage":unknown},
         "budget":{"total":budget,"spentKnown":spent,"remaining":if unknown==0 {budget.map(|n|n.saturating_sub(spent))} else {None},"usageComplete":unknown==0,"exhausted":budget.is_some_and(|n|spent>=n),"policy":"Stops new agents at known token ceiling; active agents can overshoot. Missing usage prevents exact enforcement."},
-        "notification":{"mode":"query","automatic":false,"message":"Automatic delivery to the calling Codex session is not verified. Read workflow_result; completion is shown in the panel."},
+        "notification":notification,
         "paths":{"run":dir.path(),"events":dir.events_path(),"journal":dir.journal_path(),"result":dir.result_path()},
     }))
 }

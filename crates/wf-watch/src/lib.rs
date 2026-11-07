@@ -15,6 +15,6 @@ pub use monitor::{
     run_monitor_with_backend,
 };
 pub use schedule::{
-    ParsedInterval, Schedule, ScheduleError, parse_interval, parse_interval_report,
+    ParsedInterval, Schedule, ScheduleError, format_utc, parse_interval, parse_interval_report,
 };
 pub use session::{HostEndpoint, SessionHost, SessionRef};

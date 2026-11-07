@@ -4,7 +4,8 @@ Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes 
 
 **Estado:** M0–M5 implementados con CI Windows/WSL: workflows guardados,
 presupuesto y limpieza disponibles. E2E Windows comprobados; Linux requiere login.
-Todavía no hay zip instalable; M6/M7 siguen pendientes.
+M6 añade monitor y loop en sesiones `codex-wf session` (Codex 0.167+).
+Todavía no hay zip instalable; falta M7.
 Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
 
 ## Preparar el entorno de desarrollo

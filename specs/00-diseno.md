@@ -435,7 +435,10 @@ siguen disponibles en Codex directo con consulta de resultados. Identidad de hil
 sale de tools/call, host del entorno propio del launcher, nunca de args del modelo.
 La entrega consulta thread/read y encola por thread/queue/add, sin thread/resume
 ni --resume. Guard liberado, estado cerrado/desconocido o error impiden enviar.
-La biblioteca/codec está probada; launcher e integración se completan en M6 T4.
+Biblioteca/codec, launcher y herramientas implementados en M6 T4. El frontend
+hereda el grupo foreground Unix; un supervisor separado observa el lease del
+launcher y detiene el servidor al perderlo. Cierre normal y abrupto del launcher
+probados en Windows sin auth; Linux nativo con modelo sigue pendiente de login.
 M6 requiere el protocolo verificado 0.167.0; exec/workflows conservan base 0.166.0.
 
 Monitor y `/loop` comparten una misma pieza: algo externo despierta la sesión con un mensaje.

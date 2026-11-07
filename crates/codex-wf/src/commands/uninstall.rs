@@ -49,7 +49,12 @@ pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
         }
     }
     // Nonrecursive removal keeps any user-added files and subdirectories.
-    for relative in ["skills/workflow/references", "skills/workflow"] {
+    for relative in [
+        "skills/workflow/references",
+        "skills/workflow",
+        "skills/monitor",
+        "skills/loop",
+    ] {
         let _ = fs::remove_dir(paths.codex_home.join(relative));
     }
     if report.warnings.is_empty() {

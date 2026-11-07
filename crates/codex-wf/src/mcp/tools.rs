@@ -43,11 +43,25 @@ struct SaveRequest {
     scope: SaveScope,
 }
 
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WatchId {
+    id: String,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WakeRequest {
+    id: String,
+    delay_seconds: Option<u64>,
+    #[serde(default)]
+    stop: bool,
+}
 #[derive(Debug, Clone)]
 pub struct McpServer {
     tool_router: ToolRouter<Self>,
     service: Arc<Mutex<WorkflowService>>,
     root: PathBuf,
+    watches: Arc<Mutex<super::watch::WatchService>>,
 }
 fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
     match value {
@@ -70,20 +84,136 @@ impl McpServer {
         Self {
             tool_router: Self::tool_router(),
             service: Arc::new(Mutex::new(WorkflowService::new(root.clone()))),
+            watches: Arc::new(Mutex::new(super::watch::WatchService::new(root.clone()))),
             root,
         }
     }
 
     #[tool(
+        description = "Prepare a stdout monitor for this calling hosted session. Shows exact shell command, cwd, timeout, environment and all limits. Requires codex-wf session; default is Codex :read-only sandbox, never implicit fallback."
+    )]
+    fn monitor_prepare(
+        &self,
+        Parameters(request): Parameters<super::watch::MonitorRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.watch_caller(context.meta)?;
+            serde_json::to_value(
+                self.watches
+                    .lock()
+                    .map_err(|_| "watch store poisoned")?
+                    .monitor_prepare(request, caller)?,
+            )
+            .map_err(|e| e.to_string())
+        })())
+    }
+    #[tool(
+        description = "Start the exact prepared monitor only after explicit user approval via MCP elicitation. Token and preview must be unchanged, single-use, and belong to this calling session."
+    )]
+    async fn monitor_start(
+        &self,
+        Parameters(request): Parameters<StartRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(self.start_watch(request, context).await)
+    }
+    #[tool(
+        description = "Prepare a bounded loop/reminder in this calling hosted session: every with units, five-field local cron, at_unix_seconds once, or none for SelfPaced. Shows prompt, schedule, expiry and max_wakes. No model work before approval."
+    )]
+    fn loop_prepare(
+        &self,
+        Parameters(request): Parameters<super::watch::LoopRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.watch_caller(context.meta)?;
+            serde_json::to_value(
+                self.watches
+                    .lock()
+                    .map_err(|_| "watch store poisoned")?
+                    .loop_prepare(request, caller, std::time::SystemTime::now())?,
+            )
+            .map_err(|e| e.to_string())
+        })())
+    }
+    #[tool(
+        description = "Start the exact prepared loop/reminder after explicit user approval via MCP elicitation. Never accepts a caller-supplied approved boolean."
+    )]
+    async fn loop_start(
+        &self,
+        Parameters(request): Parameters<StartRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(self.start_watch(request, context).await)
+    }
+    #[tool(
+        description = "Inside an already approved active SelfPaced loop only: set next delay (clamped with notice to 60..3600 seconds), or stop=true. Cannot extend TTL, max_wakes or prompt scope. Only this calling session's job may be changed."
+    )]
+    fn schedule_wakeup(
+        &self,
+        Parameters(request): Parameters<WakeRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.watch_caller(context.meta)?;
+            serde_json::to_value(
+                self.watches
+                    .lock()
+                    .map_err(|_| "watch store poisoned")?
+                    .schedule_wakeup(
+                        &request.id,
+                        &caller,
+                        Duration::from_secs(request.delay_seconds.unwrap_or(3600)),
+                        request.stop,
+                    )?,
+            )
+            .map_err(|e| e.to_string())
+        })())
+    }
+    #[tool(
+        description = "List monitors and jobs belonging to this calling hosted session, with durable paths and limits. Does not start or resume anything."
+    )]
+    fn watch_list(&self, context: RequestContext<RoleServer>) -> CallToolResult {
+        reply((|| {
+            let caller = self.watch_caller(context.meta)?;
+            Ok(
+                json!({"watches":self.watches.lock().map_err(|_|"watch store poisoned")?.list(&caller)?}),
+            )
+        })())
+    }
+    #[tool(
+        description = "Stop only the named monitor/loop belonging to this calling hosted session. Monitor stop kills the command process tree; never touches workflows or another session."
+    )]
+    fn watch_stop(
+        &self,
+        Parameters(request): Parameters<WatchId>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.watch_caller(context.meta)?;
+            self.watches
+                .lock()
+                .map_err(|_| "watch store poisoned")?
+                .stop(&request.id, &caller)?;
+            Ok(json!({"id":request.id,"stopRequested":true}))
+        })())
+    }
+
+    #[tool(
         description = "Validate a workflow without executing it. Returns the exact preview and a single-use approval token expiring in 15 minutes."
     )]
-    fn workflow_prepare(&self, Parameters(request): Parameters<PrepareRequest>) -> CallToolResult {
+    fn workflow_prepare(
+        &self,
+        Parameters(request): Parameters<PrepareRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         reply((|| {
             let prepared = self
                 .service
                 .lock()
                 .map_err(|_| "approval store lock poisoned")?
-                .prepare(request)?;
+                .prepare_in_session(request, super::caller::current(&self.root, context.meta)?)?;
             serde_json::to_value(prepared).map_err(|e| e.to_string())
         })())
     }
@@ -166,6 +296,33 @@ impl McpServer {
     }
 }
 impl McpServer {
+    fn watch_caller(
+        &self,
+        meta: rmcp::model::RequestMetaObject,
+    ) -> Result<wf_watch::SessionRef, String> {
+        super::caller::current(&self.root,meta)?.ok_or_else(||"This tool requires a hosted frontend: close this session and launch codex-wf session with the installed MCP. Ordinary workflow tools still work here.".into())
+    }
+    async fn start_watch(
+        &self,
+        request: StartRequest,
+        context: RequestContext<RoleServer>,
+    ) -> Result<serde_json::Value, String> {
+        let caller = self.watch_caller(context.meta.clone())?;
+        let pending = self
+            .watches
+            .lock()
+            .map_err(|_| "watch store poisoned")?
+            .take(&request.token, &request.preview, &caller, Instant::now())?;
+        let accepted = watch_approval(&context, &request.preview).await?;
+        let id = tokio::task::spawn_blocking(move || {
+            pending.launch(accepted, commands::watcher::launch)
+        })
+        .await
+        .map_err(|e| e.to_string())??;
+        Ok(
+            json!({"id":id,"started":true,"statusCommand":format!("codex-wf status {id}"),"stopCommand":format!("codex-wf stop {id}")}),
+        )
+    }
     async fn open_panel(&self, id: String) -> Result<serde_json::Value, String> {
         let dir = commands::select_run(&self.root, Some(&id))?;
         let cwd = crate::runner::RunConfig::load(&dir)?.cwd;
@@ -203,6 +360,8 @@ impl McpServer {
             .lock()
             .map_err(|_| "approval store lock poisoned")?
             .take(&request.token, &request.preview, Instant::now())?;
+        pending
+            .verify_caller(super::caller::current(&self.root, context.meta.clone())?.as_ref())?;
         let schema = ElicitationSchema::builder()
             .required_property(
                 "approved",
@@ -264,4 +423,40 @@ pub async fn serve(root: PathBuf) -> Result<(), String> {
         .map_err(|e| e.to_string())?;
     server.waiting().await.map_err(|e| e.to_string())?;
     Ok(())
+}
+
+async fn watch_approval(
+    context: &RequestContext<RoleServer>,
+    preview: &str,
+) -> Result<bool, String> {
+    use rmcp::model::{
+        BooleanSchema, ElicitRequestParams, ElicitationAction, ElicitationSchema,
+        PrimitiveSchemaDefinition,
+    };
+    let schema = ElicitationSchema::builder()
+        .required_property(
+            "approved",
+            PrimitiveSchemaDefinition::Boolean(BooleanSchema::default()),
+        )
+        .build()
+        .map_err(std::string::ToString::to_string)?;
+    let response = context
+        .peer
+        .create_elicitation_with_timeout(
+            ElicitRequestParams::FormElicitationParams {
+                meta: None,
+                message: format!("Approve this monitor or loop?\n{preview}"),
+                requested_schema: schema,
+            },
+            Some(Duration::from_secs(120)),
+        )
+        .await
+        .map_err(|e| format!("explicit approval unavailable; nothing started: {e}"))?;
+    Ok(response.action == ElicitationAction::Accept
+        && response
+            .content
+            .as_ref()
+            .and_then(|v| v.get("approved"))
+            .and_then(serde_json::Value::as_bool)
+            == Some(true))
 }

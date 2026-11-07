@@ -3,6 +3,16 @@ use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime};
 
 pub(crate) const LIFETIME: Duration = Duration::from_hours(7 * 24);
+/// Explicit UTC timestamp for approval previews, without platform-specific debug output.
+#[must_use]
+pub fn format_utc(time: SystemTime) -> Option<String> {
+    let duration = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
+    chrono::DateTime::from_timestamp(
+        i64::try_from(duration.as_secs()).ok()?,
+        duration.subsec_nanos(),
+    )
+    .map(|date| date.to_rfc3339())
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
 pub enum Schedule {

@@ -5,6 +5,7 @@ pub use events::{IgnoreReason, ParsedLine, parse_event_line};
 mod admin;
 mod backend;
 mod command;
+mod host;
 mod monitor;
 mod process;
 mod session_rpc;

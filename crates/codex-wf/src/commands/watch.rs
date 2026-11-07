@@ -6,6 +6,7 @@ use std::{
 use wf_core::{ControlCommand, RunEvent, RunStatus};
 use wf_store::RunDir;
 use wf_tui::{App, EventReader, RunModel, terminal::Session};
+mod watches;
 
 #[derive(Debug)]
 struct Entry {
@@ -21,6 +22,7 @@ pub struct WatchState {
     root: PathBuf,
     only: Option<String>,
     entries: Vec<Entry>,
+    watches: Vec<watches::WatchEntry>,
 }
 impl WatchState {
     /// # Errors
@@ -31,13 +33,21 @@ impl WatchState {
             root: root.into(),
             only: only.map(str::to_owned),
             entries: vec![],
+            watches: vec![],
         };
         state.poll()?;
         Ok(state)
     }
     fn discover(&mut self) -> Result<(), String> {
         let dirs = if let Some(id) = &self.only {
-            vec![commands::select_run(&self.root, Some(id))?]
+            if commands::watcher::WatchPaths::open(&self.root, id)?
+                .spec()
+                .is_file()
+            {
+                vec![]
+            } else {
+                vec![commands::select_run(&self.root, Some(id))?]
+            }
         } else {
             commands::list_runs(&self.root)?
         };
@@ -76,6 +86,7 @@ impl WatchState {
             models.push(model);
         }
         self.app.extend_runs(models);
+        self.discover_watches()?;
         Ok(())
     }
     /// # Errors
@@ -121,6 +132,7 @@ impl WatchState {
             self.app.set_alive(&entry.id, controls_ready);
         }
         self.app.reconcile_selection();
+        self.poll_watches()?;
         Ok(())
     }
     /// # Errors
@@ -130,6 +142,12 @@ impl WatchState {
             .app
             .command_run_id()
             .ok_or("no control action selected")?;
+        if self.watches.iter().any(|entry| entry.paths.id() == id) {
+            if command != &ControlCommand::Stop {
+                return Err("monitor/loop supports stop only".into());
+            }
+            return commands::watcher::request_stop(&self.root, id);
+        }
         let dir = self
             .entries
             .iter()

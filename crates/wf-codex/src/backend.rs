@@ -206,6 +206,19 @@ impl CodexBackend {
 }
 
 impl AgentBackend for CodexBackend {
+    fn host_server(
+        &self,
+        request: wf_core::HostRequest,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(crate::host::run_server(self, request, cancel))
+    }
+    fn host(
+        &self,
+        request: wf_core::HostRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(crate::host::run(self, request))
+    }
     fn command(
         &self,
         request: wf_core::CommandRequest,

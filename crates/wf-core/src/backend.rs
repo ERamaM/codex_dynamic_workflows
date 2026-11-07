@@ -45,12 +45,40 @@ pub struct CommandRequest {
     pub home: std::path::PathBuf,
 }
 #[derive(Debug, Clone)]
+pub struct HostRequest {
+    pub supervisor: std::path::PathBuf,
+    pub root: std::path::PathBuf,
+    pub host_id: String,
+    pub home: std::path::PathBuf,
+    pub socket: std::path::PathBuf,
+    pub cwd: std::path::PathBuf,
+    pub model: Option<String>,
+    pub prompt: Option<String>,
+    pub sandbox: String,
+    pub log: std::path::PathBuf,
+}
+#[derive(Debug, Clone)]
 pub enum CommandEvent {
     Stdout(Vec<u8>),
     Stderr(Vec<u8>),
 }
 
 pub trait AgentBackend: Send + Sync {
+    /// Dedicated server supervised by a kernel lease, independent of the frontend process group.
+    fn host_server(
+        &self,
+        _request: HostRequest,
+        _cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(async { Err("backend does not support a dedicated server".into()) })
+    }
+    /// A dedicated server and remote native frontend, owned by one launcher.
+    fn host(
+        &self,
+        _request: HostRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(async { Err("backend does not support hosted frontends".into()) })
+    }
     /// Codex supplies the sandbox for an approved command; no model is invoked.
     /// Engines never call this method.
     fn command(

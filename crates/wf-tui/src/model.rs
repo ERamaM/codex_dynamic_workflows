@@ -104,6 +104,7 @@ pub struct PhaseCounts {
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RunModel {
+    pub watcher: bool,
     pub started: bool,
     pub run_id: String,
     pub name: String,

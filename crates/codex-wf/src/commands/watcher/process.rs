@@ -10,7 +10,9 @@ use std::{
 pub fn launch(paths: &WatchPaths) -> Result<u32, String> {
     launch_with_program(paths, &std::env::current_exe().map_err(|e| e.to_string())?)
 }
-pub(super) fn launch_with_program(paths: &WatchPaths, program: &Path) -> Result<u32, String> {
+/// # Errors
+/// Launches the same hidden worker using an explicitly selected native binary.
+pub fn launch_with_program(paths: &WatchPaths, program: &Path) -> Result<u32, String> {
     let log_path = paths.path().join("watcher.log");
     let log = OpenOptions::new()
         .create(true)
