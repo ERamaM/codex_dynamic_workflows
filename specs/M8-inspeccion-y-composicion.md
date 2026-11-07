@@ -111,6 +111,15 @@ pub enum AgentEvent {
 
 ## Tarea 3: Modelo y esfuerzo visibles
 
+**Implementada y comprobada en Windows (2026-11-07).** Configuración leída una
+vez por Scheduler/runner, exclusivamente como pista sin confirmar. RED de
+lectura, modelo TUI y campos nuevos; después pasan lectura con CODEX_HOME
+temporal en un subproceso de test (sin Codex), integridad del archivo y replay
+de13 eventos reales antiguos saneados. Snapshots60/120 revisados: modelo por
+defecto visible, detalle envuelto y controles conservados. Check y tests de
+todo el workspace: exit0. No se afirma modelo efectivo ni aceptación visual
+de una terminal real; gate Linux pendiente al cierre.
+
 **Archivos:** modifica `crates/wf-core/src/backend.rs`, `crates/wf-core/src/events.rs`, `crates/wf-engine/src/scheduler.rs`, `crates/wf-codex/src/backend.rs`, `crates/wf-tui/src/model.rs`, `crates/wf-tui/src/theme.rs` y `crates/wf-tui/src/views/detail.rs`.
 
 **Produce:**

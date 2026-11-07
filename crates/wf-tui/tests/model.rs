@@ -3,6 +3,19 @@ use std::{fs, io::Write};
 use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
 use wf_tui::{AgentState, EventReader, RunModel};
 
+#[test]
+fn old_agent_started_event_still_replays() {
+    let mut model = RunModel::default();
+    for line in include_str!("fixtures/legacy-real-events.jsonl").lines() {
+        assert!(!line.contains("\"defaults\""));
+        let event: RunEvent = serde_json::from_str(line).unwrap();
+        model.apply(&event);
+    }
+    assert!(!model.agents.is_empty());
+    assert!(model.agents.values().all(|a| a.defaults.is_none()));
+    assert!(model.agents.values().any(|a| a.outcome.is_some()));
+}
+
 fn fixture() -> Vec<RunEvent> {
     let mut spec = AgentSpec::new("Review café");
     spec.phase = Some("Scan".into());
@@ -20,6 +33,7 @@ fn fixture() -> Vec<RunEvent> {
             key: AgentKey("key".into()),
             spec,
             attempt: 1,
+            defaults: None,
         },
         RunEvent::AgentUpdate {
             id: "agent-1".into(),

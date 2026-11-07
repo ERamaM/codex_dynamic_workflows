@@ -5,8 +5,11 @@ expression: "draw(data, &view, width, 20, false)"
 ✗ interrumpido · solo lectura · audit-endpoints
 7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
 ┌auth.ts───────────────────────────────────────────────────┐
-│✓ terminado auth.ts · 0 herramientas · tokens 1230        │
+│✓ terminado auth.ts · por defecto · 0 herramientas ·      │
+│tokens 1230                                               │
 │Intento 1                                                 │
+│Modelo: por defecto (no disponible)                       │
+│Esfuerzo: por defecto (no disponible)                     │
 │                                                          │
 │Prompt                                                    │
 │Review auth.ts and return actionable findings.            │
@@ -15,9 +18,6 @@ expression: "draw(data, &view, width, 20, false)"
 │{                                                         │
 │  "findings": []                                          │
 │}                                                         │
-│                                                          │
-│                                                          │
-│                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
 j/k desplazar  Enter expandir  Esc atrás  f filtro

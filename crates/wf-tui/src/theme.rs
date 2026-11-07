@@ -66,10 +66,21 @@ pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> 
     Line::from(vec![
         Span::styled(tag, style(color, monochrome)),
         Span::raw(format!(
-            " {} · {} {tools} · tokens {}",
+            " {} · {} · {} {tools} · tokens {}",
             line(agent.label()),
+            line(&model_label(agent)),
             agent.tools.len(),
             tokens(agent)
         )),
     ])
+}
+fn model_label(agent: &AgentModel) -> String {
+    match (&agent.spec.model, &agent.spec.effort) {
+        (None, None) => "por defecto".into(),
+        (model, effort) => format!(
+            "{}/{}",
+            model.as_deref().unwrap_or("por defecto"),
+            effort.as_deref().unwrap_or("por defecto")
+        ),
+    }
 }

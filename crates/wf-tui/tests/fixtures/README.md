@@ -1,0 +1,1 @@
+legacy-real-events.jsonl: real Windows M2 resume run, copied from private test evidence. Only run/session identifiers sanitized; no defaults field added. Source SHA-256: 9e34cf862ff340db67fb63acd2f759e08153aaf98299e634d20043afff9a4293.

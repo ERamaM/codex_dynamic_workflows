@@ -242,6 +242,9 @@ impl CodexBackend {
 }
 
 impl AgentBackend for CodexBackend {
+    fn model_defaults(&self) -> Option<wf_core::ModelDefaults> {
+        crate::defaults::configured()
+    }
     fn host_server(
         &self,
         request: wf_core::HostRequest,

@@ -18,6 +18,7 @@ fn app() -> App {
             key: AgentKey(id.into()),
             spec,
             attempt: 1,
+            defaults: None,
         });
     }
     model.apply(&RunEvent::AgentFinished {

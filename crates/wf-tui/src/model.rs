@@ -31,6 +31,7 @@ pub struct AgentModel {
     pub diagnostics: Vec<String>,
     pub outcome: Option<AgentOutcome>,
     pub reused: bool,
+    pub defaults: Option<wf_core::ModelDefaults>,
 }
 impl AgentModel {
     fn new(id: &str, phase: String) -> Self {
@@ -47,6 +48,7 @@ impl AgentModel {
             diagnostics: vec![],
             outcome: None,
             reused: false,
+            defaults: None,
         }
     }
     #[must_use]
@@ -162,7 +164,11 @@ impl RunModel {
                 self.current_phase = Some(title.clone());
             }
             RunEvent::AgentStarted {
-                id, spec, attempt, ..
+                id,
+                spec,
+                attempt,
+                defaults,
+                ..
             } => {
                 let phase = spec
                     .phase
@@ -172,6 +178,7 @@ impl RunModel {
                 self.ensure_phase(&phase);
                 let agent = self.agent_in_phase(id, phase.clone());
                 agent.spec = spec.clone();
+                agent.defaults.clone_from(defaults);
                 agent.phase = phase;
                 agent.attempt = *attempt;
                 agent.state = AgentState::Running;

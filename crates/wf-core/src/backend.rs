@@ -64,6 +64,10 @@ pub enum CommandEvent {
 }
 
 pub trait AgentBackend: Send + Sync {
+    /// Configuration hints sampled once by the runner, not effective-model telemetry.
+    fn model_defaults(&self) -> Option<crate::ModelDefaults> {
+        None
+    }
     /// Dedicated server supervised by a kernel lease, independent of the frontend process group.
     fn host_server(
         &self,

@@ -5,9 +5,9 @@ expression: "draw(data, &view, width, 20, false)"
 ✗ interrumpido · solo lectura · audit-endpoints
 7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
 ┌Review · todos────────────────────────────────────────────┐
-│› ● en curso users.ts · 1 herramienta · tokens 2430       │
-│  ✗ fallido legacy.ts · 0 herramientas · tokens 3630      │
-│  ○ pendiente admin.ts · 0 herramientas · tokens ?        │
+│› ● en curso users.ts · por defecto · 1 herramienta · toke│
+│  ✗ fallido legacy.ts · por defecto · 0 herramientas · tok│
+│  ○ pendiente admin.ts · por defecto · 0 herramientas · to│
 │                                                          │
 │                                                          │
 │                                                          │

@@ -295,6 +295,7 @@ fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path(
             key: wf_core::agent_key(&AgentSpec::new("test"), 1),
             spec: AgentSpec::new("test"),
             attempt: 1,
+            defaults: None,
         },
         RunEvent::AgentFinished {
             id: "agent-1".into(),

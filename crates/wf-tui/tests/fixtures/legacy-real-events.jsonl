@@ -1,0 +1,13 @@
+{"type":"run_started","run_id":"legacy-real-run","name":"resume","phases":[]}
+{"type":"limit","message":"Windows denied breakaway from the inherited process job. Runner starts in the background but can be interrupted when the host closes; use resume afterwards."}
+{"type":"agent_started","id":"agent-1","key":"ab482739ef243d580b163e74f3099617fcabaa387913ae4d12f483dbfda6f706","spec":{"prompt":"Return JSON with step equal to 1. No tools.","label":null,"phase":null,"schema":{"additionalProperties":false,"properties":{"step":{"type":"integer"}},"required":["step"],"type":"object"},"model":null,"effort":null,"sandbox":"read-only","isolation":null,"stallMs":null},"attempt":1}
+{"type":"agent_update","id":"agent-1","event":{"type":"started","session_id":"legacy-real-session"}}
+{"type":"agent_update","id":"agent-1","event":{"type":"heartbeat"}}
+{"type":"agent_update","id":"agent-1","event":{"type":"tokens","input":16256,"output":15}}
+{"type":"agent_finished","id":"agent-1","outcome":{"type":"completed","text":"{\"step\":1}","value":{"step":1},"worktree":null}}
+{"type":"agent_started","id":"agent-2","key":"4c90c03fd551f3bcf151be0d87d4c749e05c04dfaa0e0f7d8eb266d1b899acd0","spec":{"prompt":"Return JSON with step equal to 2. No tools.","label":null,"phase":null,"schema":{"additionalProperties":false,"properties":{"step":{"type":"integer"}},"required":["step"],"type":"object"},"model":null,"effort":null,"sandbox":"read-only","isolation":null,"stallMs":null},"attempt":1}
+{"type":"agent_update","id":"agent-2","event":{"type":"started","session_id":"legacy-real-session"}}
+{"type":"agent_update","id":"agent-2","event":{"type":"heartbeat"}}
+{"type":"agent_update","id":"agent-2","event":{"type":"tokens","input":16256,"output":15}}
+{"type":"agent_finished","id":"agent-2","outcome":{"type":"completed","text":"{\"step\":2}","value":{"step":2},"worktree":null}}
+{"type":"run_finished","status":{"type":"completed"},"result":[{"step":1},{"step":2}]}

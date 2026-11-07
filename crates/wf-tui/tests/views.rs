@@ -25,6 +25,7 @@ fn fixture() -> Vec<RunModel> {
             key: AgentKey(id.clone()),
             spec,
             attempt: 1,
+            defaults: None,
         });
         if index < 4 {
             model.apply(&RunEvent::AgentUpdate {
@@ -127,6 +128,66 @@ fn four_views_at_60_and_120_columns() {
             );
         }
     }
+}
+
+#[test]
+fn agent_line_shows_requested_model_and_effort() {
+    let mut models = fixture();
+    let agent = models[0].agents.get_mut("agent-2").unwrap();
+    agent.spec.model = Some("gpt-6-luna".into());
+    agent.spec.effort = Some("low".into());
+    let text = draw(
+        &models,
+        &View::Agents {
+            phase: "Review".into(),
+        },
+        120,
+        20,
+        false,
+    );
+    assert!(text.contains("gpt-6-luna/low"));
+    let text = draw(
+        &models,
+        &View::Detail {
+            agent: "agent-2".into(),
+        },
+        120,
+        25,
+        false,
+    );
+    assert!(text.contains("Modelo pedido: gpt-6-luna · esfuerzo low"));
+}
+
+#[test]
+fn agent_line_shows_default_when_inherited() {
+    let text = draw(
+        &fixture(),
+        &View::Agents {
+            phase: "Review".into(),
+        },
+        120,
+        20,
+        false,
+    );
+    assert!(text.contains("por defecto"));
+}
+
+#[test]
+fn detail_marks_inherited_model_as_unconfirmed() {
+    let mut models = fixture();
+    models[0].agents.get_mut("agent-1").unwrap().defaults = Some(wf_core::ModelDefaults {
+        model: Some("configured-model".into()),
+        effort: Some("high".into()),
+    });
+    let view = View::Detail {
+        agent: "agent-1".into(),
+    };
+    let text = draw(&models, &view, 120, 25, false);
+    assert!(text.contains("Modelo: por defecto (configuración: configured-model, sin confirmar)"));
+    assert!(text.contains("Esfuerzo: por defecto (configuración: high, sin confirmar)"));
+    models[0].agents.get_mut("agent-1").unwrap().defaults = None;
+    let text = draw(&models, &view, 120, 25, false);
+    assert!(text.contains("Modelo: por defecto (no disponible)"));
 }
 #[test]
 fn does_not_panic_at_20x5_or_resize() {

@@ -30,6 +30,7 @@ struct State {
 
 pub struct Scheduler {
     backend: Arc<dyn AgentBackend>,
+    defaults: Option<wf_core::ModelDefaults>,
     limits: Limits,
     budget: Option<u64>,
     spent: AtomicU64,
@@ -154,6 +155,7 @@ impl Scheduler {
         }
         let (paused, _) = watch::channel(false);
         Ok(Self {
+            defaults: backend.model_defaults(),
             backend,
             permits: Arc::new(Semaphore::new(limits.max_concurrent)),
             limits,
@@ -566,6 +568,7 @@ impl Scheduler {
             key,
             spec: spec.clone(),
             attempt: 1,
+            defaults: self.defaults.clone(),
         })?;
         let final_outcome = self.run_attempts(&id, spec, validator.as_ref()).await?;
         let value = Self::outcome_value(&final_outcome);

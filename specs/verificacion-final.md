@@ -40,6 +40,18 @@ de inactividad con backend falso. `cargo xtask check` y
 local `.test-homes/m8-t2-workspace.log`. No se han lanzado modelos en T2.
 Linux y representación TUI se comprobarán en las tareas/gates correspondientes.
 
+T3: ModelDefaults opcionales en AgentBackend/AgentStarted, leídos una vez al
+crear Scheduler. CodexBackend solo lee model/model_reasoning_effort del home
+seleccionado; configuración ausente/incorrecta no impide ejecutar. Tests con
+home temporal y subproceso de test verifican CODEX_HOME, ausencia de escritura
+y muestreo único; sin procesos Codex ni cuota. Lista muestra modelo/esfuerzo
+pedidos o por defecto; detalle distingue pedido, configuración sin confirmar
+y no disponible, escapando texto externo. Replay real anterior de M2 (13
+eventos) conserva comportamiento sin defaults; fixture con origen/hash.
+Snapshots60/120 revisados. `cargo xtask check` y
+`cargo test --workspace --locked --offline`: Windows exit0, recibo local
+`.test-homes/m8-t3-workspace.log`. Linux y comprobación visual real pendientes.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

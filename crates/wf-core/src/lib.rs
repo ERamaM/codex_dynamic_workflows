@@ -19,8 +19,8 @@ pub mod fake;
 pub use key::{AgentKey, agent_key};
 pub use limits::{Limits, default_concurrency};
 pub use types::{
-    ActivityKind, AgentEvent, AgentOutcome, AgentSpec, Isolation, SandboxMode, ToolDetail,
-    ToolStatus, WorktreeInfo,
+    ActivityKind, AgentEvent, AgentOutcome, AgentSpec, Isolation, ModelDefaults, SandboxMode,
+    ToolDetail, ToolStatus, WorktreeInfo,
 };
 
 #[cfg(test)]

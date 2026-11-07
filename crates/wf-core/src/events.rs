@@ -37,6 +37,8 @@ pub enum RunEvent {
         key: AgentKey,
         spec: AgentSpec,
         attempt: u32,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        defaults: Option<crate::ModelDefaults>,
     },
     AgentUpdate {
         id: String,

@@ -128,6 +128,7 @@ fn durable_sink_records_outcomes_and_owns_lease() {
         key,
         spec,
         attempt: 1,
+        defaults: None,
     })
     .unwrap();
     sink.emit(&RunEvent::AgentUpdate {

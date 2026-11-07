@@ -74,6 +74,43 @@ fn setup(
     )
 }
 
+#[tokio::test]
+async fn model_defaults_are_sampled_once_and_recorded_for_each_agent() {
+    struct Hints(std::sync::atomic::AtomicUsize);
+    impl wf_core::AgentBackend for Hints {
+        fn model_defaults(&self) -> Option<wf_core::ModelDefaults> {
+            self.0.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+            Some(wf_core::ModelDefaults {
+                model: Some("hint".into()),
+                effort: None,
+            })
+        }
+        fn run(
+            &self,
+            _spec: AgentSpec,
+            _events: tokio::sync::mpsc::Sender<AgentEvent>,
+            _cancel: tokio_util::sync::CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AgentOutcome> + Send + '_>>
+        {
+            Box::pin(async {
+                AgentOutcome::Completed {
+                    text: "OK".into(),
+                    value: None,
+                    worktree: None,
+                }
+            })
+        }
+    }
+    let backend = Arc::new(Hints(std::sync::atomic::AtomicUsize::new(0)));
+    let scheduler = Scheduler::new(backend.clone(), Limits::default(), None).unwrap();
+    for prompt in ["one", "two"] {
+        scheduler.start_agent(AgentSpec::new(prompt)).await.unwrap();
+    }
+    assert_eq!(backend.0.load(std::sync::atomic::Ordering::SeqCst), 1);
+    let events = scheduler.events().unwrap();
+    assert_eq!(events.iter().filter(|e|matches!(e,RunEvent::AgentStarted {defaults:Some(d),..} if d.model.as_deref()==Some("hint"))).count(),2);
+}
+
 #[tokio::test(start_paused = true)]
 async fn never_exceeds_max_concurrent() {
     let mut plan = completed("OK");

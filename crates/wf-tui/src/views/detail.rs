@@ -22,6 +22,29 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     let mut lines = vec![
         theme::agent_line(agent, monochrome),
         Line::raw(format!("Intento {}", agent.attempt)),
+        Line::raw(theme::line(&agent.spec.model.as_ref().map_or_else(
+            || {
+                inherited(
+                    "Modelo",
+                    agent.defaults.as_ref().and_then(|d| d.model.as_deref()),
+                )
+            },
+            |model| {
+                format!(
+                    "Modelo pedido: {model} · esfuerzo {}",
+                    agent.spec.effort.as_deref().unwrap_or("por defecto")
+                )
+            },
+        ))),
+        Line::raw(theme::line(&agent.spec.effort.as_ref().map_or_else(
+            || {
+                inherited(
+                    "Esfuerzo",
+                    agent.defaults.as_ref().and_then(|d| d.effort.as_deref()),
+                )
+            },
+            |effort| format!("Esfuerzo pedido: {effort}"),
+        ))),
         Line::raw(""),
         Line::raw("Prompt"),
     ];
@@ -101,6 +124,12 @@ fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> 
         }
     }
     output
+}
+fn inherited(label: &str, hint: Option<&str>) -> String {
+    hint.map_or_else(
+        || format!("{label}: por defecto (no disponible)"),
+        |hint| format!("{label}: por defecto (configuración: {hint}, sin confirmar)"),
+    )
 }
 pub(super) fn max_scroll(agent: &AgentModel, expanded: bool, width: u16, height: u16) -> usize {
     let footer = if height > 5 && width >= 60 { 2 } else { 1 };
