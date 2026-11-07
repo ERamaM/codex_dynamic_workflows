@@ -1,6 +1,6 @@
 # M8: Inspección y composición
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M7 · **Diseño:** §6, §11, §17
+**Estado:** implementado; aceptación nativa parcial por D2/D8 y visual P1 · **Rama:** `main` · **Requiere:** M7 · **Diseño:** §6, §11, §17
 
 **Objetivo:** ver qué hace cada agente mientras trabaja y con qué modelo, reutilizar roles y workflows entre scripts, e incluir una revisión de código con cinco niveles.
 
@@ -496,7 +496,7 @@ En `low` no hay verificadores: todo hallazgo se conserva como `UNVERIFIED`. En l
 
 ## Tarea 9: Documentación y cierre
 
-**Implementada; paquete y registro final en curso (2026-11-07).** Guía, API,
+**Implementada y comprobada con bloqueos nativos (2026-11-07).** Guía, API,
 diagnóstico y dos ejemplos actualizados. CI completo pasa con CODEX_HOME
 temporal: Windows343 tests y WSL348; los tres E2E nuevos quedan ignorados en
 CI. Se ejecutaron una sola vez en Windows: composición con explore devuelve
@@ -509,6 +509,13 @@ de journal conservado pasan en ambos sistemas. Una regresión adicional
 interrumpe un hijo, modifica su original y reanuda su snapshot reutilizando
 el primer agente. La lista del ZIP ya la comprueba estrictamente
 zip_contains_expected_files_and_valid_checksums; no se duplica ese test.
+`cargo xtask package` pasa desde Windows y por separado en WSL nativo, ambos
+con fuente8d6979c y ZIP idéntico. Cinco payloads y SHA256SUMS, checksums
+verificados; Windows solo importa DLL del sistema y Linux es estático.
+Install wrappers, versión, doctor, ayuda y uninstall pasan en ambos entornos
+con homes temporales y PATH sin herramientas de desarrollo, cero modelos.
+Recibo m8-package.json; ZIP vigente dist/codex-wf-0.1.0.zip. No se atribuye
+el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 
 **Archivos:** modifica `README.md`, `docs/guia.md`, `docs/solucion-de-problemas.md`, `specs/verificacion-final.md` y este plan; crea `examples/agent-types.js` y `examples/sub-workflow.js`.
 

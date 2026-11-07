@@ -10,7 +10,7 @@
 
 ## Cómo trabajar
 
-M0 a M7 ya están implementados. **El trabajo pendiente es M8.** Hazlo en un solo bloque, en orden y directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+M0 a M8 están implementados. **M8 tiene aceptación nativa parcial por D2/D8 y visual P1**, detalladas en `verificacion-final.md`; CI y package pasan en Windows y WSL. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
 
 No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 

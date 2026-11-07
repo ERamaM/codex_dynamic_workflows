@@ -1,6 +1,6 @@
 # Verificación final
 
-## M8 en curso (2026-11-07)
+## M8 implementado; aceptación nativa parcial (2026-11-07)
 
 El objetivo vigente es M8, tarea por tarea en main. Los estados de cierre M7
 inferiores son históricos; no declaran M8 terminado. Se conservan los cambios
@@ -27,7 +27,8 @@ T1: `cargo xtask check` y `cargo test --workspace --locked --offline` pasan
 en Windows, exit0; la captura sigue ignorada en los tests normales. Recibo
 saneado en `specs/evidence/m8-activity-windows.json`. Captura, metadatos y
 decisiones detallados en M0-resultados.
-Las comprobaciones finales de M8 y la limpieza periódica quedan pendientes.
+El resultado del cierre M8 y los bloqueos vigentes se registran al final de
+esta sección; los estados intermedios siguientes conservan su orden histórico.
 
 T2: normalización de Activity (mensaje, razonamiento y plan) y ToolDetail
 opcionales compatibles con ToolCall antiguo. Fragmentos de texto hasta4KiB,
@@ -199,13 +200,47 @@ No se trasladan credenciales Windows. **P1 M8:** inspección humana del panel
 real a60 columnas, navegación/modelo/actividad/expansión y foco; snapshots y
 tests de teclado pasan, pero no se declara inspección visual real.
 
-Empaquetado M8 pendiente de ejecutar desde el commit T9 limpio. El ZIP M7
-inferior y su smoke corresponden exclusivamente a sus bytes históricos.
+Empaquetado M8 ejecutado desde el commit T9 limpio8d6979c, tanto Windows
+como por separado WSL nativo: exit0, mismo ZIP SHA256
+66edbb46f19f10389d75f8ce29266cf65c24e8e4c96be9e797c0048397fa0725,
+10.590.405 bytes. ZIP vigente `$env:CODEX_WF_REPO\dist\codex-wf-0.1.0.zip`,
+con checksum externo y copia Linux en ~/code/dynamic_workflow/dist/.
+Windows MSVC crt-static, dumpbin solo DLL del sistema; Linux musl, ldd
+statically linked. Ambos ejecutan --version0.1.0. Recibo de procedencia,
+hashes, lista exacta y logs en `specs/evidence/m8-package.json`.
+El ZIP M7 inferior y su smoke corresponden exclusivamente a sus bytes históricos.
 La lista estricta ya se prueba en xtask: cinco payloads más SHA256SUMS,
 sin archivos adicionales para roles, skills o workflow; todo va embebido.
 El ejemplo ajeno luna-dos-tres.js queda fuera de commits/exportación. Se usa
 una exportación exacta de main confirmado con índice Git privado para mantener
 limpia la fuente del paquete sin mover ni ignorar ese archivo del usuario.
+
+Instalación del ZIP M8 comprobada en Windows y WSL: wrapper install.cmd/sh,
+--version, doctor, ayuda run y uninstall --purge pasan con homes temporales,
+estado privado y PATH sin Node/Rust/Python/compiladores. Se compararon los seis
+archivos de skills embebidos con las fuentes, incluido openai.yaml con false;
+el binario instalado coincide byte a byte con el ZIP. Tras uninstall, binario,
+skill code-review y auth ausentes. Cero modelos; no es un smoke autenticado.
+La instalación real del usuario conserva M7; no se actualizó silenciosamente.
+El primer intento Windows no pudo localizar Codex por WinError5 del sandbox;
+el reintento escalado pasó. Package también necesitó wsl.exe escalado; Git
+elevado rechazó ownership del export y se resolvió con safe.directory limitado
+al entorno del proceso, sin modificar configuración Git real ni el índice real.
+
+Las nueve tareas tienen su commit en main (T9:8d6979c). La auditoría de
+aceptación distingue tests/fixtures reales de casos sintéticos: quedan
+únicamente D2 (login Linux), D8 (herramientas/política nativa y revisión con
+fallo sembrado) y P1 (panel visual humano). No se declara aceptación nativa
+completa. No se lanzó un cuarto workflow M8 ni se relajó seguridad para cerrar.
+Los comandos E2E fallidos siguen disponibles como tests ignorados en
+crates/codex-wf/tests/m8_e2e.rs; requieren CODEX_WF_E2E=1, un root nuevo
+CODEX_WF_E2E_ROOT y CODEX_HOME temporal contenido en él.
+
+Limpieza periódica de cierre: ejecutar después del último commit/check,
+conservar fuentes/Git/cambios ajenos, ZIP/checksum y evidencias; verificar
+procesos y rutas antes de retirar target y duplicados temporales. El recibo
+local de ejecución y tamaños queda en spikes/m0/private/m8-cleanup-summary.json.
+No recompilar tras limpiar salvo que un cambio posterior lo justifique.
 
 ## Registro del cierre M7
 

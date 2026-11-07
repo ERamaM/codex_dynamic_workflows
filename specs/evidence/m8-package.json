@@ -1,0 +1,145 @@
+{
+  "sourceCommit": "8d6979c63de2e3dee8bacf96271716944c9fba8e",
+  "package": "dist/codex-wf-0.1.0.zip",
+  "sha256": "66edbb46f19f10389d75f8ce29266cf65c24e8e4c96be9e797c0048397fa0725",
+  "bytes": 10590405,
+  "entries": [
+    "codex-wf-0.1.0/LEEME.md",
+    "codex-wf-0.1.0/bin/linux-x86_64/codex-wf",
+    "codex-wf-0.1.0/bin/windows-x86_64/codex-wf.exe",
+    "codex-wf-0.1.0/install.cmd",
+    "codex-wf-0.1.0/install.sh",
+    "codex-wf-0.1.0/SHA256SUMS"
+  ],
+  "payloadChecksumsValid": true,
+  "fileListUnchanged": true,
+  "packageRuns": [
+    {
+      "environment": "windows",
+      "command": "cargo xtask package",
+      "exitCode": 0,
+      "logSha256": "48ec9bd41dc6343e4bcf6500e853dad143bc3bed7c6f638801b51a14e44a75a5"
+    },
+    {
+      "environment": "wsl",
+      "command": "cargo xtask package",
+      "exitCode": 0,
+      "logSha256": "591f3a3fd022e46dedd7df7746b8bc943fd71af6853ac4776063b50dc1414cb3"
+    }
+  ],
+  "windowsBuild": {
+    "commit": "8d6979c63de2e3dee8bacf96271716944c9fba8e",
+    "version": "0.1.0",
+    "target": "x86_64-pc-windows-msvc",
+    "sha256": "fcb7bfd17b3e00a4785b53866b65949c66511a54db686a5f312d6a97d04a19b2",
+    "imports": [
+      "kernel32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "ntdll.dll",
+      "advapi32.dll",
+      "oleaut32.dll",
+      "bcryptprimitives.dll",
+      "shell32.dll",
+      "KERNEL32.dll",
+      "USER32.dll",
+      "ADVAPI32.dll"
+    ]
+  },
+  "linuxLdd": "statically linked",
+  "installationChecks": [
+    {
+      "environment": "windows",
+      "packageSha256": "66edbb46f19f10389d75f8ce29266cf65c24e8e4c96be9e797c0048397fa0725",
+      "sourceCommit": "8d6979c63de2e3dee8bacf96271716944c9fba8e",
+      "payloadFiles": [
+        "LEEME.md",
+        "bin/linux-x86_64/codex-wf",
+        "bin/windows-x86_64/codex-wf.exe",
+        "install.cmd",
+        "install.sh"
+      ],
+      "checksumsValid": true,
+      "devToolsAbsentFromChildPath": true,
+      "temporaryHome": true,
+      "nativeModelCalls": 0,
+      "commands": [
+        {
+          "label": "install-wrapper",
+          "exitCode": 0
+        },
+        {
+          "label": "version",
+          "exitCode": 0
+        },
+        {
+          "label": "doctor",
+          "exitCode": 0
+        },
+        {
+          "label": "run-help",
+          "exitCode": 0
+        },
+        {
+          "label": "uninstall",
+          "exitCode": 0
+        }
+      ],
+      "newCodeReviewSkillInstalled": true,
+      "implicitInvocation": false,
+      "uninstalled": true,
+      "authAbsent": true
+    },
+    {
+      "environment": "wsl",
+      "packageSha256": "66edbb46f19f10389d75f8ce29266cf65c24e8e4c96be9e797c0048397fa0725",
+      "sourceCommit": "8d6979c63de2e3dee8bacf96271716944c9fba8e",
+      "payloadFiles": [
+        "LEEME.md",
+        "bin/linux-x86_64/codex-wf",
+        "bin/windows-x86_64/codex-wf.exe",
+        "install.cmd",
+        "install.sh"
+      ],
+      "checksumsValid": true,
+      "devToolsAbsentFromChildPath": true,
+      "temporaryHome": true,
+      "nativeModelCalls": 0,
+      "commands": [
+        {
+          "label": "install-wrapper",
+          "exitCode": 0
+        },
+        {
+          "label": "version",
+          "exitCode": 0
+        },
+        {
+          "label": "doctor",
+          "exitCode": 0
+        },
+        {
+          "label": "run-help",
+          "exitCode": 0
+        },
+        {
+          "label": "uninstall",
+          "exitCode": 0
+        }
+      ],
+      "newCodeReviewSkillInstalled": true,
+      "implicitInvocation": false,
+      "uninstalled": true,
+      "authAbsent": true
+    }
+  ],
+  "sourceExport": {
+    "commit": "8d6979c63de2e3dee8bacf96271716944c9fba8e",
+    "trackedFiles": 309,
+    "rawBlobsMatch": true,
+    "cleanStatus": true,
+    "branch": "main",
+    "privateIndex": true,
+    "preservesOriginalUntrackedExample": true
+  },
+  "note": "M8 artifact. Install wrappers, version, doctor, run help and uninstall passed in both native environments with temporary homes and no development tools in child PATH; no authentication or model calls. Historical M7 smoke does not validate these new bytes; M8 native outcomes are recorded separately."
+}
