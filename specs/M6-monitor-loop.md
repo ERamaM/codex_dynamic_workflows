@@ -1,6 +1,6 @@
 # M6: Monitor y loop
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+**Estado:** implementado; CI Windows/WSL y gates nativos Windows verdes; E2E Linux requiere login · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -160,12 +160,12 @@ pub enum MonitorEnd { Exited { code: Option<i32>, events: u64 }, TimedOut { even
 ## Tarea 4: Herramientas, skills y panel
 
 Implementada: siete herramientas con caller tomado de metadata MCP, host propio
-por entorno heredado, tokens de 15 min/uso ?nico ligados a preview y SHA de
+por entorno heredado, tokens de 15 min/uso único ligados a preview y SHA de
 spec/job. Start exige elicitation, revalida tras aprobar y el worker verifica
 approval.json antes de ejecutar. Schedule solo modifica SelfPaced aprobado de
 ese caller, con 60..3600 s y stop; listado/parada no cruzan sesiones. Estado de
 job actual separado del spec; panel y CLI muestran watchers y solo permiten stop.
-Skills embebidas v?lidas con quick_validate; hooks ajenos se conservan byte a byte.
+Skills embebidas válidas con quick_validate; hooks ajenos se conservan byte a byte.
 Launcher 0.167+ mantiene foreground Unix y supervisor independiente, sin controlar
 por PID: si pierde lease del launcher o recibe stop, cancela el app-server.
 Backend falso prueba muerte del lease; native Windows sin auth abre TUI, y matar
@@ -213,7 +213,7 @@ modelos/TUI Linux siguen bloqueados por login D2 y CLI instalado 0.166.
 
 ## Aceptación
 
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [x] `cargo xtask ci` pasa en Windows y WSL.
 - [x] Un monitor despierta una sesión inactiva con un evento marcado como externo.
 - [x] `$loop 1m` dispara, y `watch_stop` lo detiene.
 - [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos.

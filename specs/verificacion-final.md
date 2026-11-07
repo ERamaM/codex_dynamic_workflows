@@ -1,6 +1,6 @@
 ﻿# Verificación final
 
-**Estado actual: objetivo activo. M0–M6 implementados; CI WSL final M6 en preparación. E2E Linux requiere login y aceptación visual requiere persona. Sigue M7 tras el CI.**
+**Estado actual: objetivo activo. M0–M6 implementados, CI Windows/WSL verde. E2E Linux requiere login y aceptación visual requiere persona. Continúa M7.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M6 en curso
@@ -40,7 +40,9 @@ sin auth/modelos: no cambian el transporte de encolado ni contenido de mensajes.
 
 CI final Windows208 con supervisor pasa completo con escalación por lock deny
 (sandbox dio read-only advisory-dbs); WSL tras commit. Log final
-.test-homes/m6-supervised-windows-ci.log/.exit0. Linux real sigue D2
+.test-homes/m6-supervised-windows-ci.log/.exit0. WSL sincronizado por Git con
+a16cb56, cargo xtask ci pasa completo: log .test-homes/m6-final-linux-ci.log en
+~/code/dynamic_workflow. Sin relajar lints/políticas. Linux real sigue D2
 (login requiere persona), CLI instalado0.166 y bubblewrap ausente; alternativa
 outside sandbox se exige visible y aprobada, nunca automática. Resto continúa.
 
