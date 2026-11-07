@@ -206,6 +206,14 @@ impl CodexBackend {
 }
 
 impl AgentBackend for CodexBackend {
+    fn command(
+        &self,
+        request: wf_core::CommandRequest,
+        events: mpsc::Sender<wf_core::CommandEvent>,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(crate::monitor::run(self, request, events, cancel))
+    }
     fn session(
         &self,
         request: wf_core::SessionRequest,

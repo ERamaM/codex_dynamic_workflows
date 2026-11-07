@@ -34,6 +34,10 @@ pub enum Command {
     Runner {
         run_id: String,
     },
+    #[command(hide = true)]
+    Watcher {
+        id: String,
+    },
     Status {
         run_id: Option<String>,
     },
@@ -112,6 +116,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             }
         }
         Command::Mcp => crate::mcp::serve(root).await?,
+        Command::Watcher { id } => commands::watcher::run_current(&root, &id).await?,
         Command::Clean {
             older_than,
             dry_run: _,
@@ -181,6 +186,18 @@ async fn print_control(
     id: Option<String>,
     cmd: ControlCommand,
 ) -> Result<(), String> {
+    if let Some(id) = &id
+        && commands::watcher::WatchPaths::open(root, id)?
+            .spec()
+            .is_file()
+    {
+        if cmd != ControlCommand::Stop {
+            return Err("monitors accept stop only".into());
+        }
+        commands::watcher::request_stop(root, id)?;
+        println!("stop requested for {id}");
+        return Ok(());
+    }
     let dir = commands::select_run(root, id.as_deref())?;
     println!("{}", control::send(&dir, &cmd).await?);
     Ok(())

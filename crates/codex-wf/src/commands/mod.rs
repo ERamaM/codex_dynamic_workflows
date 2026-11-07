@@ -10,6 +10,7 @@ pub use doctor::{DoctorCheck, DoctorReport, doctor, doctor_current};
 pub use install::{InstallPaths, InstallReport, install};
 pub use uninstall::uninstall;
 pub mod watch;
+pub mod watcher;
 pub use resume::{resume_warning, validate_resume};
 pub use run::{approve, launch_runner, launch_with_program, prepare_run, preview, run_id};
 pub use status::{list_runs, select_run};

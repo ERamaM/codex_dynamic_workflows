@@ -23,6 +23,9 @@ pub(crate) fn spawn(spec: &CommandSpec) -> io::Result<ProcessTree> {
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
+    spawn_command(command)
+}
+pub(crate) fn spawn_command(command: tokio::process::Command) -> io::Result<ProcessTree> {
     let mut command = CommandWrap::from(command);
     command.wrap(KillOnDrop);
     #[cfg(windows)]

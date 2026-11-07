@@ -5,6 +5,18 @@ Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
 ## M6 en curso
 
+T3 implementada: cargo test -p wf-watch --test monitor --locked --offline
+pasa 9/9 Windows, incluido evento antes del fin, cancelación y comprobación del
+nieto, timeout/stdio/parcial/UTF-8/tasa/línea larga/cierre. Worker preparado
+rechaza ejecutar; tras aprobación explícita del fixture deja resultado correcto
+(cargo test -p codex-wf --test watcher). Check y workspace completos pasan.
+Logs limitados a 16 MiB, lote 56 KiB, cobertura agrupada explícita; T4 expondrá
+estos límites en preview. Sandbox Windows probado con home vacío: stdout y exit0.
+Linux: cargo no interviene; codex sandbox -P :read-only falla exit101, bubblewrap
+no instalado ni incluido en el paquete nativo. No se rebaja automáticamente el
+sandbox: alternativa fuera de sandbox solo con aprobación que lo indique.
+No se ejecutaron modelos M6. T4/E2E/CI ambos y M7 siguen pendientes.
+
 T2 planificador implementado, nueve tests con reloj inyectado: intervalos/unidades,
 redondeo visible, cron local/DOM-DOW, caducidad/final, agrupación busy, max_wakes,
 cierre, SelfPaced/Once y límites persistidos. Cron soporta rangos, listas, pasos

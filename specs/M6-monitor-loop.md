@@ -105,6 +105,20 @@ pub fn next_fire(job: &Job, now: SystemTime) -> Option<SystemTime>;
 
 ## Tarea 3: Monitor
 
+Implementada: nueve pruebas con comandos pequeños reales y Delivery falsa pasan
+en Windows, incluida entrega mientras el proceso sigue vivo y cancelación del
+árbol con nieto verificado. El worker oculto exige estado aprobado y lease;
+test rojo por módulo ausente y verde comprueba rechazo previo y resultado durable.
+Stdout 200 ms/4 KiB, stderr separado, parcial/UTF-8, timeout único y tasa
+60/min (tercera ventana suprimida detiene). Un solo lote pendiente; exceso
+del sobre de 56 KiB se agrupa con recuento y permanece en events.jsonl.
+Logs de eventos y stderr limitados a 16 MiB, con error visible al alcanzarlos.
+AgentBackend::command conserva aislamiento de acceso Codex. Probe nativo sin
+modelo: sandbox -P :read-only pasa Windows; Linux falla por bubblewrap ausente.
+No hay downgrade automático: el entorno forma parte de la aprobación de T4.
+Cargo xtask check y cargo test --workspace --locked --offline pasan Windows.
+CI WSL al cerrar el hito. Herramientas públicas/launcher/E2E siguen en T4.
+
 **Archivos:** crea `crates/wf-watch/src/monitor.rs`; crea `crates/codex-wf/src/commands/watcher.rs`.
 
 **Produce:**

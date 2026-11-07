@@ -31,7 +31,7 @@ fn directory(root: &Path, id: &str) -> Result<PathBuf, String> {
     }
     Ok(root.join("sessions").join(id))
 }
-fn refuse_links(path: &Path) -> Result<(), String> {
+pub(crate) fn refuse_links(path: &Path) -> Result<(), String> {
     for part in path.ancestors() {
         let metadata = match fs::symlink_metadata(part) {
             Ok(metadata) => metadata,

@@ -306,6 +306,7 @@ dependencies = [
  "wf-engine",
  "wf-store",
  "wf-tui",
+ "wf-watch",
  "win-handles-sys",
  "windows",
  "windows-acl",
@@ -2752,6 +2753,7 @@ name = "wf-watch"
 version = "0.0.0"
 dependencies = [
  "chrono",
+ "process-wrap",
  "serde",
  "serde_json",
  "tempfile",
@@ -2760,6 +2762,7 @@ dependencies = [
  "tokio-util",
  "wf-core",
  "wf-store",
+ "windows",
 ]
 
 [[package]]

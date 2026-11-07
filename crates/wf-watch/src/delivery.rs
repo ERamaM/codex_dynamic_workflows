@@ -12,6 +12,15 @@ pub enum DeliveryError {
     Failed(String),
 }
 pub trait Delivery: Send + Sync {
+    /// Local host lifetime check; no model or RPC polling is required while a
+    /// monitor is quiet. Unknown lifetime fails rather than assuming it is live.
+    /// # Errors
+    /// Reports an unknown, inaccessible or unsupported host lifetime guard.
+    fn is_alive(&self, _session: &SessionRef) -> Result<bool, DeliveryError> {
+        Err(DeliveryError::Failed(
+            "delivery has no session lifetime guard".into(),
+        ))
+    }
     fn send<'a>(
         &'a self,
         session: &'a SessionRef,
@@ -97,6 +106,9 @@ impl CodexQueueDelivery {
     }
 }
 impl Delivery for CodexQueueDelivery {
+    fn is_alive(&self, session: &SessionRef) -> Result<bool, DeliveryError> {
+        SessionHost::is_alive(&self.root, session).map_err(DeliveryError::Failed)
+    }
     fn send<'a>(
         &'a self,
         session: &'a SessionRef,

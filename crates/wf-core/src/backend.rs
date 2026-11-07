@@ -37,8 +37,30 @@ pub enum SessionResponse {
     State(SessionStatus),
     Queued,
 }
+#[derive(Debug, Clone)]
+pub struct CommandRequest {
+    pub program: std::path::PathBuf,
+    pub args: Vec<std::ffi::OsString>,
+    pub cwd: std::path::PathBuf,
+    pub home: std::path::PathBuf,
+}
+#[derive(Debug, Clone)]
+pub enum CommandEvent {
+    Stdout(Vec<u8>),
+    Stderr(Vec<u8>),
+}
 
 pub trait AgentBackend: Send + Sync {
+    /// Codex supplies the sandbox for an approved command; no model is invoked.
+    /// Engines never call this method.
+    fn command(
+        &self,
+        _request: CommandRequest,
+        _events: mpsc::Sender<CommandEvent>,
+        _cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+        Box::pin(async { Err("backend does not support sandboxed monitor commands".into()) })
+    }
     /// Dedicated-session transport. Engines never call it; unsupported backends
     /// fail explicitly rather than launching or resuming a session implicitly.
     fn session(

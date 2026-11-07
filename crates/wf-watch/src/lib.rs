@@ -3,12 +3,17 @@ mod cron;
 mod delivery;
 mod envelope;
 mod jobs;
+mod monitor;
 mod schedule;
 mod session;
 pub use cron::CronExpr;
 pub use delivery::{CodexQueueDelivery, Delivery, DeliveryError};
 pub use envelope::{wrap_external_event, wrap_scheduled_prompt};
 pub use jobs::{Job, JobAction, JobEnd, next_fire};
+pub use monitor::{
+    MonitorEnd, MonitorEnvironment, MonitorRate, MonitorSpec, RateDecision, run_monitor,
+    run_monitor_with_backend,
+};
 pub use schedule::{
     ParsedInterval, Schedule, ScheduleError, parse_interval, parse_interval_report,
 };

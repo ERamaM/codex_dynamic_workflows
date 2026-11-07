@@ -8,7 +8,10 @@ mod key;
 mod limits;
 mod types;
 
-pub use backend::{AgentBackend, BackendRequest, SessionRequest, SessionResponse, SessionStatus};
+pub use backend::{
+    AgentBackend, BackendRequest, CommandEvent, CommandRequest, SessionRequest, SessionResponse,
+    SessionStatus,
+};
 pub use events::{EventSink, RunEvent, RunStatus};
 
 #[cfg(feature = "test-support")]
