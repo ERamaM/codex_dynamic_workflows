@@ -2,6 +2,14 @@
 
 mod meta;
 pub use meta::{ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script};
+mod child_sources;
+mod children;
+pub use child_sources::{ChildRecord, StoredWorkflows, child_records};
+pub use children::{LoadedChild, WorkflowRef, WorkflowSource};
+#[cfg(test)]
+mod child_sources_tests;
+#[cfg(test)]
+mod children_tests;
 mod refs;
 mod runtime;
 pub use refs::{ScriptRefs, scan_refs};

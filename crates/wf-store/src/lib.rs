@@ -17,6 +17,7 @@ pub use journal::{Journal, JournalEntry, StoredOutcome, read_journal};
 pub use lock::RunLock;
 pub use paths::{RunDir, state_root};
 pub use sink::RunSink;
+pub use workflows::refuse_links;
 pub use workflows::{SavedWorkflow, Scope, Workflows, find_workflows, save_workflow};
 
 #[cfg(test)]

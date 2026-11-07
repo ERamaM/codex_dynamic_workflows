@@ -27,6 +27,17 @@ impl From<AgentSpec> for AgentRequest {
 }
 
 pub trait EngineHost: Send + Sync {
+    /// Resolve host-owned roles before applying a child sandbox ceiling.
+    /// # Errors
+    /// Reports invalid role definitions or requests.
+    fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
+        Ok(request.spec)
+    }
+    /// # Errors
+    /// Unsupported or missing child sources are catchable workflow errors.
+    fn load_workflow(&self, _reference: &crate::WorkflowRef) -> Result<crate::LoadedChild, String> {
+        Err("workflow source unavailable".into())
+    }
     fn start_agent(
         &self,
         request: AgentRequest,
@@ -69,7 +80,12 @@ fn mark_progress(progress: &Mutex<Instant>) {
     }
 }
 
-async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, String> {
+pub(crate) async fn execute(
+    input: RunInput,
+    host: Arc<dyn EngineHost>,
+    depth: usize,
+    children: Arc<crate::children::ChildRuntime>,
+) -> Result<Value, String> {
     if input.limits.script_memory > 64 * 1024 * 1024 {
         host.limit("script memory capped at 64 MiB");
     }
@@ -119,6 +135,21 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
             }
         })).map_err(convert)?;
         globals.set("__wfAgent", agent).map_err(convert)?;
+        let child_host=host.clone();
+        let child_input=input.clone();
+        let child_progress=progress.clone();
+        let child=Function::new(ctx.clone(),Async(move |reference:String,args:String| {
+            let host=child_host.clone();let input=child_input.clone();let children=children.clone();let progress=child_progress.clone();
+            async move {
+                let reference=crate::children::reference(serde_json::from_str(&reference).map_err(|e|host_error(e.to_string()))?).map_err(host_error)?;
+                let args=serde_json::from_str(&args).map_err(|e|host_error(e.to_string()))?;
+                mark_progress(&progress);
+                let result=crate::children::run(reference,args,input,host,depth,children).await;
+                mark_progress(&progress);
+                serde_json::to_string(&result.map_err(host_error)?).map_err(|e|host_error(e.to_string()))
+            }
+        })).map_err(convert)?;
+        globals.set("__wfChild",child).map_err(convert)?;
         let spent_host = host.clone();
         globals.set("__wfSpent", Function::new(ctx.clone(), move || spent_host.spent()).map_err(convert)?).map_err(convert)?;
         let phase_host = host.clone();
@@ -128,7 +159,8 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
         globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| host.log(&message)).map_err(convert)?).map_err(convert)?;
         globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
         globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
-        let source = format!("(async()=>{{\n{}\n{}\n}})().then(value=>JSON.stringify(value===undefined?null:value))", include_str!("prelude.js"), input.script.body);
+        let encode=if depth==0 {"JSON.stringify(value===undefined?null:value)"} else {"JSON.stringify(value===undefined?null:value,(_key,v)=>{if(['function','symbol','bigint'].includes(typeof v)||(typeof v==='number'&&!Number.isFinite(v)))throw TypeError('child result must be JSON');return v;})"};
+        let source = format!("(async()=>{{\n{}\nreturn await(async()=>{{\n{}\n}})();\n}})().then(value=>{encode})", include_str!("prelude.js"), input.script.body);
         mark_progress(&progress);
         let promise: Promise = ctx.eval(source).map_err(convert)?;
         let result: String = promise.into_future().await.map_err(convert)?;
@@ -138,7 +170,13 @@ async fn execute(input: RunInput, host: Arc<dyn EngineHost>) -> Result<Value, St
 
 /// Run a script without ambient process, filesystem or network capabilities.
 pub async fn run_workflow(input: RunInput, host: Arc<dyn EngineHost>) -> RunOutput {
-    let result = execute(input, host.clone()).await;
+    let result = execute(
+        input,
+        host.clone(),
+        0,
+        Arc::new(crate::children::ChildRuntime::default()),
+    )
+    .await;
     if let Some(message) = host.failure() {
         return RunOutput {
             result: Value::Null,

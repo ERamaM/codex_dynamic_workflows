@@ -41,7 +41,9 @@ pub(crate) fn validate_name(name: &str) -> Result<(), StoreError> {
     }
     Ok(())
 }
-pub(crate) fn refuse_links(path: &Path) -> Result<(), StoreError> {
+/// # Errors
+/// Rejects symbolic links and Windows reparse points in any path component.
+pub fn refuse_links(path: &Path) -> Result<(), StoreError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) => {

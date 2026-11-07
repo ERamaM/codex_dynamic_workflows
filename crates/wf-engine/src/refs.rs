@@ -9,6 +9,7 @@ use oxc_span::SourceType;
 pub struct ScriptRefs {
     pub agent_types: Vec<String>,
     pub workflows: Vec<String>,
+    pub workflow_paths: Vec<String>,
     pub dynamic: bool,
 }
 
@@ -41,6 +42,34 @@ impl<'a> Visit<'a> for ScriptRefs {
                     Some(Argument::StringLiteral(value)) if value.value.as_str().is_some() => self
                         .workflows
                         .push(value.value.as_str().unwrap_or("").into()),
+                    Some(Argument::ObjectExpression(object)) => {
+                        self.dynamic |= object.properties.len() != 1;
+                        let path = object.properties.iter().find_map(|property| {
+                            let oxc_ast::ast::ObjectPropertyKind::ObjectProperty(property) =
+                                property
+                            else {
+                                return None;
+                            };
+                            let key = match &property.key {
+                                PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
+                                PropertyKey::StringLiteral(s) => s.value.as_str(),
+                                _ => None,
+                            };
+                            if key != Some("scriptPath") {
+                                return None;
+                            }
+                            if let Expression::StringLiteral(value) = &property.value {
+                                value.value.as_str()
+                            } else {
+                                None
+                            }
+                        });
+                        if let Some(path) = path {
+                            self.workflow_paths.push(path.into());
+                        } else {
+                            self.dynamic = true;
+                        }
+                    }
                     _ => self.dynamic = true,
                 }
             } else if id.name == "agent"
@@ -78,6 +107,8 @@ pub fn scan_refs(source: &str) -> ScriptRefs {
     refs.agent_types.dedup();
     refs.workflows.sort();
     refs.workflows.dedup();
+    refs.workflow_paths.sort();
+    refs.workflow_paths.dedup();
     refs.dynamic |= !parsed.diagnostics.is_empty();
     refs
 }
@@ -97,5 +128,13 @@ mod tests {
         );
         assert_eq!(refs.agent_types, vec!["explore"]);
         assert!(!refs.dynamic);
+    }
+
+    #[test]
+    fn scan_refs_finds_script_paths_and_warns_about_overriding_spreads() {
+        let refs = super::scan_refs("workflow({scriptPath:'child.js'});");
+        assert_eq!(refs.workflow_paths, vec!["child.js"]);
+        assert!(!refs.dynamic);
+        assert!(super::scan_refs("workflow({scriptPath:'child.js',...args});").dynamic);
     }
 }

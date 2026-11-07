@@ -80,7 +80,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     Ok(json!({
         "runId":commands::run_id(dir)?, "status":state.status, "paused":state.paused,
         "result":result,"resultPath":result_path,"agents":counts,"limits":limits,
-        "failures":failures,"worktrees":worktrees,
+        "failures":failures,"worktrees":worktrees,"children":wf_engine::child_records(dir.path())?,
         "tokens":{"inputKnown":input,"outputKnown":output,"totalKnown":input.saturating_add(output),"total":if unknown==0 {Some(input.saturating_add(output))} else {None},"agentsWithUnknownUsage":unknown},
         "budget":{"total":budget,"spentKnown":spent,"remaining":if unknown==0 {budget.map(|n|n.saturating_sub(spent))} else {None},"usageComplete":unknown==0,"exhausted":budget.is_some_and(|n|spent>=n),"policy":"Stops new agents at known token ceiling; active agents can overshoot. Missing usage prevents exact enforcement."},
         "notification":notification,

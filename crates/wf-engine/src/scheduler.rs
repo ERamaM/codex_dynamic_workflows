@@ -33,6 +33,7 @@ pub struct Scheduler {
     defaults: Option<wf_core::ModelDefaults>,
     agent_types: Option<Arc<dyn wf_core::AgentTypeRegistry>>,
     ceiling: wf_core::SandboxMode,
+    workflows: Option<Arc<dyn crate::WorkflowSource>>,
     limits: Limits,
     budget: Option<u64>,
     spent: AtomicU64,
@@ -143,6 +144,11 @@ impl jsonschema::SchemaResolver for NoExternalSchemas {
 
 impl Scheduler {
     #[must_use]
+    pub fn with_workflows(mut self, source: Arc<dyn crate::WorkflowSource>) -> Self {
+        self.workflows = Some(source);
+        self
+    }
+    #[must_use]
     pub fn with_agent_types(
         mut self,
         registry: Arc<dyn wf_core::AgentTypeRegistry>,
@@ -214,6 +220,7 @@ impl Scheduler {
             defaults: backend.model_defaults(),
             agent_types: None,
             ceiling: wf_core::SandboxMode::WorkspaceWrite,
+            workflows: None,
             backend,
             permits: Arc::new(Semaphore::new(limits.max_concurrent)),
             limits,
@@ -639,6 +646,15 @@ impl Scheduler {
 }
 
 impl EngineHost for Scheduler {
+    fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
+        Self::resolve_agent(self, request)
+    }
+    fn load_workflow(&self, reference: &crate::WorkflowRef) -> Result<crate::LoadedChild, String> {
+        self.workflows
+            .as_ref()
+            .ok_or("workflow source unavailable")?
+            .load(reference)
+    }
     fn start_agent(
         &self,
         request: AgentRequest,

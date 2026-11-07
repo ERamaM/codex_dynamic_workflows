@@ -97,7 +97,29 @@ y solo expande instrucciones a petición. `cargo xtask check` y
 CODEX_HOME temporal; recibo `.test-homes/m8-t6-workspace.log`.
 oxc_ast_visit0.157 no estaba en caché: fetch offline y red sandbox fallaron;
 fetch escalado pasó. Se vuelve a offline. Test POSIX de enlaces y CI Linux
-pendientes al gate final. T7–T9 y gates finales de M8 siguen pendientes.
+pendientes al gate final. El avance posterior se registra a continuación.
+
+T7: workflow() por nombre/scriptPath, AsyncRuntime independiente en el mismo
+hilo (prueba anidada ejecutada primero), sin parallel ni objetos JS compartidos.
+Cruza JSON; resultados/args no JSON fallan, undefined superior pasa a null.
+Máximo un nivel; comparte Scheduler, presupuesto, límite de agentes y cancelación.
+Ocho hijos activos, espera anunciada una vez; cada hijo conserva memoria y
+watchdog propios. ChildHost vuelve a comprobar el sandbox efectivo después
+de resolver tipos y da fase explícita prefijada sin alterar fase del padre.
+Se prueban prototipos hostiles, nombres propios const/function/var workflow,
+top-level return, errores capturables, memoria/stall, límites y cancelación.
+StoredWorkflows usa búsqueda guardada y scriptPath dentro de cwd sin enlaces;
+guarda workflows/<digest>.js y manifest.json, comprueba hash al leer y conserva
+la copia al reanudar. Preview solo lee snapshots y muestra origen/sandbox;
+los nombres dinámicos y spreads que sobrescriben scriptPath llevan warning.
+Runner con backend falso prueba nombre y ruta, modificación del original y
+reanudación con un único agente real del fake (ningún proceso/modelo Codex).
+workflow_result añade children con nombre/origen/digest. Log de resultado de
+hijo hasta4KiB con aviso explícito, sin recortar el valor devuelto.
+RED observado para API/fuentes/preview/reescritura por spread. `cargo xtask
+check` y `cargo test --workspace --locked --offline`: Windows exit0, recibo
+`.test-homes/m8-t7-workspace.log`, CODEX_HOME temporal. T8–T9, enlaces POSIX,
+CI Windows/WSL, paquete y aceptación nativa siguen pendientes.
 
 ## Registro del cierre M7
 

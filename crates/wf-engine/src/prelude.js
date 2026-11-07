@@ -1,9 +1,10 @@
-const {agent, parallel, pipeline, phase, log, args, budget} = (() => {
+const {agent, workflow, parallel, pipeline, phase, log, args, budget} = (() => {
 const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
 const __phase = globalThis.__wfPhase;
 const __log = globalThis.__wfLog;
 const __limit = globalThis.__wfLimit;
+const __child = globalThis.__wfChild;
 const args = JSON.parse(globalThis.__wfArgs);
 const __total = JSON.parse(globalThis.__wfBudget);
 delete globalThis.__wfAgent;
@@ -11,11 +12,17 @@ delete globalThis.__wfSpent;
 delete globalThis.__wfPhase;
 delete globalThis.__wfLog;
 delete globalThis.__wfLimit;
+delete globalThis.__wfChild;
 delete globalThis.__wfArgs;
 delete globalThis.__wfBudget;
 
 const __stringify = JSON.stringify;
 const __parse = JSON.parse;
+const __json = value => __stringify(value === undefined ? null : value, (_key, v) => {
+  if (['function','symbol','bigint'].includes(typeof v) || (typeof v === 'number' && !Number.isFinite(v))) throw new TypeError('workflow args must be JSON');
+  return v;
+});
+const workflow = async (reference, args) => __parse(await __child(__stringify(reference), __json(args)));
 const budget = Object.freeze({
   total: __total,
   spent: () => __spent(),
@@ -61,5 +68,5 @@ const __SafeDate = new Proxy(__OriginalDate, {
 });
 Object.defineProperty(__OriginalDate.prototype, 'constructor', { value: __SafeDate, writable: false, configurable: false });
 Object.defineProperty(globalThis, 'Date', { value: __SafeDate, writable: false, configurable: false });
-return {agent, parallel, pipeline, phase, log, args, budget};
+return {agent, workflow, parallel, pipeline, phase, log, args, budget};
 })();

@@ -129,7 +129,8 @@ pub async fn execute_with_notifier(
     }
     let mut scheduler = Scheduler::new(backend, limits.clone(), config.budget)?
         .with_sink(sink.clone())
-        .with_agent_types(agent_registry(&dir, &config.cwd)?, script.meta.sandbox);
+        .with_agent_types(agent_registry(&dir, &config.cwd)?, script.meta.sandbox)
+        .with_workflows(child_source(&dir, &config.cwd)?);
     if !entries.is_empty() {
         scheduler = scheduler.with_reuse(
             ReusePolicy::from_journal(&entries)?.with_verifier(Arc::new(GitVerifier)),
@@ -216,8 +217,6 @@ pub async fn execute_with_notifier(
     Ok(output)
 }
 
-// Keep synchronous JS execution off the IPC executor. QuickJS's interrupt handler
-// observes Scheduler::stop from the control thread, including during a busy loop.
 fn agent_registry(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_store::AgentTypes>, String> {
     let root = dir
         .path()
@@ -229,7 +228,19 @@ fn agent_registry(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_store::AgentTypes>,
             .with_run(dir.path().into()),
     ))
 }
+fn child_source(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_engine::StoredWorkflows>, String> {
+    let root = dir
+        .path()
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("state root missing")?;
+    Ok(Arc::new(
+        wf_engine::StoredWorkflows::new(root.into(), cwd.into()).with_run(dir.path().into()),
+    ))
+}
 
+// Keep synchronous JS execution off the IPC executor. QuickJS's interrupt handler
+// observes Scheduler::stop from the control thread, including during a busy loop.
 fn spawn_vm(
     input: RunInput,
     scheduler: Arc<Scheduler>,

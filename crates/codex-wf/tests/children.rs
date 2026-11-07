@@ -1,0 +1,93 @@
+#![allow(clippy::unwrap_used)] // Temporary workflow fixtures and assertions only.
+use codex_wf::{
+    commands,
+    runner::{self, RunConfig},
+};
+use std::sync::Arc;
+use wf_core::{
+    AgentOutcome,
+    fake::{FakeBackend, FakePlan},
+};
+
+fn prepare() -> (tempfile::TempDir, wf_store::RunDir, std::path::PathBuf) {
+    let temp = tempfile::tempdir().unwrap();
+    let cwd = temp.path().join("repo");
+    let saved = cwd.join(".codex-wf/workflows");
+    std::fs::create_dir_all(&saved).unwrap();
+    let child = saved.join("child.js");
+    std::fs::write(&child,"export const meta={name:'child',description:'Child'};phase('scan');return await agent(args.prompt);").unwrap();
+    let dir=commands::prepare_run(&temp.path().join("state"),"export const meta={name:'parent',description:'Parent'};return await workflow('child',{prompt:'original'});",&RunConfig::new(cwd,serde_json::Value::Null,None)).unwrap();
+    (temp, dir, child)
+}
+#[test]
+fn preview_announces_child_workflows() {
+    let (_temp, dir, _child) = prepare();
+    let preview = commands::preview(&dir, false).unwrap();
+    assert!(preview.contains("Hijos: child"));
+    assert!(preview.contains("ReadOnly"));
+    assert!(preview.contains("puede lanzar otros workflows"));
+    assert!(!dir.path().join("workflows").exists());
+}
+
+#[tokio::test]
+async fn workflow_runs_child_by_script_path() {
+    let (_temp, dir, _child) = prepare();
+    let source = std::fs::read_to_string(dir.script_path()).unwrap().replace(
+        "workflow('child'",
+        "workflow({scriptPath:'.codex-wf/workflows/child.js'}",
+    );
+    std::fs::write(dir.script_path(), source).unwrap();
+    assert!(
+        commands::preview(&dir, false)
+            .unwrap()
+            .contains("scriptPath:")
+    );
+    let backend = Arc::new(FakeBackend::new(vec![FakePlan {
+        delay: std::time::Duration::ZERO,
+        events: vec![],
+        outcome: AgentOutcome::Completed {
+            text: "OK".into(),
+            value: None,
+            worktree: None,
+        },
+    }]));
+    assert_eq!(
+        runner::execute(dir, backend).await.unwrap().result,
+        serde_json::json!("OK")
+    );
+}
+#[tokio::test]
+async fn same_script_and_args_resume_with_child_has_full_cache_hit() {
+    let (_temp, dir, child) = prepare();
+    let backend = Arc::new(FakeBackend::new(vec![FakePlan {
+        delay: std::time::Duration::ZERO,
+        events: vec![],
+        outcome: AgentOutcome::Completed {
+            text: "OK".into(),
+            value: None,
+            worktree: None,
+        },
+    }]));
+    let first = runner::execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(first.result, serde_json::json!("OK"));
+    std::fs::write(
+        child,
+        "export const meta={name:'child',description:'Changed'};return await agent('changed');",
+    )
+    .unwrap();
+    let second = runner::execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(second.result, first.result);
+    assert_eq!(backend.requests().unwrap().len(), 1);
+    let envelope = codex_wf::mcp::result_envelope(&dir).unwrap();
+    assert_eq!(envelope["children"][0]["name"], "child");
+    assert_eq!(
+        envelope["children"][0]["digest"].as_str().unwrap().len(),
+        64
+    );
+    assert!(
+        envelope["children"][0]["source"]
+            .as_str()
+            .unwrap()
+            .contains("child.js")
+    );
+}

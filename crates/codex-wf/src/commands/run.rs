@@ -130,6 +130,7 @@ fn reference_preview(
             "Reanudación: los tipos ya usados conservan la copia guardada en la ejecución.\n",
         );
     }
+    text.push_str(&child_preview(root, cfg, &refs, original)?);
     for name in refs.agent_types {
         match registry.resolve(&name) {
             Ok(def) => {
@@ -150,6 +151,45 @@ fn reference_preview(
     }
     if refs.dynamic {
         text.push_str("WARNING: referencias dinámicas; se resuelven en ejecución, siempre bajo el techo de sandbox\n");
+    }
+    Ok(text)
+}
+fn child_preview(
+    root: &Path,
+    cfg: &RunConfig,
+    refs: &wf_engine::ScriptRefs,
+    original: Option<&RunDir>,
+) -> Result<String, String> {
+    use wf_engine::{WorkflowRef, WorkflowSource};
+    let mut source = wf_engine::StoredWorkflows::new(root.into(), cfg.cwd.clone());
+    if let Some(original) = original {
+        source = source.preview_snapshots(original.path().into());
+    }
+    let mut text = String::new();
+    if !refs.workflows.is_empty() || !refs.workflow_paths.is_empty() || refs.dynamic {
+        text.push_str("Este script puede lanzar otros workflows, siempre bajo el techo de sandbox aprobado. Al reanudar usa sus copias guardadas.\n");
+    }
+    let references = refs
+        .workflows
+        .iter()
+        .cloned()
+        .map(WorkflowRef::Name)
+        .chain(refs.workflow_paths.iter().cloned().map(WorkflowRef::Path));
+    for reference in references {
+        match source.load(&reference) {
+            Ok(child) => {
+                writeln!(
+                    text,
+                    "Hijos: {} ({}; sandbox {:?})",
+                    child.parsed.meta.name, child.source, child.parsed.meta.sandbox
+                )
+                .map_err(|e| e.to_string())?;
+            }
+            Err(error) => {
+                writeln!(text, "WARNING: hijo {reference:?}: {error}")
+                    .map_err(|e| e.to_string())?;
+            }
+        }
     }
     Ok(text)
 }

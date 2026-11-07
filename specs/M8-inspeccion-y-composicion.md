@@ -312,6 +312,21 @@ pub struct ScriptRefs { pub agent_types: Vec<String>, pub workflows: Vec<String>
 
 ## Tarea 7: `workflow()`
 
+**Implementada y comprobada en Windows (2026-11-07).** Anidado de runtimes
+independientes probado antes de conectar la API; no se activó parallel.
+Cruce JSON, un nivel, aislamiento de prototipos, techo efectivo también tras
+resolver agentType, concurrencia8 anunciada una vez y contadores compartidos.
+Fases propias sin RunEvent::Phase, cuerpo interior compatible con nombres
+propios workflow, watchdog/memoria y cancelación probados con backend falso.
+Fuentes por nombre y scriptPath contenido en cwd, snapshots por digest y
+manifest por referencia; resume conserva fuente y todos los aciertos tras
+editar el original. Preview solo lee, muestra origen/sandbox y advierte
+referencias dinámicas (incluidos spreads que pueden sobrescribir scriptPath).
+Resultado MCP lista children; log de resultado acotado a4KiB, con aviso y
+resultado JSON completo devuelto. RED de API, fuentes, preview y spread
+observado. Check y tests workspace: Windows exit0. Enlaces POSIX, CI Linux y
+aceptación nativa se dejan para los gates finales, sin confundirlos con fakes.
+
 **Archivos:** crea `crates/wf-engine/src/children.rs`; modifica `crates/wf-engine/src/prelude.js`, `crates/wf-engine/src/runtime.rs`, `crates/wf-engine/src/scheduler.rs`, `crates/wf-engine/src/refs.rs`, `crates/codex-wf/src/mcp/preview.rs`, `crates/codex-wf/src/mcp/result.rs` y `crates/codex-wf/src/commands/run.rs`.
 
 **Produce:**
