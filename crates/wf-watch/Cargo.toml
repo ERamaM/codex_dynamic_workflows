@@ -1,0 +1,22 @@
+[package]
+name = "wf-watch"
+description = "Bounded event delivery, schedules and monitors tied to a live Codex frontend"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+wf-core = { path = "../wf-core", version = "0.0.0" }
+wf-store = { path = "../wf-store", version = "0.0.0" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt", "time", "sync"] }
+tokio-util = { version = "0.7", features = ["rt"] }
+thiserror = "2"
+
+[dev-dependencies]
+tempfile = "3"

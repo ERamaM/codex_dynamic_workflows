@@ -1,6 +1,6 @@
 [workspace]
 resolver = "3"
-members = ["crates/codex-wf", "crates/wf-core", "crates/wf-engine", "crates/wf-store", "crates/wf-codex", "crates/wf-tui", "xtask", "spikes/m0/mcp"]
+members = ["crates/codex-wf", "crates/wf-core", "crates/wf-engine", "crates/wf-store", "crates/wf-codex", "crates/wf-tui", "crates/wf-watch", "xtask", "spikes/m0/mcp"]
 
 [workspace.package]
 version = "0.0.0"

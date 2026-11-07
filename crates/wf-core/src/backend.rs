@@ -12,8 +12,41 @@ pub enum BackendRequest {
     Version,
     RegisterMcp { executable: std::path::PathBuf },
 }
+#[derive(Debug, Clone)]
+pub enum SessionRequest {
+    State {
+        home: std::path::PathBuf,
+        socket: std::path::PathBuf,
+        thread_id: String,
+    },
+    Queue {
+        home: std::path::PathBuf,
+        socket: std::path::PathBuf,
+        thread_id: String,
+        message: String,
+    },
+}
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SessionStatus {
+    Idle,
+    Busy,
+    Closed,
+}
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum SessionResponse {
+    State(SessionStatus),
+    Queued,
+}
 
 pub trait AgentBackend: Send + Sync {
+    /// Dedicated-session transport. Engines never call it; unsupported backends
+    /// fail explicitly rather than launching or resuming a session implicitly.
+    fn session(
+        &self,
+        _request: SessionRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<SessionResponse, String>> + Send + '_>> {
+        Box::pin(async { Err("backend does not support hosted sessions".into()) })
+    }
     /// Administrative CLI access shares the same injectable boundary as agents.
     /// Engines never call this method; ordinary fake backends need no processes.
     fn manage(

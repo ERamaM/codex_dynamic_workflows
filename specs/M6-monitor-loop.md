@@ -1,6 +1,6 @@
 # M6: Monitor y loop
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M4 y M0, Tarea 6 · **Diseño:** §16
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -10,6 +10,26 @@ M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes con
 **No construyas este hito** si M0 concluyó que no hay forma de despertar una sesión. Anótalo y pasa a M7.
 
 ## Tarea 1: Entrega a la sesión
+
+En implementación: M4 probó despertar TUI idle/busy sin --resume. M5 demostró
+que desconectar frontend deja thread/read idle temporalmente: no basta como
+guard de cierre. Se explora launcher codex-wf session, con app-server/socket
+dedicados y un lease de vida del frontend (no PID reutilizable ni daemon global).
+CLI nativo 0.167.0 confirma --remote unix://PATH y app-server --listen unix://PATH;
+falta probar su ciclo e integrar el transporte real antes de dar T1 por cerrada.
+Envoltorios JSON neutralizan < > & del contenido; tres tests rojos por API
+ausente y luego verdes de marca externa/no cierre y lease. No hay aún transporte
+nativo implementado ni monitores/loops disponibles; no se simulan envíos.
+
+T1 biblioteca terminada: seis tests de entrega/lease/envelope y tres de WebSocket
+en memoria (tipos idle/busy/closed/unknown, otro hilo rechazado, queue exacta sin
+resume). Transporte nativo por AgentBackend::session usa proxy --sock dedicado,
+tokio-tungstenite mantenido, timeout12 s, 1 MiB de frame/mensaje, 256 frames ajenos
+y 64 KiB de evento. Check/workspace Windows y deny completo pasan. Fetch falló
+en sandbox, repetido escalado; no se relajó política. Probe sin auth: app-server
+abrió socket privado tras corregir ACL del padre y TUI --remote mostró login;
+se canceló sin iniciar login/modelo y ambos procesos propios se cerraron.
+Launcher/caller binding y pruebas E2E quedan en T4, antes de exponer herramientas.
 
 **Archivos:** crea `crates/wf-watch/src/{lib,delivery,envelope,session}.rs`.
 

@@ -6,6 +6,7 @@ mod admin;
 mod backend;
 mod command;
 mod process;
+mod session_rpc;
 pub use backend::CodexBackend;
 pub use command::{CommandSpec, Env, build_command, resolve_codex};
 mod worktree;
@@ -13,3 +14,5 @@ pub use worktree::{Worktree, git_output};
 
 #[cfg(test)]
 mod events_tests;
+#[cfg(test)]
+mod session_tests;

@@ -206,6 +206,12 @@ impl CodexBackend {
 }
 
 impl AgentBackend for CodexBackend {
+    fn session(
+        &self,
+        request: wf_core::SessionRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<wf_core::SessionResponse, String>> + Send + '_>> {
+        Box::pin(crate::session_rpc::execute(self, request))
+    }
     fn manage(
         &self,
         request: wf_core::BackendRequest,

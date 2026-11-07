@@ -425,6 +425,19 @@ Un único zip incluye binarios estáticos para Windows y Linux, con skills y pla
 
 ## 16. Monitor y loop
 
+**Decisión de implementación M6 (2026-11-07):** Codex 0.167.0 mantiene un hilo
+idle después de desconectar su frontend. Para cumplir el cierre sin esperar al
+daemon, M6 se limita a sesiones lanzadas con `codex-wf session`: app-server/socket
+dedicados y TUI --remote, con lease del launcher mientras viva su frontend.
+No se usa el daemon global ni se modifica la configuración real durante pruebas.
+Los tools de monitor/loop rechazarán una sesión sin ese host; los workflows normales
+siguen disponibles en Codex directo con consulta de resultados. Identidad de hilo
+sale de tools/call, host del entorno propio del launcher, nunca de args del modelo.
+La entrega consulta thread/read y encola por thread/queue/add, sin thread/resume
+ni --resume. Guard liberado, estado cerrado/desconocido o error impiden enviar.
+La biblioteca/codec está probada; launcher e integración se completan en M6 T4.
+M6 requiere el protocolo verificado 0.167.0; exec/workflows conservan base 0.166.0.
+
 Monitor y `/loop` comparten una misma pieza: algo externo despierta la sesión con un mensaje.
 
 - **Monitor:** un comando en segundo plano; cada línea de stdout es un evento. Agrupa en 200 ms, limita el exceso de eventos y expira a los 30 min como máximo, tras lo cual se puede volver a activar.

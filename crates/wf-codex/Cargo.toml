@@ -17,6 +17,9 @@ tokio-util = { version = "0.7", features = ["rt"] }
 process-wrap = { version = "10.0.1", default-features = false, features = ["std", "tokio1", "job-object", "process-group", "kill-on-drop", "creation-flags"] }
 tempfile = "3"
 sha2 = "0.11"
+tokio-tungstenite = { version = "0.30", default-features = false, features = ["handshake"] }
+futures-util = { version = "0.3", features = ["sink"] }
+uuid = { version = "1", features = ["v4"] }
 
 [[bin]]
 name = "wf-test-process"

@@ -3,6 +3,36 @@
 **Estado actual: objetivo activo. M0–M5 implementados; aceptación E2E Linux pendiente de login y visual pendiente de persona. Continúa M6.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
+## M6 en curso
+
+T1 biblioteca/codec terminados: seis pruebas wf-watch y tres de WebSocket en
+memoria, inicialmente rojas por API ausente, verdes. Idle/busy/closed/unknown y
+respuesta de otro hilo se manejan sin resume; se revalida lease tras leer estado.
+Todo acceso nativo a Codex por AgentBackend::session. Proxy --sock a endpoint
+explícito existente, sin arrancar daemon como fallback; WebSocket mantenido con
+límites 1 MiB/256 frames/12 s; evento máximo 64 KiB. Cargo xtask check y tests
+workspace Windows pasan; cargo deny completo pasa con nuevas dependencias.
+Cargo fetch red sandbox falló y pasó escalado. No se ha ejecutado modelo M6.
+Probe app-server rechazó socket en padre no privado; nuevo padre con ACL solo
+del usuario real permitió abrirlo. TUI --remote mostró login, cancelado sin
+iniciarlo; frontend y servidor propios terminaron, home sin auth. No demuestra
+todavía un despertar de producto. Launcher/registro de caller se completa en T4.
+
+T1 parcial: nuevo wf-watch, envoltorios de evento/datos con tags neutralizados,
+SessionRef ligado a host_id y lease de host que se cierra al soltarlo sin depender
+de PID o unload del daemon. Delivery consulta estado por AgentBackend::session,
+rechaza busy/closed y revalida lease antes de encolar. Tres tests rojos por API
+ausente, luego verdes; todavía no hay adaptación nativa ni launcher terminado.
+No hay avisos reales de producto M6 ni monitor/loop disponibles aún.
+Decisión en prueba: codex-wf session lanzará app-server en socket dedicado y TUI
+--remote, manteniendo lease mientras siga el frontend. Esas opciones están en
+help nativo 0.167.0, pero el ciclo aún no está verificado. No toca daemon/config
+real ni necesita hooks ajenos. Si no funciona, se busca otra vía conservadora;
+no se declara inviable solo por la dificultad. Sandbox no pudo acceder al
+ejecutable Codex; help/generación de esquema se repitieron escalados con home
+M6 vacío sin auth, sin modelos ni cuota. Esquema ThreadRead confirma que
+canAcceptDirectInput solo habla de aceptar turnos, no de interfaz conectada.
+
 ## Cierre vigente de M5
 
 CI final sobre 08628f4 pasa completo en Windows (171 tests) y WSL:
