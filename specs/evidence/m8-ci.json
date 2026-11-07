@@ -1,0 +1,25 @@
+{
+  "runs": [
+    {
+      "environment": "windows",
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 343,
+      "logSha256": "157e1e00c0ece30969ecd77bfd2bc2bb4cf45aab25adb07678634862f5ba86ad",
+      "nativeE2E": "ignored",
+      "codexHome": "temporary"
+    },
+    {
+      "environment": "wsl",
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 348,
+      "logSha256": "9fac82060be2b490ba0c3e2571000725e47980d56abf0b3dbe6d5c8d208452b0",
+      "nativeE2E": "ignored",
+      "codexHome": "temporary"
+    }
+  ],
+  "includesHistoricalM7Regression": true,
+  "includesInterruptedChildResume": true,
+  "note": "Executed on T9 working source before its commit; no model calls. Later verification-only edits do not change tested runtime source."
+}

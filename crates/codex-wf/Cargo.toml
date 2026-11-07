@@ -39,6 +39,7 @@ windows = { version = "0.62", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
 wf-core = { path = "../wf-core", version = "0.1.0", features = ["test-support"] }
+ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 
 [features]
 test-runner = ["wf-core/test-support"]

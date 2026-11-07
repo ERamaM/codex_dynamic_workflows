@@ -1,0 +1,67 @@
+{
+  "baseCommit": "a9e44a5db3ec4b160f3811e15ca1860798f5e3b7",
+  "testBinarySha256": "65caf1abae5000f8919e8ff194a5630133613c29bb15962d21a1f24979dab5ee",
+  "requestedModel": "gpt-6.1-sol",
+  "temporaryAuthRemoved": true,
+  "totalNativeCalls": 3,
+  "cases": [
+    {
+      "nativeVersion": "codex-cli 0.167.0",
+      "nativeCalls": 1,
+      "activityEvents": 2,
+      "toolEvents": 0,
+      "successfulTools": 0,
+      "timedOut": false,
+      "modelEvidence": "requested or configured hint; effective model unconfirmed",
+      "case": "panel",
+      "workflowStatus": {
+        "type": "completed"
+      },
+      "reportSha256": "6a8fe81bcf6e7796e05eb7e4b0127ec2e44a7dabc0233a57b9ccd1ac0f245faf",
+      "resultValue": "BLOCKED"
+    },
+    {
+      "nativeVersion": "codex-cli 0.167.0",
+      "nativeCalls": 1,
+      "activityEvents": 1,
+      "toolEvents": 0,
+      "successfulTools": 0,
+      "timedOut": false,
+      "modelEvidence": "requested or configured hint; effective model unconfirmed",
+      "case": "composition",
+      "workflowStatus": {
+        "type": "completed"
+      },
+      "reportSha256": "5b6653d56d2f6b23115c3ad72cfc7a81cdacab9f32d783063338b3db4d01f2eb",
+      "result": {
+        "value": 4
+      }
+    },
+    {
+      "nativeVersion": "codex-cli 0.167.0",
+      "nativeCalls": 1,
+      "activityEvents": 2,
+      "toolEvents": 0,
+      "successfulTools": 0,
+      "timedOut": false,
+      "modelEvidence": "requested or configured hint; effective model unconfirmed",
+      "case": "review",
+      "workflowStatus": {
+        "type": "completed"
+      },
+      "reportSha256": "81659d97aecc0ce5c5becb9168d6aed194ca0aeba1a1c51daa1e8a5eb56fa31b",
+      "resultStatus": "incomplete",
+      "coverage": {
+        "agents": 1,
+        "failedAgents": 1,
+        "limits": [
+          "Scope error: Local inspection failed: execution policy blocked read-only Git commands."
+        ],
+        "rounds": 0,
+        "stoppedBy": "scope-error"
+      },
+      "summary": "The intended scope is all working-tree changes against HEAD, including untracked files and their contents. No files or line numbers could be verified, and whether there is anything to review remains unknown. No workspace changes were made."
+    }
+  ],
+  "note": "Three one-shot workflows; composition passed. Panel read and seeded-bug review are blocked by native tool/policy availability; tool events absent. No native tool success is claimed."
+}

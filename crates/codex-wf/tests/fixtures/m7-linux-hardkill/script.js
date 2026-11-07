@@ -1,0 +1,1 @@
+export const meta={name:'kill-resume',description:'Native helper, no Codex model'}; const first=await agent('fast'); await agent('panel-wait'); return first;

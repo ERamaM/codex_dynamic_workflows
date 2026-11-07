@@ -1,0 +1,7 @@
+{"type":"script_revision","revision":1,"sha256":"090895a41f23b2e5a2a91531710dd9ca9b3d8c9df05d6d2c6db7b1f06ad8fc53"}
+{"type":"agent_started","seq":1,"agent_id":"agent-1","key":"20183f6a93bc421160b111bf50173c43b26f298d236970d12f72be8b4cd1063a","sandbox":"read-only","isolated":false}
+{"type":"agent_finished","seq":2,"agent_id":"agent-1","outcome":{"type":"completed","text":"fast","value":null,"worktree":null},"tokens":2}
+{"type":"agent_started","seq":3,"agent_id":"agent-2","key":"af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f","sandbox":"read-only","isolated":false}
+{"type":"script_revision","revision":2,"sha256":"090895a41f23b2e5a2a91531710dd9ca9b3d8c9df05d6d2c6db7b1f06ad8fc53"}
+{"type":"agent_started","seq":4,"agent_id":"agent-4","key":"af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f","sandbox":"read-only","isolated":false}
+{"type":"agent_finished","seq":5,"agent_id":"agent-4","outcome":{"type":"stopped"},"tokens":0}

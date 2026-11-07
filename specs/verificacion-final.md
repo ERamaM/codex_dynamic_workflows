@@ -148,6 +148,65 @@ relajar reglas del producto. Después, `cargo xtask check` y `cargo test
 `.test-homes/m8-t8-workspace.log`. No se cambió configuración/instalación real.
 T9 y gates finales siguen pendientes; no se declara aceptación nativa de revisión.
 
+### T9: documentación y gates M8
+
+Guía, API de scripts, diagnóstico y ejemplos agent-types/sub-workflow explican
+actividad, pedido frente a efectivo, privacidad de events.jsonl y trazas,
+ubicaciones/orígenes, snapshots y límites de hijos y code-review. Los ejemplos
+se validan con examples_pass_parse_script. No se cambió la instalación real.
+
+`cargo xtask ci` ejecutado con CODEX_HOME temporal y dependencias offline:
+Windows343 tests, WSL348 tests, exit0 en ambos, incluyendo fmt/clippy,
+documentación con warnings denegados y cargo-deny. Recibo con hashes de logs:
+`specs/evidence/m8-ci.json`. WSL usa fuente nativa en ~/code/dynamic_workflow,
+no compila en /mnt/d. Se copió únicamente la crate oxc_ast_visit0.157 y su
+índice desde la caché Windows ya descargada, sin cambiar Cargo.lock; después
+el gate Linux pasó offline. No se lanzaron modelos en CI.
+
+Compatibilidad M7: fixture original del helper Linux SIGKILL/resume conservado,
+sin Codex/modelos; script y journal byte a byte, solo RunStarted.run_id saneado.
+El panel nuevo lo reconstruye a60/120 y reanudar conserva un acierto, ejecutando
+solo panel-wait en backend falso. Original intacto y hashes en
+`specs/evidence/m8-legacy-m7.json`. Además el test conjunto
+interrupted_child_resume_keeps_completed_agent_and_its_snapshot para un hijo,
+edita el original y reanuda la copia guardada: resultado [A,B], un reutilizado
+y una sola petición nueva. Ambos entornos pasan estos tests.
+
+E2E M8 Windows: una única tanda, tres workflows y tres llamadas nativas en
+total, con Codex0.167.0, CODEX_HOME privado temporal y auth retirada al acabar.
+Composición con explore devuelve {value:4}, con snapshot/tipo resuelto.
+Panel registra dos actividades y modelo pedido, pero devuelve BLOCKED sin
+leer el archivo; cero eventos de herramienta. Revisión low del fallo sembrado
+devuelve incomplete, failedAgents1, stoppedBy scope-error: la política bloqueó
+los comandos Git read-only. No llegó a iniciar un revisor, no encontró el fallo
+y no informó clean. Recibo `specs/evidence/m8-native-windows.json`; salida de
+la tanda:1 test pasado y2 fallidos por esta limitación nativa, sin timeout.
+Completed del motor solo significa que el script terminó, no éxito del caso.
+
+**D8 (extendido al cierre M8):** herramientas nativas rechazadas por política,
+también con workspace-write en panel y read-only en revisión. Para comprobar
+lectura/comandos/cambios y hallazgo sembrado hace falta un entorno donde Codex
+permita esas herramientas. No se relaja sandbox, no se usa bypass ni se repite
+en bucle el E2E. Mantener esos criterios como no comprobados; tras resolver
+la política, repetir solo los dos casos fallidos en un home temporal nuevo.
+Los casos sintéticos del parser y los cinco niveles con backend falso pasan,
+pero no sustituyen esa prueba nativa. Modelo efectivo sigue sin confirmación.
+
+**D2 M8:** auth Linux conserva fecha de abril, anterior al refresh fallido ya
+documentado; no hay nuevo login ni E2E con modelo Linux. Requiere login nativo
+del usuario, después los casos M8 ignorados con CODEX_WF_E2E=1 y home temporal.
+No se trasladan credenciales Windows. **P1 M8:** inspección humana del panel
+real a60 columnas, navegación/modelo/actividad/expansión y foco; snapshots y
+tests de teclado pasan, pero no se declara inspección visual real.
+
+Empaquetado M8 pendiente de ejecutar desde el commit T9 limpio. El ZIP M7
+inferior y su smoke corresponden exclusivamente a sus bytes históricos.
+La lista estricta ya se prueba en xtask: cinco payloads más SHA256SUMS,
+sin archivos adicionales para roles, skills o workflow; todo va embebido.
+El ejemplo ajeno luna-dos-tres.js queda fuera de commits/exportación. Se usa
+una exportación exacta de main confirmado con índice Git privado para mantener
+limpia la fuente del paquete sin mover ni ignorar ese archivo del usuario.
+
 ## Registro del cierre M7
 
 Fecha: 2026-11-07. Rama: `main`. **Cierre por la condición (b)**: M0–M7

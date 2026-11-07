@@ -6,7 +6,21 @@ Ese sandbox es el techo aprobado; cada agente puede usar menos permisos.
 
 - `await agent(prompt, opts?)` devuelve texto, o JSON validado si `opts.schema`.
   Opciones: `label`, `phase`, `schema`, `model`, `effort`, `sandbox`, `stallMs`,
-  `isolation: 'worktree'`. Un fallo final/parada devuelve `null`.
+  `isolation: 'worktree'`, `agentType`. Un fallo final/parada devuelve `null`.
+  Tipos en `.codex-wf/agents/<nombre>.toml` (proyecto más cercano hasta raíz Git),
+  `~/.codex-wf/agents/` o incluidos: general-purpose, explore, plan, code-reviewer.
+  El TOML tiene description/instructions y opcionalmente model/effort/sandbox.
+  Script > tipo > Codex para modelo/esfuerzo; sandbox explícito > tipo > read-only,
+  sin superar el techo del tipo ni meta.sandbox. `resolvedType` es solo del host.
+- `await workflow('nombre', args?)` o
+  `await workflow({scriptPath:'scripts/child.js'}, args?)` devuelve JSON del hijo.
+  Solo un nivel, runtime propio y datos JSON; scriptPath debe quedar dentro de cwd
+  y no admite enlaces. Comparte presupuesto, agentes y concurrencia del padre;
+  máximo ocho hijos activos con espera anunciada. Un hijo no supera su propio
+  meta.sandbox ni el del padre. Sus fases llevan prefijo y no cambian las del padre.
+  Tipos e hijos usan las copias guardadas en la ejecución al reanudar; cambios
+  nuevos requieren otro run. La vista previa indica orígenes y referencias dinámicas.
+  Un resultado del hijo puede influir en prompts posteriores si el padre lo usa.
 - En worktree devuelve `{result, worktree: {path, branch, changed}}`; requiere Git
   y techo `workspace-write`. No integra cambios automáticamente.
 - `await parallel(thunks)` conserva el orden; cada fallo se convierte en `null`.

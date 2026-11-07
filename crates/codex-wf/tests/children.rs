@@ -91,3 +91,65 @@ async fn same_script_and_args_resume_with_child_has_full_cache_hit() {
             .contains("child.js")
     );
 }
+
+#[tokio::test]
+async fn interrupted_child_resume_keeps_completed_agent_and_its_snapshot() {
+    let (_temp, dir, child) = prepare();
+    std::fs::write(&child,"export const meta={name:'child',description:'Interruptible child'};const a=await agent('first');const b=await agent('pending');return [a,b];").unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![
+        FakePlan {
+            delay: std::time::Duration::ZERO,
+            events: vec![],
+            outcome: AgentOutcome::Completed {
+                text: "A".into(),
+                value: None,
+                worktree: None,
+            },
+        },
+        FakePlan {
+            delay: std::time::Duration::from_secs(60),
+            events: vec![],
+            outcome: AgentOutcome::Stopped,
+        },
+    ]));
+    let stop = async {
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while backend.requests().unwrap().len() != 2 {
+                tokio::time::sleep(std::time::Duration::from_millis(1)).await;
+            }
+        })
+        .await
+        .unwrap();
+        codex_wf::control::send(&dir, &wf_core::ControlCommand::Stop)
+            .await
+            .unwrap();
+    };
+    let (first, ()) = tokio::join!(runner::execute(dir.clone(), backend.clone()), stop);
+    assert_eq!(first.unwrap().status, wf_core::RunStatus::Stopped);
+    assert_eq!(backend.active(), 0);
+    std::fs::write(&child,"export const meta={name:'child',description:'Changed original'};throw Error('must use snapshot');").unwrap();
+    let resumed_backend = Arc::new(FakeBackend::new(vec![FakePlan {
+        delay: std::time::Duration::ZERO,
+        events: vec![],
+        outcome: AgentOutcome::Completed {
+            text: "B".into(),
+            value: None,
+            worktree: None,
+        },
+    }]));
+    let out = runner::execute(dir.clone(), resumed_backend.clone())
+        .await
+        .unwrap();
+    assert_eq!(out.result, serde_json::json!(["A", "B"]));
+    let requests = resumed_backend.requests().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].prompt, "pending");
+    assert_eq!(
+        wf_store::read_events(&dir)
+            .unwrap()
+            .iter()
+            .filter(|event| matches!(event, wf_core::RunEvent::AgentReused { .. }))
+            .count(),
+        1
+    );
+}

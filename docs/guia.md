@@ -57,7 +57,7 @@ wf="$PWD/target/debug/codex-wf"
 "$wf" doctor
 ```
 
-`install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, monitor y loop; conserva
+`install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, monitor, loop y code-review; conserva
 comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
 No reutiliza codex-dynamic-workflows. Reinicia Codex para cargar la instalación.
 `doctor` no ejecuta modelos ni comprueba la renovación del token de login.
@@ -108,7 +108,7 @@ aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos
 La sesión queda libre mientras corre. Si falla el panel, se devuelve comando
 manual. Solicita workflow_result para el informe: incluye fallos, límites, uso y
 worktrees conservados; por encima de 64 KiB usa resultPath durable. Esta versión
-todavía no entrega avisos automáticos: M6 integrará el transporte de sesión.
+entrega avisos automáticos si se usa codex-wf session; en Codex directo se consulta el resultado.
 
 ## Guardar y reanudar
 
@@ -117,7 +117,7 @@ project/personal. Guarda el script, sin resultados ni credenciales. Meta.name
 admite letras, números, guion y guion bajo; no rutas, puntos o nombres de dispositivo.
 No sobrescribe: usa otro nombre para una versión nueva. Se busca desde cwd hasta
 la raíz Git en .codex-wf/workflows; gana el más cercano, después el personal en
-~/.codex-wf/workflows. En otra sesión workflow_prepare con name/cwd/args vuelve a
+~/.codex-wf/workflows y finalmente los incluidos en el binario. En otra sesión workflow_prepare con name/cwd/args vuelve a
 exigir aprobación. examples/revision.js requiere args.scope y consume dos agentes:
 revisa contenido/coste antes de autorizarlo.
 
@@ -193,7 +193,7 @@ duran 15 minutos, se consumen una vez y están ligados al hilo que los preparó.
 El monitor usa `codex sandbox -P :read-only` por defecto. Un fallo no ejecuta el
 comando fuera del sandbox. Si ese entorno carece de soporte, solo otra vista
 previa aprobada con `outside_sandbox=true` autoriza permisos normales del usuario.
-Windows está probado con sandbox; en el WSL de verificación falta bubblewrap.
+Windows está probado con sandbox; el estado nativo de WSL figura en la verificación final.
 
 Stdout agrupa 200 ms, trunca líneas a 4 KiB y limita a 60/minuto; la tercera
 ventana suprimida detiene. Un lote pendiente de 56 KiB agrupa exceso con recuento;
@@ -210,3 +210,115 @@ El panel admite parar monitores/loops, sin simular agentes ni ofrecer reanudarlo
 Los workflows de una sesión alojada notifican solo id/estado al terminar; resultado
 y errores de transporte permanecen en sus archivos. Un fallo de aviso no cambia
 el resultado del workflow; consulta `workflow_result` si no llega el aviso.
+
+## Actividad, modelo y navegación del panel
+
+En Fases, flechas recorren filas de fase y agente. Enter abre la fase o el
+detalle del agente; Esc vuelve a la misma identidad aunque hayan llegado filas.
+En una fila de agente, x para sin confirmación y r reinicia si está activo.
+En una fase, x conserva la confirmación de parada completa. Sin runner vivo,
+el panel solo consulta y no envía órdenes.
+
+La lista muestra modelo/esfuerzo pedidos por el script o su tipo. Sin ellos,
+muestra por defecto. El detalle distingue «Modelo pedido» de «configuración,
+sin confirmar»: leer config.toml no demuestra qué modelo eligió Codex para
+ese proyecto. Si esa información no existe, se indica no disponible.
+
+Un agente en curso tiene una segunda línea con su última actividad/herramienta.
+El detalle conserva 200 entradas recientes, cuenta descartes y muestra las
+últimas 20, con hasta320 caracteres por entrada al contraer. Enter expande;
+j/k desplazan. Si ya estabas al final, sigue eventos nuevos; si subes, conserva
+la posición. Terminar elimina la vista previa de la lista. Una ejecución vieja
+o reutilizada sin actividad lo dice expresamente.
+
+Las herramientas muestran estado, código de salida y primeras rutas con +N;
+la cola de salida solo aparece expandida. events.jsonl ahora conserva fragmentos
+de mensajes, razonamiento que Codex publique y salida de comandos: hasta4KiB
+por texto o cola y50 rutas, con truncado visible. No es streaming carácter a
+carácter. La traza completa queda en agents/<id>.jsonl y puede contener más
+datos que el panel; la interfaz escapa secuencias de control.
+
+## Tipos reutilizables y workflows hijos
+
+`agentType: 'explore'` selecciona un rol. Se busca sin distinguir mayúsculas en
+`.codex-wf/agents/` más cercano al cwd hasta raíz Git, después en
+`~/.codex-wf/agents/` y finalmente entre los incluidos. El nombre usa letras,
+números, guion o guion bajo, sin rutas. Cada archivo tiene como máximo256KiB:
+
+```toml
+description = "Revisión del proyecto"
+instructions = "Inspecciona el alcance indicado y aporta evidencia local. No edites."
+effort = "high"
+sandbox = "read-only"
+```
+
+`model` también es opcional. No se admiten otros campos, perfiles de Codex ni
+listas de herramientas. Los incluidos son general-purpose (sin instrucciones
+ni sandbox propio), explore, plan y code-reviewer (estos tres read-only).
+Modelo/esfuerzo: script, luego tipo, luego Codex. Sandbox: opción explícita,
+luego tipo, luego read-only, sin superar techo del tipo ni del workflow.
+Las instrucciones van antes del prompt por stdin. `resolvedType` solo lo pone
+el host; el detalle muestra tipo/origen e instrucciones solo al expandir.
+
+`workflow('nombre', args)` usa la búsqueda de workflows guardados, con prioridad
+proyecto/personal/incluido. `workflow({scriptPath:'scripts/child.js'}, args)` usa
+una ruta dentro del cwd, sin enlaces. El hijo tiene runtime y prototipos propios;
+solo cruzan JSON. Sus fases llevan prefijo y no cambian la fase del padre.
+Comparte presupuesto, contador de agentes, concurrencia y cancelación. Solo se
+admite un nivel y hasta ocho hijos activos; los demás esperan con aviso. Nunca
+supera su propio sandbox ni el aprobado para el padre. El texto que devuelva sí
+puede influir en prompts si el padre decide utilizarlo.
+
+Al primer uso se guardan las definiciones de tipos en agent-types/ y los hijos
+por digest en workflows/, dentro del run. La reanudación usa esas copias aunque
+edites los originales. Para adoptar cambios, prepara un run nuevo. La vista
+previa muestra orígenes; avisa de sustituciones, referencias dinámicas y nombres
+que no existan. Es orientativa: el techo aprobado sigue siendo la garantía.
+Consulta examples/agent-types.js y examples/sub-workflow.js antes de aprobarlos.
+
+## Revisión incluida
+
+`$code-review low` prepara el workflow incluido por nombre y mantiene aprobación.
+Sin nivel usa medium. Desde CLI, `codex-wf run --name code-review` usa también
+medium; para argumentos JSON complejos en PowerShell antiguo prefiere MCP.
+El target opcional es revisión, rango a..b o ruta. Sin target revisa cambios
+frente a HEAD, incluidos archivos sin seguir. No admite PR, ultra, comentarios
+ni fixes. Ultra corresponde a la nube de Anthropic; aquí lo más cercano es max.
+
+| Nivel | Esfuerzo | Revisores | Verificadores por hallazgo |
+|---|---|---|---|
+| low | low | 1 general; máximo5 hallazgos claros | 0 |
+| medium | medium | 3 enfoques | 1 |
+| high | high | 3 enfoques | 3 |
+| xhigh | xhigh | 5 enfoques y1 crítico de omisiones | 3 |
+| max | xhigh | 5 por ronda; hasta2 secas consecutivas o5 rondas | 5 |
+
+Antes hay un agente de alcance; con vacío/error termina sin revisores. Se
+deduplica por archivo, línea y categoría frente a todos los vistos. El informe
+se calcula sin otro agente. La mayoría usa todos los verificadores previstos,
+incluidos fallidos: un fallo no cuenta como refutación. Sin votos válidos queda
+UNVERIFIED; un único apoyo solo PLAUSIBLE. Con al menos3 verificadores previstos,
+una mayoría de apoyos puede dar CONFIRMED. Una mayoría refuta y descarta, salvo max con algún apoyo, que conserva
+PLAUSIBLE. Un fallo siempre deja el estado global incomplete.
+
+Revisa findings, status y coverage: intentos de agentes (incluidos impedidos),
+fallidos/impedidos, rondas, motivo de parada y límites. Clean exige cobertura sin
+fallos ni cortes; empty da nothing-to-review. Por debajo del10% conocido no
+empieza otra ronda/verificación; tope de rondas y recorte low5 se anuncian como
+incomplete. Esto no certifica ausencia total de defectos.
+
+Un workflow de proyecto/personal puede sustituir a code-review. El preview
+indica origen y sandbox y avisa; la skill debe señalarlo antes de pedir
+aprobación. Su activación implícita está deshabilitada. La instalación conserva
+skills ajenas o editadas y puede rechazar una colisión; no las sobrescribe.
+
+## Higiene del repositorio de desarrollo
+
+Revisa artefactos al cerrar hitos, builds y sesiones largas. Tras comprobar CI,
+limpia compilaciones de Cargo y duplicados de homes/extracciones de pruebas que
+ya no se necesiten. Verifica rutas dentro del repo y procesos propios antes de
+borrar; conserva código y cambios sin seguir, historial, ZIP vigente y evidencias.
+`codex-wf clean` limpia runs elegibles, no el target de desarrollo; `cargo clean`
+limpia este último. No recompiles inmediatamente después sin una razón nueva.
+No hay una tarea programada de borrado. Los tamaños lógicos no equivalen a
+compactar el VHD de Dev Drive/WSL.

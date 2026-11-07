@@ -1,0 +1,35 @@
+{
+  "source": "M7 native helper SIGKILL/resume fixture",
+  "realCodexOrModels": false,
+  "originalRunUnchanged": true,
+  "files": {
+    "script.js": {
+      "originalSha256": "090895a41f23b2e5a2a91531710dd9ca9b3d8c9df05d6d2c6db7b1f06ad8fc53",
+      "fixtureSha256": "090895a41f23b2e5a2a91531710dd9ca9b3d8c9df05d6d2c6db7b1f06ad8fc53",
+      "sanitized": false
+    },
+    "events.jsonl": {
+      "originalSha256": "3f72e62a8e2b6e8dacbf574a2724ac5902b3cffb846696f4888bbbb4687c34f5",
+      "fixtureSha256": "0ed8d49077c6ff1984ec6acc4ce3f6c61ed4751763c0033b409cf6028d22e7db",
+      "sanitized": true
+    },
+    "journal.jsonl": {
+      "originalSha256": "f55edc789984968271eccd05847cc56367b814503fb0ace859e35d392c1a35e4",
+      "fixtureSha256": "f55edc789984968271eccd05847cc56367b814503fb0ace859e35d392c1a35e4",
+      "sanitized": false
+    }
+  },
+  "verification": {
+    "windowsFocusedTests": "passed",
+    "renderColumns": [
+      60,
+      120
+    ],
+    "cachedAgentsReused": 1,
+    "newFakeBackendRequests": 1,
+    "newRequestPrompt": "panel-wait",
+    "nativeModelCalls": 0,
+    "windowsCI": "passed",
+    "wslCI": "passed"
+  }
+}

@@ -1,0 +1,14 @@
+{"type":"run_started","run_id":"legacy-m7-hardkill","name":"kill-resume","phases":[]}
+{"type":"agent_started","id":"agent-1","key":"20183f6a93bc421160b111bf50173c43b26f298d236970d12f72be8b4cd1063a","spec":{"prompt":"fast","label":null,"phase":null,"schema":null,"model":null,"effort":null,"sandbox":"read-only","isolation":null,"stallMs":null},"attempt":1}
+{"type":"agent_update","id":"agent-1","event":{"type":"started","session_id":"controlled-test"}}
+{"type":"agent_update","id":"agent-1","event":{"type":"tokens","input":1,"output":1}}
+{"type":"agent_finished","id":"agent-1","outcome":{"type":"completed","text":"fast","value":null,"worktree":null}}
+{"type":"agent_started","id":"agent-2","key":"af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f","spec":{"prompt":"panel-wait","label":null,"phase":null,"schema":null,"model":null,"effort":null,"sandbox":"read-only","isolation":null,"stallMs":null},"attempt":1}
+{"type":"agent_update","id":"agent-2","event":{"type":"started","session_id":"controlled-test"}}
+{"type":"run_started","run_id":"legacy-m7-hardkill","name":"kill-resume","phases":[]}
+{"type":"agent_reused","id":"agent-1","key":"20183f6a93bc421160b111bf50173c43b26f298d236970d12f72be8b4cd1063a","outcome":{"type":"completed","text":"fast","value":null,"worktree":null}}
+{"type":"agent_started","id":"agent-4","key":"af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f","spec":{"prompt":"panel-wait","label":null,"phase":null,"schema":null,"model":null,"effort":null,"sandbox":"read-only","isolation":null,"stallMs":null},"attempt":1}
+{"type":"agent_update","id":"agent-4","event":{"type":"started","session_id":"controlled-test"}}
+{"type":"agent_finished","id":"agent-4","outcome":{"type":"stopped"}}
+{"type":"run_finished","status":{"type":"stopped"},"result":null}
+{"type":"log","message":"Workflow run-1794021297932-ac31fccc9df14322b5f45ea874c29efe finished (stopped). Read workflow_result; automatic session delivery is unavailable."}

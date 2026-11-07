@@ -1,0 +1,1 @@
+Historical M7 execution from the Linux SIGKILL/resume gate recorded in specs/evidence/m7-linux-hardkill-resume.json. Its backend was the native deterministic test helper, not Codex or a model. Script and journal are byte-for-byte copies; only run_started run ids in events are anonymized. Original files were not modified.

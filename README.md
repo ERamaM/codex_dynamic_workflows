@@ -2,10 +2,12 @@
 
 Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes en segundo plano, con un panel en la terminal y reanudación. Funciona en PowerShell y en WSL bash.
 
-**Versión 0.1.0:** M0–M7 implementados. El ZIP instala en Windows y WSL sin
-herramientas de desarrollo. Smoke completo Windows comprobado; el agente del
-smoke Linux requiere renovar el inicio de sesión. La aceptación visual del split
-sigue pendiente. Monitor, loop y avisos automáticos usan `codex-wf session`.
+**Versión 0.1.0:** M0–M8 implementados; el cierre y la evidencia por entorno están
+en la verificación enlazada abajo. M8 añade actividad y modelo pedido en el panel,
+tipos de agente, workflows hijos y revisión de código incluida. El ZIP instala
+sin herramientas de desarrollo. La aceptación visual del split y el login Linux
+siguen sujetos a los pasos humanos documentados. Monitor, loop y avisos
+automáticos usan `codex-wf session`.
 Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
 
 ## Instalar desde el ZIP
@@ -33,7 +35,8 @@ wf="$HOME/.codex-wf/bin/codex-wf"
 
 Windows puede mostrar un aviso porque el ejecutable **no está firmado**.
 `SHA256SUMS` incluye hashes y el commit de origen. El instalador copia el binario
-al home nativo, registra MCP con ruta absoluta e instala las tres skills; no
+al home nativo, registra MCP con ruta absoluta e instala workflow, monitor, loop
+y code-review (esta última solo se activa explícitamente); no
 modifica `PATH`. Reinicia Codex después de instalar. Cada sistema usa su propio
 login y estado. `doctor` no consume cuota ni valida la renovación del token.
 
@@ -82,3 +85,11 @@ pruebas y la retira al terminar. No copies configuración entre sistemas.
 Los tests normales no invocan Codex. Los E2E ignorados requieren el gate autorizado
 y CODEX_WF_E2E=1 con CODEX_HOME temporal; no se ejecutan por rutina. No se hace
 push ni se añaden remotos sin petición expresa.
+
+Desde Codex, `$code-review low` prepara la revisión incluida y conserva la
+aprobación habitual. También admite `medium`, `high`, `xhigh` y `max`, sin PR,
+`ultra`, comentarios ni fixes. Desde CLI: `codex-wf run --name code-review`.
+La vista previa muestra el origen real: una definición de proyecto o personal
+puede sustituir a la incluida. Revisa `coverage` y `incomplete` en el resultado.
+Los [ejemplos de tipos](examples/agent-types.js) y
+[composición](examples/sub-workflow.js) también consumen cuota tras aprobarlos.

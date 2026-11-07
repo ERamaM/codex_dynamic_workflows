@@ -22,7 +22,8 @@ panel; reabrir reconstruye el historial. Si Windows deniega breakaway del Job
 del host, el límite se registra: cerrar ese host puede interrumpir al runner.
 No se garantiza supervivencia universal; resume requiere aprobación.
 
-La entrega automática del informe se integra en M6; usa workflow_result.
+La entrega automática requiere una sesión alojada con codex-wf session; en
+Codex directo usa workflow_result.
 Queue idle/busy se probó en TUI Windows 0.167.0, pero queue exit 0 en hilo cerrado
 no demuestra entrega. Nunca se debe reabrir una sesión por un aviso.
 
@@ -49,3 +50,35 @@ auth/red; E2E ignorados consumen cuota y solo se ejecutan en los gates con home
 temporal. Fallos del sandbox en red cargo, WSL o Git se repiten escalados con
 motivo; una denegación se documenta y no se reintenta en bucle. La evidencia y
 aceptación humana pendiente quedan en specs/verificacion-final.md.
+
+## Actividad, tipos y composición
+
+Sin actividad registrada no significa agente muerto: Codex puede no emitir
+razonamiento ni herramientas. La reutilización tampoco genera actividad nueva.
+Los eventos antiguos se siguen leyendo. Comprueba agents/<id>.jsonl para ver la
+traza completa; los fragmentos del panel están limitados y escapados. «Pedido»
+y «sin confirmar» no son el modelo efectivo: los eventos comprobados de Codex
+no lo informan. La configuración del proyecto puede diferir del home.
+
+Si Codex rechaza herramientas por política, conserva el error y no lo conviertas
+en una comprobación exitosa. No relajes el sandbox ni pruebes flags de bypass.
+El bloqueo D8 y el login Linux D2 se distinguen de tests con backend falso en
+la verificación final. El foco y la inspección visual real siguen siendo humanos.
+
+Un tipo desconocido, un campo como tools, una definición enlazada o que supera
+256KiB fallan claramente. Modelo/esfuerzo del script ganan al tipo; sandbox no
+puede superar el tipo o meta.sandbox. resolvedType es reservado. Al reanudar se
+usa la copia guardada: editar el TOML o el hijo original no cambia ese run.
+Elimina la expectativa de «actualizar al vuelo» preparando otro run, conservando
+la ejecución anterior. Un snapshot o manifest corrupto falla sin sustituirlo
+silenciosamente. scriptPath no puede salir del cwd ni atravesar enlaces.
+
+Los hijos solo tienen un nivel; los que superan ocho simultáneos esperan con
+aviso. JSON no representa funciones, BigInt o ciclos. Un hijo no comparte sus
+prototipos con el padre; sus permisos siguen bajo ambos techos.
+
+Code-review incomplete no equivale a clean: revisa failedAgents, votos, rondas
+y limits. Un verificador fallido no refuta. La skill solo se activa al pedirla,
+y una definición propia puede reemplazar la incluida; revisa origen y sandbox.
+Si install detecta una skill code-review ajena, la conserva y rechaza colisión:
+decide tú si quieres conservarla o moverla antes de actualizar, sin borrar trabajo.

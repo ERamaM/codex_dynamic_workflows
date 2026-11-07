@@ -496,6 +496,20 @@ En `low` no hay verificadores: todo hallazgo se conserva como `UNVERIFIED`. En l
 
 ## Tarea 9: Documentación y cierre
 
+**Implementada; paquete y registro final en curso (2026-11-07).** Guía, API,
+diagnóstico y dos ejemplos actualizados. CI completo pasa con CODEX_HOME
+temporal: Windows343 tests y WSL348; los tres E2E nuevos quedan ignorados en
+CI. Se ejecutaron una sola vez en Windows: composición con explore devuelve
+{value:4}; panel registra actividad y modelo pedido, pero no ejecuta la lectura;
+code-review low termina incomplete por rechazo de comandos Git read-only.
+Los dos últimos casos son D8, no aceptación verde ni motivo para relajar
+política. Linux sigue D2. Recibo saneado m8-native-windows.json.
+Fixture auténtica M7 de SIGKILL/resume (sin modelos), render60/120 y un acierto
+de journal conservado pasan en ambos sistemas. Una regresión adicional
+interrumpe un hijo, modifica su original y reanuda su snapshot reutilizando
+el primer agente. La lista del ZIP ya la comprueba estrictamente
+zip_contains_expected_files_and_valid_checksums; no se duplica ese test.
+
 **Archivos:** modifica `README.md`, `docs/guia.md`, `docs/solucion-de-problemas.md`, `specs/verificacion-final.md` y este plan; crea `examples/agent-types.js` y `examples/sub-workflow.js`.
 
 **Comportamiento:**
@@ -514,15 +528,15 @@ En `low` no hay verificadores: todo hallazgo se conserva como `UNVERIFIED`. En l
 
 ## Aceptación
 
-- [ ] Con un agente en curso, desde la vista de fases se llega a su detalle con `↓` y `Enter`, y se ve su modelo pedido, esfuerzo y actividad reciente.
-- [ ] Un modelo heredado se muestra como no confirmado, salvo que la Tarea 1 encuentre el efectivo.
-- [ ] Una ejecución de M7 se abre en el panel nuevo y un journal de M7 se reanuda con los mismos aciertos.
-- [ ] Un script usa `agentType: 'explore'`, y un tipo propio del proyecto con la vista previa indicando su origen.
-- [ ] Un script llama a un workflow guardado con `workflow()`, se interrumpe y se reanuda sin repetir agentes correctos.
-- [ ] `code-review` da resultados con `low` en un E2E real, y los cinco niveles lanzan el número esperado de agentes con backend falso.
-- [ ] Ningún camino usa `danger-full-access` ni `--dangerously-bypass-approvals-and-sandbox`, y nada arranca sin aprobación.
-- [ ] Inspección visual del panel a 60 columnas: pendiente de persona, anotada en `verificacion-final.md`.
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [x] Con un agente en curso, desde la vista de fases se llega a su detalle con `↓` y `Enter`, y se ve su modelo pedido, esfuerzo y actividad reciente. Tests de entrada y snapshots60/120; actividad/modelo también observados nativamente. Inspección visual real separada en P1.
+- [x] Un modelo heredado se muestra como no confirmado, salvo que la Tarea 1 encuentre el efectivo. Parser no observó modelo efectivo; tests de configuración y render pasan.
+- [x] Una ejecución de M7 se abre en el panel nuevo y un journal de M7 se reanuda con los mismos aciertos. Fixture histórica auténtica del helper M7, sin modelos: render60/120, un acierto y solo un nuevo agente falso; recibo m8-legacy-m7.json.
+- [x] Un script usa `agentType: 'explore'`, y un tipo propio del proyecto con la vista previa indicando su origen. Composición nativa explore devuelve4; tipo propio, precedencia, origen y snapshot probados con backend falso.
+- [x] Un script llama a un workflow guardado con `workflow()`, se interrumpe y se reanuda sin repetir agentes correctos. interrupted_child_resume_keeps_completed_agent_and_its_snapshot pasa en Windows y WSL.
+- [ ] `code-review` da resultados con `low` en un E2E real, y los cinco niveles lanzan el número esperado de agentes con backend falso. **D8:** E2E low ejecutado, scope rechazado por política, status incomplete; no hallazgo nativo confirmado. Los cinco niveles y sus votos sí pasan con backend falso.
+- [x] Ningún camino usa `danger-full-access` ni `--dangerously-bypass-approvals-and-sandbox`, y nada arranca sin aprobación. Construcción cerrada del sandbox, validación de tipos y tests de aprobación en CI; menciones de esos textos son documentación o entradas negativas de tests.
+- [ ] Inspección visual del panel a 60 columnas: **P1**, pendiente de persona, anotada en `verificacion-final.md`. Snapshots no equivalen a aceptación visual nativa.
+- [x] `cargo xtask ci` pasa en Windows y WSL. Windows343, WSL348, exit0; recibo m8-ci.json. E2E ignorados, cero llamadas de modelo en CI.
 
 ## Fuera de alcance
 
