@@ -1,6 +1,6 @@
 # M7: Empaquetado autocontenido
 
-**Estado:** pendiente · **Rama:** `main` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
+**Estado:** en curso · **Rama:** `main` · **Requiere:** M5 y M6 si se construyó · **Diseño:** §3, §15
 
 M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes constan en `verificacion-final.md`. Se continúa por orden, sin dar por implementadas las tareas pendientes.
 
@@ -10,6 +10,20 @@ M0 automatizado superado en Windows y WSL; las pruebas de sesión pendientes con
 **Requisito del usuario:** nada de dependencias adicionales. Solo hace falta Codex.
 
 ## Tarea 1: Binarios estáticos con todo embebido
+
+Implementada: binario propio en bin, MCP absoluto, manifiesto con hash/versión,
+assets y plantilla embebidos. No sobrescribe binarios modificados ni hace downgrade.
+Leases de runs, watchers, sesiones y MCP impiden cambiar una instalación activa.
+Uninstall conserva runs por defecto; --purge usa el cleaner con sus guardas y
+conserva worktrees/Git/datos ilegibles, con aviso, retirando igualmente instalación.
+En Windows la auto-desinstalación usa self-replace, sin código unsafe propio ni
+scripts de borrado; licencia/política deny pasan sin cambios. Test nativo con
+home vacío desde ruta con espacios/acento: copia/hash, doctor, QuickJS answer42,
+self-uninstall y purge pasan; paquete fuente conservado, sin auth ni procesos
+auxiliares. Dumpbin real solo muestra DLL del sistema, sin runtimes C/C++.
+Rustflags +crt-static y target musl configurados; build musl/release ambos, zip
+y smoke real corresponden a las tareas siguientes. TDD rojo por APIs/assets
+ausentes y por purge con worktree retenido, después verde. Check/workspace Windows.
 
 **Archivos:** modifica `.cargo/config.toml` y `crates/codex-wf/src/commands/install.rs`; crea `crates/codex-wf/src/embedded.rs`.
 

@@ -5,9 +5,17 @@ use std::fs;
 /// # Errors
 /// Reports invalid ownership/configuration and filesystem failures; preserves user edits.
 pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
+    uninstall_with_purge(paths, false)
+}
+/// # Errors
+/// Removes owned installation assets; purge uses the guarded run cleaner and preserves worktrees.
+pub fn uninstall_with_purge(paths: &InstallPaths, purge: bool) -> Result<InstallReport, String> {
     let _lock = install::lock(paths)?;
+    install::ensure_inactive(&paths.state_root)?;
     let Some(manifest) = install::manifest(paths)? else {
-        return Ok(InstallReport::default());
+        let mut report = InstallReport::default();
+        purge_runs(paths, purge, &mut report)?;
+        return Ok(report);
     };
     if manifest.home != paths.codex_home {
         return Err("installation manifest belongs to another CODEX_HOME".into());
@@ -24,7 +32,11 @@ pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
             }
             let after = doc.to_string();
             report.backup = install::backup(paths, before.as_deref())?;
-            install::atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
+            if !manifest.config_existed && after.trim().is_empty() {
+                fs::remove_file(paths.codex_home.join("config.toml")).map_err(|e| e.to_string())?;
+            } else {
+                install::atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
+            }
             report.changed = true;
         } else {
             report
@@ -32,6 +44,50 @@ pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
                 .push("MCP codex-wf was modified; its configuration was preserved".into());
         }
     }
+    remove_assets(paths, &manifest, &mut report)?;
+    let mut preserve_installation = !report.warnings.is_empty();
+    purge_runs(paths, purge, &mut report)?;
+    if !preserve_installation {
+        let (removed, warning) = install::remove_binary(paths, &manifest)?;
+        report.changed |= removed;
+        if let Some(warning) = warning {
+            report.warnings.push(warning);
+            preserve_installation = true;
+        }
+    }
+    if !preserve_installation {
+        fs::remove_file(paths.state_root.join("install.json")).map_err(|e| e.to_string())?;
+    }
+    Ok(report)
+}
+
+fn purge_runs(paths: &InstallPaths, purge: bool, report: &mut InstallReport) -> Result<(), String> {
+    if purge {
+        let clean = super::clean_runs(
+            &paths.state_root,
+            &super::CleanOptions {
+                older_than: std::time::Duration::ZERO,
+                apply: true,
+                now: std::time::SystemTime::now(),
+            },
+        )?;
+        report.changed |= !clean.removed.is_empty();
+        for kept in clean.skipped {
+            report.warnings.push(format!(
+                "Purge preserved {}: {}",
+                kept.path.display(),
+                kept.reason
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn remove_assets(
+    paths: &InstallPaths,
+    manifest: &install::Manifest,
+    report: &mut InstallReport,
+) -> Result<(), String> {
     for (relative, hash) in &manifest.files {
         if !install::SKILLS.iter().any(|(name, _)| name == relative) {
             return Err("manifest contains a non-owned asset path".into());
@@ -57,8 +113,5 @@ pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
     ] {
         let _ = fs::remove_dir(paths.codex_home.join(relative));
     }
-    if report.warnings.is_empty() {
-        fs::remove_file(paths.state_root.join("install.json")).map_err(|e| e.to_string())?;
-    }
-    Ok(report)
+    Ok(())
 }

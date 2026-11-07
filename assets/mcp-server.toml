@@ -1,0 +1,3 @@
+# The installer binds command and environment to absolute, owned paths.
+[mcp_servers.codex-wf]
+args = ["mcp"]

@@ -3,6 +3,23 @@
 **Estado actual: objetivo activo. M0–M6 implementados, CI Windows/WSL verde. E2E Linux requiere login y aceptación visual requiere persona. Continúa M7.**
 Fecha: 2026-11-07. Rama `main`. No hay producto completo ni zip todavía.
 
+## M7 en curso
+
+T1: self-install en bin, hash/versión/propiedad, MCP absoluto, tres skills y
+plantilla embebidas; actividad kernel de runs/watchers/hosts/MCP bloquea cambios.
+Purge solo limpia runs elegibles, conserva worktrees/Git/ilegibles con motivos.
+No conserva el binario por el mero hecho de retener datos de un worktree.
+Self-uninstall Windows nativo con self-replace 1.5.1 (Apache-2.0); cargo deny
+completo pasa, sin relajar lints/licencias. Fetch falló por red sandbox, pasó
+con escalación. Targets MSVC +crt-static y Linux musl configurados.
+Prueba nativa Windows .test-homes/m7-t1-windows/verified.json: install desde
+"paquete café con espacios", hash exacto de copia, doctor, workflow sin agentes
+answer42, uninstall desde el exe instalado y --purge, todos exit0. Fuente
+conservada, sin copiar auth, sin ejecutables auxiliares/procesos restantes.
+Dumpbin /dependents sobre ese binario: DLL del sistema, sin VCRUNTIME, ucrtbase,
+MSVCP o MSVCR; salida en dumpbin.txt. No equivale aún al smoke del zip release.
+Check y workspace Windows pasan; musl/build release/zip/smoke aún pendientes.
+
 ## M6 en curso
 
 T4 completa en código. Siete herramientas, caller/token/fingerprint y worker

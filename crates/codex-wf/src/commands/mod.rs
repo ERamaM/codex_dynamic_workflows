@@ -1,6 +1,7 @@
 mod clean;
 mod doctor;
 pub use clean::{CleanOptions, CleanReport, CleanSkip, clean_runs};
+pub mod activity;
 mod install;
 mod resume;
 mod run;
@@ -8,7 +9,7 @@ mod status;
 mod uninstall;
 pub use doctor::{DoctorCheck, DoctorReport, doctor, doctor_current};
 pub use install::{InstallPaths, InstallReport, install};
-pub use uninstall::uninstall;
+pub use uninstall::{uninstall, uninstall_with_purge};
 pub mod session;
 pub mod watch;
 pub mod watcher;

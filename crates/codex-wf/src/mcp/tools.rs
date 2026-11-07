@@ -417,6 +417,7 @@ impl ServerHandler for McpServer {
 /// # Errors
 /// Reports transport initialization or protocol service failure.
 pub async fn serve(root: PathBuf) -> Result<(), String> {
+    let _lease = commands::activity::ActivityLease::claim(&root)?;
     let server = McpServer::new(root)
         .serve(rmcp::transport::stdio())
         .await

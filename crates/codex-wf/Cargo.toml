@@ -34,6 +34,7 @@ semver = "1"
 winsafe = { version = "0.0.29", features = ["kernel"] }
 win-handles-sys = "0.1.1"
 windows-acl = "0.3"
+self-replace = "1.5.1"
 windows = { version = "0.62", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]

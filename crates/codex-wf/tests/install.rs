@@ -96,6 +96,148 @@ async fn install_is_idempotent_and_preserves_comments_and_other_servers() {
             .is_some()
     );
 }
+#[test]
+fn embedded_skills_and_config_match_repo_files() {
+    assert_eq!(
+        codex_wf::embedded::MONITOR_SKILL,
+        include_str!("../../../skills/monitor/SKILL.md")
+    );
+    assert_eq!(
+        codex_wf::embedded::LOOP_SKILL,
+        include_str!("../../../skills/loop/SKILL.md")
+    );
+    assert_eq!(
+        codex_wf::embedded::MCP_CONFIG,
+        include_str!("../../../assets/mcp-server.toml")
+    );
+}
+#[tokio::test]
+async fn install_copies_binary_and_registers_absolute_path_from_spaces_and_accents() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let binary = paths.installed_binary();
+    assert!(binary.is_absolute());
+    assert_eq!(
+        std::fs::read(&binary).unwrap(),
+        std::fs::read(&paths.executable).unwrap()
+    );
+    let config = std::fs::read_to_string(paths.codex_home.join("config.toml"))
+        .unwrap()
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    assert_eq!(
+        config["mcp_servers"]["codex-wf"]["command"].as_str(),
+        binary.to_str()
+    );
+    assert!(
+        doctor(
+            &paths,
+            &AdminFixture,
+            &root.path().join("codex"),
+            false,
+            root.path()
+        )
+        .await
+        .ok()
+    );
+}
+#[tokio::test]
+async fn install_refuses_replacing_binary_with_active_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let before = std::fs::read(paths.installed_binary()).unwrap();
+    let config = std::fs::read(paths.codex_home.join("config.toml")).unwrap();
+    std::fs::write(&paths.executable, b"new executable fixture").unwrap();
+    let dir = codex_wf::commands::prepare_run(
+        &paths.state_root,
+        "export const meta={name:'active',description:'lease'}; return 1;",
+        &codex_wf::runner::RunConfig::new(root.path().into(), serde_json::Value::Null, None),
+    )
+    .unwrap();
+    let lease = wf_store::RunLock::acquire(&dir).unwrap();
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    assert_eq!(std::fs::read(paths.installed_binary()).unwrap(), before);
+    assert_eq!(
+        std::fs::read(paths.codex_home.join("config.toml")).unwrap(),
+        config
+    );
+    drop(lease);
+    install(&paths, &AdminFixture).await.unwrap();
+    assert_eq!(
+        std::fs::read(paths.installed_binary()).unwrap(),
+        b"new executable fixture"
+    );
+}
+#[tokio::test]
+async fn active_mcp_and_hosted_sessions_prevent_install_and_uninstall() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let host = wf_watch::SessionHost::claim(
+        &paths.state_root,
+        "host",
+        &paths.codex_home,
+        &root.path().join("sock"),
+    )
+    .unwrap();
+    let mcp = codex_wf::commands::activity::ActivityLease::claim(&paths.state_root).unwrap();
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    assert!(uninstall(&paths).is_err());
+    drop(mcp);
+    assert!(install(&paths, &AdminFixture).await.is_err());
+    assert!(uninstall(&paths).is_err());
+    drop(host);
+    uninstall(&paths).unwrap();
+    assert!(!paths.installed_binary().exists());
+}
+#[tokio::test]
+async fn uninstall_keeps_runs_unless_purge() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let dir = codex_wf::commands::prepare_run(
+        &paths.state_root,
+        "export const meta={name:'kept',description:'own run'}; return 1;",
+        &codex_wf::runner::RunConfig::new(root.path().into(), serde_json::Value::Null, None),
+    )
+    .unwrap();
+    uninstall(&paths).unwrap();
+    assert!(dir.path().is_dir());
+    assert!(!paths.installed_binary().exists());
+    install(&paths, &AdminFixture).await.unwrap();
+    codex_wf::commands::uninstall_with_purge(&paths, true).unwrap();
+    assert!(!dir.path().exists());
+    assert!(
+        paths.executable.is_file(),
+        "the user's extracted package is not managed installation data"
+    );
+}
+#[tokio::test]
+async fn purge_preserves_worktree_data_and_still_removes_installation() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let dir = codex_wf::commands::prepare_run(
+        &paths.state_root,
+        "export const meta={name:'tree',description:'retained data'}; return 1;",
+        &codex_wf::runner::RunConfig::new(root.path().into(), serde_json::Value::Null, None),
+    )
+    .unwrap();
+    let data = dir.path().join("worktrees/retained/user.txt");
+    std::fs::create_dir_all(data.parent().unwrap()).unwrap();
+    std::fs::write(&data, "uncommitted work").unwrap();
+    let report = codex_wf::commands::uninstall_with_purge(&paths, true).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|message| message.contains("worktree"))
+    );
+    assert_eq!(std::fs::read_to_string(data).unwrap(), "uncommitted work");
+    assert!(!paths.installed_binary().exists());
+}
 #[tokio::test]
 async fn uninstall_removes_only_own_entries_and_keeps_runs_and_user_files() {
     let root = tempfile::tempdir().unwrap();

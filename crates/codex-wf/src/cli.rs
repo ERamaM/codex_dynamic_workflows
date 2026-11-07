@@ -17,7 +17,10 @@ pub struct Cli {
 #[derive(Debug, Subcommand)]
 pub enum Command {
     Install,
-    Uninstall,
+    Uninstall {
+        #[arg(long)]
+        purge: bool,
+    },
     Doctor,
     Mcp,
     /// Start a native Codex frontend whose monitors and loops stop when it closes.
@@ -113,8 +116,9 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
             );
         }
-        Command::Uninstall => {
-            let report = commands::uninstall(&commands::InstallPaths::current(root)?)?;
+        Command::Uninstall { purge } => {
+            let report =
+                commands::uninstall_with_purge(&commands::InstallPaths::current(root)?, purge)?;
             println!(
                 "{}",
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?

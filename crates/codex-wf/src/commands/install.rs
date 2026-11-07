@@ -11,6 +11,7 @@ use std::{
 };
 use toml_edit::{DocumentMut, Item, Table, value};
 use wf_core::{AgentBackend, BackendRequest};
+mod binary;
 
 pub(super) const SKILLS: &[(&str, &str)] = &[
     ("skills/workflow/SKILL.md", WORKFLOW_SKILL),
@@ -33,6 +34,14 @@ pub struct InstallPaths {
     pub executable: PathBuf,
 }
 impl InstallPaths {
+    #[must_use]
+    pub fn installed_binary(&self) -> PathBuf {
+        self.state_root.join("bin").join(if cfg!(windows) {
+            "codex-wf.exe"
+        } else {
+            "codex-wf"
+        })
+    }
     /// # Errors
     /// Reports missing home or unavailable executable/current directory.
     pub fn current(state_root: PathBuf) -> Result<Self, String> {
@@ -67,6 +76,7 @@ pub struct InstallReport {
     pub changed: bool,
     pub backup: Option<PathBuf>,
     pub warnings: Vec<String>,
+    pub binary: Option<PathBuf>,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Manifest {
@@ -75,6 +85,10 @@ pub(super) struct Manifest {
     pub server: String,
     pub files: BTreeMap<String, String>,
     pub config_existed: bool,
+    #[serde(default)]
+    pub binary_hash: Option<String>,
+    #[serde(default)]
+    pub version: Option<String>,
 }
 pub(super) fn linked(meta: &fs::Metadata) -> bool {
     let result = meta.file_type().is_symlink();
@@ -229,6 +243,13 @@ pub async fn install(
     let _lock = lock(paths)?;
     safe_dir(&paths.codex_home)?;
     let old = manifest(paths)?;
+    binary::ensure_inactive(&paths.state_root)?;
+    if let Some(version) = old.as_ref().and_then(|m| m.version.as_deref())
+        && semver::Version::parse(version).map_err(|e| e.to_string())?
+            > semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?
+    {
+        return Err("refusing an installation downgrade".into());
+    }
     if old.as_ref().is_some_and(|m| m.home != paths.codex_home) {
         return Err("state root belongs to a different CODEX_HOME".into());
     }
@@ -242,21 +263,7 @@ pub async fn install(
                 .into(),
         );
     }
-    for (relative, contents) in SKILLS {
-        let target = paths.codex_home.join(relative);
-        if let Some(bytes) = read_file(&target)? {
-            let unchanged = old
-                .as_ref()
-                .and_then(|m| m.files.get(*relative))
-                .is_some_and(|hash| *hash == digest(&bytes));
-            if !unchanged && bytes != contents.as_bytes() {
-                return Err(format!(
-                    "skill file has user changes; preserving {}",
-                    target.display()
-                ));
-            }
-        }
-    }
+    validate_assets(paths, old.as_ref())?;
     let server = registered_server(paths, backend).await?;
     if doc.get("mcp_servers").is_none() {
         let mut table = Table::new();
@@ -275,24 +282,19 @@ pub async fn install(
     if read_file(&paths.codex_home.join("config.toml"))? != before {
         return Err("config.toml changed during installation; preserving the newer file".into());
     }
+    let (binary_hash, binary_changed) = binary::copy(paths, old.as_ref())?;
+    report.changed |= binary_changed;
+    report.binary = Some(paths.installed_binary());
     if changed {
         report.backup = backup(paths, before.as_deref())?;
         atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
     }
-    for (relative, contents) in SKILLS {
-        let path = paths.codex_home.join(relative);
-        let current = read_file(&path)?;
-        if current.as_deref() != Some(contents.as_bytes()) {
-            atomic(&path, contents.as_bytes())?;
-            files.insert((*relative).into(), digest(contents.as_bytes()));
-            report.changed = true;
-        } else if files.contains_key(*relative) {
-            files.insert((*relative).into(), digest(contents.as_bytes()));
-        }
-    }
+    install_assets(paths, &mut files, &mut report)?;
     let manifest = Manifest {
         home: paths.codex_home.clone(),
-        executable: paths.executable.clone(),
+        executable: paths.installed_binary(),
+        binary_hash: Some(binary_hash),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
         server: doc["mcp_servers"]["codex-wf"].to_string(),
         files,
         config_existed: old.as_ref().map_or(before.is_some(), |m| m.config_existed),
@@ -311,7 +313,7 @@ async fn registered_server(
     minimum_version(&backend.manage(BackendRequest::Version).await?)?;
     let registration = backend
         .manage(BackendRequest::RegisterMcp {
-            executable: paths.executable.clone(),
+            executable: paths.installed_binary(),
         })
         .await?
         .parse::<DocumentMut>()
@@ -321,13 +323,17 @@ async fn registered_server(
         .and_then(|m| m.get("codex-wf"))
         .cloned()
         .ok_or("Codex did not return its MCP registration")?;
-    if server.get("command").and_then(Item::as_str) != paths.executable.to_str()
+    if server.get("command").and_then(Item::as_str) != paths.installed_binary().to_str()
         || server.get("args").and_then(Item::as_array).is_none_or(|a| {
             a.len() != 1 || a.get(0).and_then(toml_edit::Value::as_str) != Some("mcp")
         })
     {
         return Err("unexpected Codex MCP registration".into());
     }
+    let defaults = crate::embedded::MCP_CONFIG
+        .parse::<DocumentMut>()
+        .map_err(|e| e.to_string())?;
+    server["args"] = defaults["mcp_servers"]["codex-wf"]["args"].clone();
     let mut variables = toml_edit::Array::new();
     for name in ENV_VARS {
         variables.push(*name);
@@ -346,4 +352,51 @@ async fn registered_server(
             .ok_or("state root is not Unicode")?,
     );
     Ok(server)
+}
+
+pub(super) fn ensure_inactive(root: &Path) -> Result<(), String> {
+    binary::ensure_inactive(root)
+}
+pub(super) fn remove_binary(
+    paths: &InstallPaths,
+    manifest: &Manifest,
+) -> Result<(bool, Option<String>), String> {
+    binary::remove(paths, manifest)
+}
+
+fn validate_assets(paths: &InstallPaths, old: Option<&Manifest>) -> Result<(), String> {
+    for (relative, contents) in SKILLS {
+        let target = paths.codex_home.join(relative);
+        if let Some(bytes) = read_file(&target)? {
+            let unchanged = old
+                .and_then(|m| m.files.get(*relative))
+                .is_some_and(|hash| *hash == digest(&bytes));
+            if !unchanged && bytes != contents.as_bytes() {
+                return Err(format!(
+                    "skill file has user changes; preserving {}",
+                    target.display()
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn install_assets(
+    paths: &InstallPaths,
+    files: &mut BTreeMap<String, String>,
+    report: &mut InstallReport,
+) -> Result<(), String> {
+    for (relative, contents) in SKILLS {
+        let path = paths.codex_home.join(relative);
+        let current = read_file(&path)?;
+        if current.as_deref() != Some(contents.as_bytes()) {
+            atomic(&path, contents.as_bytes())?;
+            files.insert((*relative).into(), digest(contents.as_bytes()));
+            report.changed = true;
+        } else if files.contains_key(*relative) {
+            files.insert((*relative).into(), digest(contents.as_bytes()));
+        }
+    }
+    Ok(())
 }
