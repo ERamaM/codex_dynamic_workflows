@@ -1,0 +1,104 @@
+{
+  "sourceCommit": "2cbc08a64f72d5ae9fe0b95da30d962a6371c0e7",
+  "sha256": "00411966407ef9cf4df55fe64261d984b03b46e9f729fe33d3e95b113405f816",
+  "entries": [
+    "codex-wf-0.1.0/LEEME.md",
+    "codex-wf-0.1.0/bin/linux-x86_64/codex-wf",
+    "codex-wf-0.1.0/bin/windows-x86_64/codex-wf.exe",
+    "codex-wf-0.1.0/install.cmd",
+    "codex-wf-0.1.0/install.sh",
+    "codex-wf-0.1.0/SHA256SUMS"
+  ],
+  "checksumsValid": true,
+  "bytes": 10605609,
+  "packageCommand": "cargo xtask package",
+  "windowsExitCode": 0,
+  "wslPackageChildExitCode": 0,
+  "logSha256": "6a1ac94673fd736b44f3c7370a4d0797270ca3a4616129631539cc382f7ddba3",
+  "windowsBuild": {
+    "commit": "2cbc08a64f72d5ae9fe0b95da30d962a6371c0e7",
+    "version": "0.1.0",
+    "target": "x86_64-pc-windows-msvc",
+    "sha256": "1a31b8beb29e838fb6c34a35c3b3da93fe7b31510f6e1b12ee059ea909b630d1",
+    "imports": [
+      "kernel32.dll",
+      "api-ms-win-core-synch-l1-2-0.dll",
+      "ntdll.dll",
+      "advapi32.dll",
+      "oleaut32.dll",
+      "bcryptprimitives.dll",
+      "shell32.dll",
+      "KERNEL32.dll",
+      "USER32.dll",
+      "ADVAPI32.dll"
+    ]
+  },
+  "linuxLdd": "statically linked",
+  "nativeReleaseProbes": {
+    "windows": {
+      "binarySha256": "1a31b8beb29e838fb6c34a35c3b3da93fe7b31510f6e1b12ee059ea909b630d1",
+      "tools": 18,
+      "initializeInstructions": true,
+      "startExposesNotificationMode": true,
+      "prepareStartElicitationWait": true,
+      "approval": "protocol test fixture, not a claimed human acceptance",
+      "runId": "run-1794168934348-76ec4ee1cefb4bada44353df50168254",
+      "result": {
+        "answer": 4
+      },
+      "status": "completed",
+      "wait": {
+        "reason": "finished",
+        "terminal": true,
+        "timedOut": false
+      },
+      "agents": 0,
+      "models": 0,
+      "temporaryCodexHome": true,
+      "realConfigTouched": false,
+      "panelOpened": false,
+      "idlePushTested": false,
+      "note": "Actual native MCP process and detached runner with a no-agent script. Does not prove idle-thread wake-up or model behavior; those are separate from tool completion return."
+    },
+    "wsl": {
+      "binarySha256": "d5bf21c339d64910785bed2c2578fe6c6e28bd94b01f4fc92da848f0149886b2",
+      "tools": 18,
+      "initializeInstructions": true,
+      "startExposesNotificationMode": true,
+      "prepareStartElicitationWait": true,
+      "approval": "protocol test fixture, not a claimed human acceptance",
+      "runId": "run-1794168942948-c14dd9911fed47ad9f3724bd04890ec8",
+      "result": {
+        "answer": 4
+      },
+      "status": "completed",
+      "wait": {
+        "reason": "finished",
+        "terminal": true,
+        "timedOut": false
+      },
+      "agents": 0,
+      "models": 0,
+      "temporaryCodexHome": true,
+      "realConfigTouched": false,
+      "panelOpened": false,
+      "idlePushTested": false,
+      "note": "Actual native MCP process and detached runner with a no-agent script. Does not prove idle-thread wake-up or model behavior; those are separate from tool completion return."
+    }
+  },
+  "realWindowsInstall": {
+    "binarySha256": "1a31b8beb29e838fb6c34a35c3b3da93fe7b31510f6e1b12ee059ea909b630d1",
+    "doctorExitCode": 0,
+    "mcpTools": 18,
+    "configurationBytesUnchanged": true,
+    "skillsVerified": [
+      "workflow",
+      "monitor",
+      "loop",
+      "code-review"
+    ],
+    "models": 0,
+    "authReadOrCopied": false
+  },
+  "idlePushClaimed": false
+}

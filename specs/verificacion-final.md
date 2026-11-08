@@ -41,7 +41,31 @@ el entorno privado de la prueba. Recibo completion-native-windows.json.
 Esta prueba verifica el resultado de herramienta, no un despertar de Codex idle.
 `cargo xtask ci` pasa en ambos sistemas: Windows348 y WSL353 tests, exit0,
 con fmt/clippy, docs y cargo-deny. Recibo completion-ci.json con hashes de logs.
-La distribución e instalación actualizadas se registran tras empaquetar.
+Fuente confirmada2cbc08a. Package Windows, incluyendo cargo xtask package
+nativo WSL, exit0: mismo conjunto de seis entradas, MSVC crt-static y musl
+statically linked. ZIP vigente dist/codex-wf-0.1.0.zip, SHA256
+00411966407ef9cf4df55fe64261d984b03b46e9f729fe33d3e95b113405f816.
+Los dos binarios release también pasan prepare/start/wait con resultado4,
+sin modelos, en homes temporales. Recibo completion-package.json.
+
+Instalación Windows actualizada por la autorización previa de reinstalación:
+binario coincide con el ZIP (SHA2561a31b8be...), cuatro skills comparadas con
+las fuentes, doctor exit0 y handshake MCP con18 herramientas, workflow_wait
+incluido. Config.toml conserva exactamente sus bytes; no se leyó/copió auth
+ni se ejecutó modelo. Respaldo de binario/config/skills y recibo anterior en
+~/.codex-wf/backups/completion-20261108T201753350Z. Recibo local
+.test-homes/real-install-latest.json. Reiniciar Codex para cargar el contrato
+y la skill nuevos; el test de protocolo no afirma haber despertado este hilo.
+
+Al observar C por debajo de5GB durante el cierre, ya no había compiladores
+propios activos: el paquete había terminado. No se hacen más compilaciones.
+Se conserva la evidencia de ese control en completion-space-stop.json local.
+La verificación documental posterior solo usa hashes de CI ya ejecutado y
+comprueba que lo staged contiene únicamente specs; no recrea builds mediante
+un hook. La limpieza final retira los targets y exportación temporales, con
+verificación de procesos/rutas/ZIP/fuentes. Recibo local previsto
+spikes/m0/private/completion-cleanup-summary.json; no se promete compactación
+física de C ni se termina WSL o una sesión ajena.
 
 ## M8 implementado; aceptación nativa parcial (2026-11-07)
 
