@@ -122,6 +122,8 @@ impl WorkflowService {
                 session.host_id, session.thread_id
             )
             .map_err(|e| e.to_string())?;
+        } else {
+            preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
         }
         if let Some(original) = &resume {
             append_resume_preview(&mut preview, original)?;

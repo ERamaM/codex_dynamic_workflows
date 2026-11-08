@@ -71,11 +71,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     }
     let config = runner::RunConfig::load(dir)?;
     let budget = config.budget;
-    let notification = if config.notification_session.is_some() {
-        json!({"mode":"hosted-session","automatic":true,"delivery":dir.path().join("notification-delivery.json"),"message":"Id/status queued when idle; closing caller cancels pending delivery. Transport errors do not change workflow result."})
-    } else {
-        json!({"mode":"query","automatic":false,"message":"Read workflow_result; completion is shown in the panel. Use codex-wf session for automatic notices."})
-    };
+    let notification = super::completion::notification(dir)?;
     let spent = input.saturating_add(output);
     Ok(json!({
         "runId":commands::run_id(dir)?, "status":state.status, "paused":state.paused,

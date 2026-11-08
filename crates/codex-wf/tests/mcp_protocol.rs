@@ -40,6 +40,12 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
     write(&mut writer,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"test","version":"0"}}})).await;
     let initialized = read(&mut reader).await;
     assert!(initialized.get("error").is_none(), "{initialized}");
+    assert!(
+        initialized["result"]["instructions"]
+            .as_str()
+            .unwrap()
+            .contains("workflow_wait")
+    );
     write(
         &mut writer,
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
@@ -58,6 +64,7 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
         .map(|v| v["name"].as_str().unwrap())
         .collect();
     assert!(names.contains(&"workflow_start") && names.contains(&"workflow_continue"));
+    assert!(names.contains(&"workflow_wait"));
     let start = tools["result"]["tools"]
         .as_array()
         .unwrap()
@@ -89,6 +96,7 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
     let dir = codex_wf::commands::select_run(root.path(), prepared["runId"].as_str()).unwrap();
     assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "prepared");
     assert!(!dir.events_path().exists());
+    check_wait_contract(&mut writer, &mut reader, prepared).await;
     check_saved_workflow(&mut writer, &mut reader, prepared, root.path()).await;
     tokio::task::LocalSet::new().run_until(async {
         let dir=codex_wf::commands::prepare_run(root.path(),"export const meta={name:'continue',description:'live fake'}; return await agent('wait');",&codex_wf::runner::RunConfig::new(root.path().into(),Value::Null,None)).unwrap();
@@ -131,4 +139,20 @@ async fn check_saved_workflow(
     let response = read(reader).await;
     assert_ne!(response["result"]["isError"], true, "{response}");
     assert!(response["result"]["structuredContent"]["token"].is_string());
+}
+
+async fn check_wait_contract(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    prepared: &Value,
+) {
+    write(writer,json!({"jsonrpc":"2.0","id":20,"method":"tools/call","params":{"name":"workflow_wait","arguments":{"runId":prepared["runId"],"timeout_seconds":0}}})).await;
+    let waiting = read(reader).await;
+    assert_ne!(waiting["result"]["isError"], true, "{waiting}");
+    assert_eq!(
+        waiting["result"]["structuredContent"]["wait"]["reason"],
+        "not-started"
+    );
+    write(writer,json!({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"workflow_wait","arguments":{"runId":prepared["runId"],"timeout_seconds":51}}})).await;
+    assert_eq!(read(reader).await["result"]["isError"], true);
 }

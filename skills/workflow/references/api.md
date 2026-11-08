@@ -40,6 +40,19 @@ Concurrencia por defecto hasta seis, máximo dieciséis; máximo 1000 agentes po
 aplicados aparecen en logs y resultado. Detén cualquier bucle con un criterio
 concreto además del presupuesto cuando el uso pueda ser desconocido.
 
+## Recibir la terminación
+
+`workflow_start` devuelve `notification`. En una sesión alojada,
+`automatic: true` usa el canal de avisos. En Codex directo,
+`automatic: false` y `waitTool: "workflow_wait"` requieren mantener la recepción
+en el turno actual. Llama `workflow_wait` con `runId` y `timeout_seconds`
+opcional (45 por defecto, de0 a50). Devuelve el sobre de `workflow_result`
+más `wait: {terminal, timedOut, reason}`. Un timeout no implica que el proceso
+haya terminado. Pausa o prepared requieren atención; no se reanudan solos.
+La espera no ejecuta agentes ni afecta al runner al cancelarse. Hasta20 esperas
+consecutivas, informando del límite si sigue activo; no prometer un push al
+cerrar el turno en Codex directo. Los resultados grandes siguen usando resultPath.
+
 ## Verificación adversarial
 
 Para la revisión incluida, prepara `name: "code-review"` con `args` objeto:

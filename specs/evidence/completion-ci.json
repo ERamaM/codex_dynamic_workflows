@@ -1,0 +1,23 @@
+{
+  "runs": [
+    {
+      "environment": "windows",
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 348,
+      "logSha256": "571c1fc6c6ad98312cbff398477de56210a1929273cde9811dec1252b00ed82f",
+      "codexHome": "temporary",
+      "modelCalls": 0
+    },
+    {
+      "environment": "wsl",
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 353,
+      "logSha256": "3722d312d8dd303011ee63431e6c4356b4a1e951cb173b7a644cd70f1033398b",
+      "codexHome": "temporary",
+      "modelCalls": 0
+    }
+  ],
+  "note": "Working source of the completion-return correction, before commit. Native model E2E remain ignored; no new model work."
+}

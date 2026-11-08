@@ -1,9 +1,11 @@
 mod caller;
+mod completion;
 mod preview;
 mod result;
 mod tokens;
 mod tools;
 pub mod watch;
+pub use completion::wait_for_result;
 pub use preview::{PrepareRequest, PreparedWorkflow};
 pub use result::result_envelope;
 pub use tokens::{PendingStart, WorkflowService};

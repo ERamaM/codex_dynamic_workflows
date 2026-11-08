@@ -547,6 +547,14 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 
 ## Fuera de alcance
 
+Corrección posterior2026-11-08 del retorno a Codex directo:
+
+- [x] Prepare/start anuncian si existe un aviso automático y cómo recibir el resultado.
+- [x] workflow_wait devuelve el sobre al acabar, con espera acotada; cancelar o agotar esa espera no modifica el runner. Cinco regresiones y protocolo MCP comprobados.
+- [x] Skill e instrucciones MCP reciben el resultado en el turno actual sin pedir otra consulta. Validación de skills y probe nativo Windows sin modelos: resultado4.
+- [x] CI Windows348 y WSL353 tests, ambos exit0; recibos completion-ci.json y completion-native-windows.json.
+- [ ] Push a Codex directo después de quedar idle: sigue sin canal local comprobado. No se simula; la alternativa de retorno en el turno no sustituye un aviso push. Sesión alojada mantiene su transporte.
+
 - `ultra`, publicar comentarios en PR y `--fix`.
 - Streaming carácter a carácter y aprobar permisos desde el panel: requieren `app-server`.
 - Limitar herramientas por agente más allá del sandbox: `codex exec` no ofrece una vía comprobada.

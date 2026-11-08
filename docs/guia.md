@@ -108,7 +108,13 @@ aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos
 La sesión queda libre mientras corre. Si falla el panel, se devuelve comando
 manual. Solicita workflow_result para el informe: incluye fallos, límites, uso y
 worktrees conservados; por encima de 64 KiB usa resultPath durable. Esta versión
-entrega avisos automáticos si se usa codex-wf session; en Codex directo se consulta el resultado.
+entrega avisos automáticos si se usa codex-wf session. En Codex directo,
+`workflow_start` devuelve `notification.automatic: false` y `workflow_wait`
+recibe la terminación en el turno actual:45 segundos por llamada, máximo50.
+Un timeout devuelve estado activo sin detener el runner; el asistente puede
+esperar hasta20 llamadas antes de informar del límite. Pausa o prepared se
+devuelven de inmediato. Esto permite informar sin otra pregunta del usuario,
+pero no crea avisos en reposo después de cerrar el turno.
 
 ## Guardar y reanudar
 
@@ -182,7 +188,8 @@ Con Codex nativo 0.167 o posterior, abre la sesión con el mismo binario instala
 El launcher mantiene un servidor/socket privados y un bloqueo de vida. Cerrar
 esa interfaz detiene sus monitores y tareas; nunca se usa resume para reabrirla.
 No modifica ni necesita hooks de usuario. En Codex directo siguen funcionando
-los workflows; para sus resultados usa `workflow_result`.
+los workflows; `workflow_wait` recibe su terminación en el turno actual y
+`workflow_result` permite consultar el sobre en cualquier momento.
 
 Dentro de la sesión, `$monitor` prepara un comando con timeout y `$loop 5m
 <prompt>` un intervalo. `$loop <prompt>` es autoajustable; también admite cron

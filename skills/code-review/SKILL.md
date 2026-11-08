@@ -20,7 +20,12 @@ a `workflow_start`, conservando su aprobación habitual. No sustituyas esa
 aprobación por comandos autoaprobados ni cambies argumentos silenciosamente.
 Si se rechaza o caduca, no vuelvas a arrancarlo sin una nueva petición.
 
-Comunica el runId, panel o alternativa manual y resultado de `workflow_result`.
+Comunica el runId, panel o alternativa manual. Si `workflow_start` devuelve
+`notification.automatic: false`, recibe el resultado con `workflow_wait`
+(45 segundos por llamada, hasta20 esperas; parar ante pausa/prepared o petición
+del usuario), en vez de pedir que el usuario vuelva a preguntar. No promete
+avisos en reposo: requieren sesión alojada. Una espera agotada no para el run.
+Redacta el resultado desde ese sobre o desde `workflow_result`.
 Incluye siempre `coverage`: intentos de agentes, fallidos o impedidos,
 rondas, motivo de parada y límites. Distingue `clean`, `findings`,
 `nothing-to-review` e `incomplete`. Un fallo o un límite no significa ausencia

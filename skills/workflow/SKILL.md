@@ -44,11 +44,18 @@ y `workflow_stop` controlan un run vivo. Continuar una pausa no reejecuta el jou
 Para reanudar una interrupción usa `workflow_prepare` con `resume_from`: requiere
 otra aprobación. Un run completado requiere además `force: true` explícito.
 
-Consulta `workflow_status` o `workflow_result` cuando el usuario quiera el resultado;
-`workflow_list` localiza runs y `workflow_open` reabre el panel. No sondees en bucle
-indefinido ni prometas que llegará un mensaje automático: esta versión no entrega
-avisos automáticamente a la sesión. Indica cómo consultarlo y que el panel
-muestra la terminación. El usuario puede seguir usando Codex mientras corre.
+Comprueba `notification` en la respuesta de `workflow_start`. Con `automatic: true`
+la sesión alojada recibe id/estado cuando queda libre; entonces consulta
+`workflow_result` para informar. Con `automatic: false`, Codex directo carece de
+aviso en reposo: llama a `workflow_wait` para recibir el resultado en este turno,
+sin pedir al usuario que vuelva a preguntar. Cada espera dura45 segundos por
+defecto (máximo50); si vence y sigue running, puede repetirse hasta20 veces.
+Interrumpe la espera ante pausa, estado prepared, petición del usuario o ese
+límite, e informa del estado pendiente y de cómo retomarlo. Agotar/cancelar una
+espera no para el runner. Si el usuario pidió expresamente dejarlo desconectado,
+puedes terminar el turno indicando que en Codex directo no habrá aviso automático.
+`workflow_status` consulta estado, `workflow_list` localiza runs y `workflow_open`
+reabre el panel. No prometas notificación en segundo plano sin canal alojado.
 
 Redacta el informe desde el sobre de `workflow_result`: resultado útil, cobertura,
 fallos, límites aplicados, uso conocido/desconocido y worktrees conservados con sus

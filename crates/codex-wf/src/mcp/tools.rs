@@ -29,6 +29,20 @@ struct RunRequest {
     #[serde(rename = "runId", alias = "run_id")]
     run_id: String,
 }
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct WaitRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    /// Bounded wait below common MCP tool timeouts; zero is an immediate snapshot.
+    #[serde(default = "default_wait_seconds")]
+    #[schemars(range(min = 0, max = 50))]
+    timeout_seconds: u64,
+}
+const fn default_wait_seconds() -> u64 {
+    45
+}
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum SaveScope {
@@ -253,6 +267,19 @@ impl McpServer {
                 .and_then(|dir| result_envelope(&dir)),
         )
     }
+    #[tool(
+        description = "Wait up to 45 seconds by default (maximum 50) for an approved running workflow to finish, then return its result envelope. In direct Codex use after workflow_start to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
+    )]
+    async fn workflow_wait(&self, Parameters(request): Parameters<WaitRequest>) -> CallToolResult {
+        reply(
+            super::wait_for_result(
+                &self.root,
+                &request.run_id,
+                Duration::from_secs(request.timeout_seconds),
+            )
+            .await,
+        )
+    }
     #[tool(description = "Read the workflow status without launching or resuming agents.")]
     fn workflow_status(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
         reply(
@@ -393,7 +420,14 @@ impl McpServer {
                 .await
                 .map_err(|e| e.to_string())??;
         let panel=self.open_panel(id.clone()).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
-        Ok(json!({"runId":id,"panel":panel["panel"],"resultTool":"workflow_result"}))
+        // A read failure after launching must not pretend the start failed;
+        // keep the id so callers do not accidentally prepare a duplicate.
+        let notification = commands::select_run(&self.root, Some(&id))
+            .and_then(|dir| super::completion::notification(&dir))
+            .unwrap_or_else(|error| json!({"mode":"unknown","automatic":false,"waitTool":"workflow_wait","warning":error}));
+        Ok(
+            json!({"runId":id,"panel":panel["panel"],"resultTool":"workflow_result","notification":notification}),
+        )
     }
 }
 #[tool_handler(router=self.tool_router)]
@@ -410,7 +444,9 @@ impl ServerHandler for McpServer {
         )))
     }
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
+            "Start workflows only after the exact preview is approved. After workflow_start, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session."
+        )
     }
 }
 /// Serve only MCP frames on stdout; all diagnostics remain on stderr.

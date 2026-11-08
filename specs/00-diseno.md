@@ -336,7 +336,14 @@ HEAD, diferencias de índice/árbol y contenido de archivos no seguidos, con sna
 
 **Resultado**: `workflow_result` devuelve un sobre con `result` (el valor del script), `status`, agentes por estado, límites aplicados, fallos, worktrees conservados, tokens y rutas. Por encima de 64 KiB, `result` se sustituye por su ruta en disco. El informe integrado lo redacta el modelo de la sesión a partir del sobre, siguiendo la skill, y debe mencionar siempre límites y fallos.
 
-**Aviso al terminar**: `codex queue` si M0 lo confirma. En caso contrario, el resultado no llega por sí solo: la skill indica al modelo que informe de cómo consultarlo, y `codex-wf` avisa en el panel. Esto incumpliría en parte el criterio de éxito de §1 y debe revisarse con el usuario.
+**Aviso al terminar**: el canal de sesión alojada de M6 encola id/estado cuando
+el hilo queda idle y sigue vivo. En Codex directo no hay canal comprobado para
+despertar un hilo en reposo. Corrección2026-11-08: prepare/start exponen esa
+diferencia y `workflow_wait` recibe el resultado en el turno actual, hasta50s
+por llamada. La skill mantiene esa recepción hasta20 esperas, salvo pausa,
+prepared, interrupción o detach explícito. El timeout/cancelación de la espera
+no afecta al runner. No se confunde retorno de herramienta con aviso push;
+§1 sigue parcial para notificaciones de Codex directo tras terminar el turno.
 
 `doctor` avisa si sigue instalada la skill anterior `codex-dynamic-workflows`, ya que podría competir con `$workflow`.
 

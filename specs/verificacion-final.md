@@ -1,5 +1,48 @@
 # Verificación final
 
+## Corrección del retorno de workflows (2026-11-08)
+
+Incidencia observada tras el escaneo Luna
+run-1794165977718-237fad9903214a3b8ccc0fc49861cfe5: había terminado, pero
+Codex directo no tenía notification_session y el modelo había acabado su turno
+con solo el runId. QueryNotifier dejó el aviso en disco/panel sin devolverlo a
+la conversación. El informe existe: cuatro agentes completados, cero fallidos,
+revisión estática incomplete y contraste omitido por presupuesto; no se relanza.
+
+Corrección: prepare explica la ausencia de push en Codex directo; start expone
+notification con automatic=false y waitTool=workflow_wait. La nueva herramienta
+espera45s por defecto (máximo50) y devuelve el sobre con wait.terminal/timedOut/
+reason. Nunca arranca, aprueba, detiene ni reanuda agentes. Un timeout o cancelar
+la espera no afecta al runner. Pausa y prepared se devuelven sin reanudarlos.
+La skill y las instrucciones MCP mantienen la recepción en el turno actual,
+hasta20 esperas o interrupción/detach explícito, y redactan el resultado sin
+pedir otra consulta al usuario. El transporte de la sesión alojada se conserva.
+
+Esto **no implementa un push a una conversación inactiva de Codex directo**.
+La [documentación oficial de hooks](https://learn.chatgpt.com/docs/hooks#how-background-hooks-run)
+confirma que acabar un hook asíncrono no inicia un turno nuevo. Los eventos MCP
+con webhook publicados para Work/Cloud tampoco son un canal STDIO local de
+Codex. No se usa thread/resume, el daemon global, PID supuesto ni un hilo ajeno.
+El aviso en reposo sigue necesitando codex-wf session; §1 conserva ese límite.
+
+TDD: RED por wait_for_result ausente; después pasan cinco regresiones sobre
+resultado durable, timeout/cancelación sin tocar al runner, prepared sin
+arranque, límite de espera/ruta inválida y fallo/interrupción sin falso éxito.
+El test del protocolo anuncia instrucciones y workflow_wait, y acepta/rechaza
+los argumentos por tramas MCP reales. Se dividió el helper de test al exceder
+too_many_lines, sin relajar lints. Las dos skills modificadas pasan quick_validate
+con PyYAML privado; no se cambia Python global. No se lanzan modelos nuevos.
+
+Probe Windows: proceso MCP y runner nativos, CODEX_HOME temporal, script sin
+agentes y aprobación como fixture de protocolo (no aceptación humana fingida).
+prepare/start/wait devuelven completed y {answer:4}, terminal=true, timedOut=false,
+18 herramientas, cero agentes/modelos. Panel en fallback manual controlado por
+el entorno privado de la prueba. Recibo completion-native-windows.json.
+Esta prueba verifica el resultado de herramienta, no un despertar de Codex idle.
+`cargo xtask ci` pasa en ambos sistemas: Windows348 y WSL353 tests, exit0,
+con fmt/clippy, docs y cargo-deny. Recibo completion-ci.json con hashes de logs.
+La distribución e instalación actualizadas se registran tras empaquetar.
+
 ## M8 implementado; aceptación nativa parcial (2026-11-07)
 
 El objetivo vigente es M8, tarea por tarea en main. Los estados de cierre M7

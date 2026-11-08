@@ -1,0 +1,25 @@
+{
+  "binarySha256": "d9de7726eaf30830a7d7865423b1f30efba83cb6bc3c5706d06ac3ae6c4371fd",
+  "tools": 18,
+  "initializeInstructions": true,
+  "startExposesNotificationMode": true,
+  "prepareStartElicitationWait": true,
+  "approval": "protocol test fixture, not a claimed human acceptance",
+  "runId": "run-1794168012823-5456ab8ed03c490a90a93ac81cc02bf8",
+  "result": {
+    "answer": 4
+  },
+  "status": "completed",
+  "wait": {
+    "reason": "finished",
+    "terminal": true,
+    "timedOut": false
+  },
+  "agents": 0,
+  "models": 0,
+  "temporaryCodexHome": true,
+  "realConfigTouched": false,
+  "panelOpened": false,
+  "idlePushTested": false,
+  "note": "Actual native MCP process and detached runner with a no-agent script. Does not prove idle-thread wake-up or model behavior; those are separate from tool completion return."
+}
