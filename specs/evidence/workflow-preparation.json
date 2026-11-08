@@ -1,0 +1,100 @@
+{
+  "change": "Coverage-based preparation and preserving requested multi-agent orchestration",
+  "validation": {
+    "skillValidator": "passed",
+    "windowsCI": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 348,
+      "logSha256": "c0e8e4e1fb9ec3dc561780bfb9bb6220f06672ac2e2e43b57a8ba04adfd65daa"
+    }
+  },
+  "liveSkillFiles": [
+    {
+      "path": "skills/workflow/SKILL.md",
+      "beforeSha256": "9159cbe3c8fd78c9aa5abc7b7fa4a59cea312edfc3b9b930585c3489abe80b0e",
+      "afterSha256": "4c3ce5dc1d42e1dec28ab76cf9f7d03931c6dd28831db6638b587d02645c8328"
+    },
+    {
+      "path": "skills/workflow/references/api.md",
+      "beforeSha256": "e63d26b052337051018e01faf17dd02984d1f2c6c0fb55fd88af981c9e67ad45",
+      "afterSha256": "ff04eb04119714cb63a4a1dea0f40fa83e29db830822afb7ef31e2b148c615c0"
+    }
+  ],
+  "binaryRepackaged": false,
+  "configurationChanged": false,
+  "preparedPlan": {
+    "agents": 5,
+    "parallelReviewers": 4,
+    "model": "gpt-6-luna",
+    "criticDependsOnAllFour": true,
+    "files": 17,
+    "lines": 3887,
+    "areas": [
+      {
+        "name": "Motor y scheduler",
+        "files": [
+          "Cargo.toml",
+          "crates/wf-core/src/types.rs",
+          "crates/wf-engine/src/runtime.rs",
+          "crates/wf-engine/src/scheduler.rs",
+          "crates/wf-engine/src/scheduler_tests.rs"
+        ]
+      },
+      {
+        "name": "Persistencia y backend",
+        "files": [
+          "crates/wf-store/src/journal.rs",
+          "crates/wf-codex/src/backend.rs",
+          "crates/wf-codex/src/command.rs"
+        ]
+      },
+      {
+        "name": "CLI, MCP e instalacion",
+        "files": [
+          "crates/codex-wf/src/mcp/tokens.rs",
+          "crates/codex-wf/src/commands/install.rs",
+          "crates/codex-wf/tests/install.rs",
+          "crates/codex-wf/src/mcp/completion.rs",
+          "crates/codex-wf/tests/completion.rs"
+        ]
+      },
+      {
+        "name": "Panel, entrega y paquete",
+        "files": [
+          "crates/wf-tui/src/reader.rs",
+          "crates/wf-watch/src/delivery.rs",
+          "xtask/src/package.rs",
+          "xtask/src/archive.rs"
+        ]
+      }
+    ],
+    "budget": 300000,
+    "budgetIsSoft": true,
+    "mode": "initial static assessment of complete critical sources; not exhaustive audit"
+  },
+  "launch": {
+    "runId": "run-1794172453232-1c3b869cacb349f9a345bdb9e4f00bf2",
+    "status": "prepared",
+    "agents": {
+      "completed": 0,
+      "failed": 0,
+      "queued": 0,
+      "running": 0,
+      "stopped": 0
+    },
+    "tokens": {
+      "agentsWithUnknownUsage": 0,
+      "inputKnown": 0,
+      "outputKnown": 0,
+      "total": 0,
+      "totalKnown": 0
+    },
+    "startResult": {
+      "error": "explicit approval failed; no runner started: request timeout after PT120S"
+    },
+    "approvalFailed": true,
+    "automaticallyRetried": false
+  },
+  "note": "Preparation and live skill updated. Five-agent plan validated by workflow_prepare; no five-agent execution is claimed because MCP elicitation timed out. Earlier single-agent passes do not satisfy the requested orchestration."
+}

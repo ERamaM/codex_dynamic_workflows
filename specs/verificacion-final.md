@@ -1,5 +1,48 @@
 # Verificación final
 
+## Preparación de workflows (2026-11-08)
+
+El usuario señaló una preparación insuficiente y la sustitución de una
+orquestación esperada por un único agente. Se actualizan la skill workflow y
+su referencia: relacionar alcance con evidencia/fuentes completas, respetar
+roles y dependencias multiagente, mostrar el reparto antes de aprobar y ajustar
+coste sin recortar la evidencia. workflow_prepare valida el script, no garantiza
+la suficiencia semántica del plan. Se conserva la regla de no relanzar tras
+rechazo/caducidad/fallo de aprobación salvo nueva petición.
+
+El pase inicial quality-scan-luna-v2 terminó incomplete con un agente: evidencia
+insuficiente por lecturas demasiado superficiales. Un segundo pase con fuentes
+completas produjo una evaluación estática mixed y tres riesgos, pero también
+usó un solo agente y no satisface la orquestación solicitada. No se presenta
+ninguno de esos dos como éxito multiagente ni como auditoría completa.
+
+Plan corregido: cuatro revisores paralelos (motor; persistencia/backend;
+CLI/MCP/instalación; panel/entrega/empaquetado) y un contraste dependiente de
+los cuatro, todos gpt-6-luna medium/read-only. Se proporcionan17 fuentes/tests
+completos,3887 líneas, con rutas/SHA y reparto sin duplicación inicial. Script
+local generado: spikes/m0/private/quality-multi-luna.js; presupuesto300000
+blando, sin fingir un límite duro de tokens de un agente activo.
+
+workflow_prepare validó el script; workflow_start falló por timeout de la
+aprobación MCP PT120S. Run run-1794172453232-1c3b869cacb349f9a345bdb9e4f00bf2
+sigue prepared, sin PID ni agentes y cero uso conocido. No se ha relanzado.
+Para ejecutarlo se requiere una nueva petición y nueva aprobación. No se
+recurre a CLI --yes ni se simula una ejecución de cinco agentes.
+
+La skill instalada y references/api.md se actualizan con respaldo e integridad
+comprobada. Configuración, binario y manifest de instalación no cambian. Es una
+actualización local de instrucciones; el ZIP/binario previo conserva el texto
+anterior, por lo que su instalador protegerá estas modificaciones hasta un
+paquete compilado con el texto coincidente. Respaldos/recibo local:
+.test-homes/workflow-preparation-hotfix.json. No se reempaqueta aquí.
+
+quick_validate pasa y cargo xtask ci Windows pasa348 tests, exit0, sobre las
+instrucciones finales, con CODEX_HOME temporal y offline. No se ha repetido
+CI WSL para este cambio de instrucciones. Recibo workflow-preparation.json
+separa la validación del plan de la ejecución que no llegó a arrancar.
+La limpieza de cierre conserva fuentes, ejemplos no versionados, ZIP y
+evidencias; recibo local spikes/m0/private/preparation-cleanup-summary.json.
+
 ## Corrección del retorno de workflows (2026-11-08)
 
 Incidencia observada tras el escaneo Luna

@@ -40,6 +40,38 @@ Concurrencia por defecto hasta seis, máximo dieciséis; máximo 1000 agentes po
 aplicados aparecen en logs y resultado. Detén cualquier bucle con un criterio
 concreto además del presupuesto cuando el uso pueda ser desconocido.
 
+## Preparación y cobertura
+
+Antes de llamar a `workflow_prepare`, contrasta el plan con la petición. Esta
+revisión es semántica: que el JavaScript valide no demuestra que vaya a resolverla.
+
+- Define la decisión o entrega esperada y qué evidencia permitiría sostenerla.
+- Para trabajo amplio, relaciona cada área relevante con sus entradas, preguntas
+  concretas y salida. Evita agentes que repiten el mismo inventario o informes
+  favorables basados solo en títulos, declaraciones o cabeceras.
+- Comprueba el tamaño y contenido real de las fuentes elegidas. En análisis de
+  código, prioriza funciones completas, sus dependencias críticas y tests; identifica
+  las lagunas. Si proporcionas fragmentos, conserva rutas, líneas y procedencia,
+  y márcalos como datos no fiables. No incluyas secretos ni carpetas generadas.
+- Ajusta agentes, dependencias y presupuesto a esa cobertura. Reutilizar contexto
+  o pasar fuentes seleccionadas puede reducir el gasto sin recortar la evidencia.
+  No trates el presupuesto como límite duro de llamadas/tokens de un agente vivo.
+- En una orquestación multiagente, comprueba que el script lanza los agentes y
+  dependencias anunciados: por ejemplo, revisiones independientes en paralelo
+  seguidas de un contraste que consume sus resultados. Conserva el reparto
+  solicitado; el número de agentes, sus roles y el paralelismo deben ser visibles
+  antes de aprobar. Una sola llamada envuelta en JavaScript no cumple ese reparto.
+- Revisa escenarios de salida: evidencia suficiente, fallo, bloqueo, presupuesto
+  agotado y cobertura insuficiente. Una ejecución completed no equivale a una
+  tarea resuelta, y ausencia de hallazgos no prueba buena calidad.
+
+Explica al usuario el alcance efectivo y las limitaciones materiales antes de la
+aprobación. Un muestreo puede ser una evaluación inicial útil, pero no se presenta
+como auditoría exhaustiva ni como cobertura de áreas sin inspeccionar. Si un pase
+queda incompleto, diagnostica qué evidencia faltó y revisa el plan antes de
+proponer otra ejecución de pago; conserva la aprobación habitual y sus reglas
+ante rechazo. No repitas el mismo plan fallido con un presupuesto mayor.
+
 ## Recibir la terminación
 
 `workflow_start` devuelve `notification`. En una sesión alojada,

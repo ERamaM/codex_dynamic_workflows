@@ -15,6 +15,26 @@ Conserva el alcance pedido y elige el sandbox mínimo: `read-only` para análisi
 `workspace-write` solo para cambios autorizados, preferiblemente en worktrees si
 varios agentes pueden escribir. Ajusta tamaño y presupuesto a la tarea solicitada.
 
+Antes de preparar, relaciona el resultado pedido con la evidencia necesaria y
+las entradas concretas de cada agente. En tareas amplias, comprueba que las áreas
+relevantes tienen fuentes y una salida verificable; para una tarea sencilla basta
+un plan proporcional. Elige el reparto después de comprobar esa cobertura.
+Respeta la orquestación multiagente pedida o acordada en la conversación:
+materializa responsabilidades y dependencias reales en el script. No la reduzcas
+a una única llamada para ahorrar consumo ni añadas agentes de relleno.
+En una evaluación de código, leer cabeceras no basta para juzgar comportamiento:
+incluye funciones completas y tests pertinentes, o declara qué queda sin evaluar.
+Un muestreo no sustituye silenciosamente una evaluación global.
+
+Acota coste eliminando contexto redundante, agrupando lecturas o suministrando
+evidencia de fuentes identificadas. No impongas un número arbitrario de llamadas
+o líneas que haga inviable el resultado pedido. El presupuesto del motor limita
+nuevos arranques; **no es un tope duro para un agente activo**. Revisa alcance,
+evidencia, permisos y criterio de salida útil antes de solicitar la aprobación.
+`workflow_prepare` valida el script y sus parámetros, no la suficiencia del plan.
+Lee [preparación y cobertura](references/api.md#preparación-y-cobertura) para
+inspecciones amplias o cuando las entradas todavía no estén claras.
+
 Guarda el script en el proyecto y llama `workflow_prepare` con `script_path`,
 `cwd` absoluto, `args` y presupuesto en tokens cuando corresponda. También admite
 `script` inline. La preparación valida sin ejecutar y devuelve `token` y `preview`.

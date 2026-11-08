@@ -553,6 +553,11 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 - [x] CI Windows348 y WSL353 tests, ambos exit0; recibos completion-ci.json y completion-native-windows.json.
 - [ ] Push a Codex directo después de quedar idle: sigue sin canal local comprobado. No se simula; la alternativa de retorno en el turno no sustituye un aviso push. Sesión alojada mantiene su transporte.
 
+### Preparación de workflows (2026-11-08)
+
+- [x] Skill validada y CI Windows348 tests exit0; cobertura/fuentes completas y reparto multiagente explícitos. Detalle en verificacion-final.md y evidencia workflow-preparation.json.
+- [ ] Plan de4 revisores+1 contraste: preparado, pero no ejecutado porque caducó la aprobación MCP. Requiere nueva petición y aprobación; no se marca ejecución multiagente comprobada.
+
 ## Fuera de alcance
 
 - `ultra`, publicar comentarios en PR y `--fix`.
