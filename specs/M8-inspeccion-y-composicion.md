@@ -556,7 +556,9 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 ### Preparación de workflows (2026-11-08)
 
 - [x] Skill validada y CI Windows348 tests exit0; cobertura/fuentes completas y reparto multiagente explícitos. Detalle en verificacion-final.md y evidencia workflow-preparation.json.
-- [ ] Plan de4 revisores+1 contraste: preparado, pero no ejecutado porque caducó la aprobación MCP. Requiere nueva petición y aprobación; no se marca ejecución multiagente comprobada.
+- [ ] Plan histórico de4 revisores+1 contraste no ejecutado: token caducado.
+  **Justificado:** sustituido por la petición posterior de tres flujos de dos
+  revisores+crítico sin presupuesto; nueve agentes reales completados, recibo luna-bug-audits.json.
 
 ## Revisión de publicación posterior (2026-11-08)
 
@@ -575,15 +577,19 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
   sin coincidencias no justificadas; recibo publication-review.json.
 - [x] Presupuesto opt-in: no se añade por decisión del asistente; prueba CLI/MCP
   de None/unlimited y documentación actualizada.
-- [ ] Petición posterior: tres auditorías Luna sin presupuesto y fixes del parent.
+- [x] Petición posterior: tres auditorías Luna high sin presupuesto, nueve agentes
+  completados; original incomplete conservado, omisiones reales revisadas por parent,
+  cinco fixes con regresiones RED->GREEN. Informe docs/bug-audit-2026-11-09.md.
 - [x] Petición posterior: arranque directo sin confirmación humana adicional,
   como única forma de workflow, conservando validación y sandbox.
   Tests nativos CLI/MCP/resume de cero agentes RED->GREEN, sin elicitation,
   con integridad conservada; CI Windows355/WSL359 exit0 y recibo direct-start.json.
-- [ ] Resolver riesgos de hooks Git y contabilidad de gasto tras interrupción;
-  esta skill de revisión no aplica fixes. No se confunden con aceptación verde.
+- [x] Parent corrige hooks Git y gasto interrumpido, más límites de listas,
+  entregables ignorados y recuperación journal/log; cinco commits por tarea.
 - [ ] Completar verificaciones de revisión y aceptación nativa pendientes,
   generar paquete final y elegir licencia/destino antes de publicar/desplegar.
+  **Justificado:** revisión y CI Windows360/WSL364 completadas; paquete actualizado
+  en preparación. D2/D8/P1/P2 y licencia/destino necesitan pasos externos al código.
 
 ## Fuera de alcance
 

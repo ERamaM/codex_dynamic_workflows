@@ -2,6 +2,25 @@
 
 ## Correcciones de auditoría (2026-11-09)
 
+Las tres revisiones persistentes concluyeron: nueve agentes gpt-6-luna high,
+read-only, presupuesto null, todos completed, cero failed. Uso conocido2.266.520
+(entrada2.234.694/salida31.826). Se mantienen los tres resultados de script
+incomplete: el comprobador literal no reconoció rutas con llaves/globs y los
+informes declaran limitaciones estáticas. El parent normalizó únicamente contra
+inventarios suministrados y leyó las omisiones reales: mcp/mod.rs y15 archivos
+de watch/xtask/empaquetado. Hashes del snapshot y contenido vs commit a9abbb4
+verificados (CRLF normalizado para Git). No se certifica ausencia de todo bug.
+Informe: docs/bug-audit-2026-11-09.md; recibo: evidence/luna-bug-audits.json.
+
+CI posterior completo: Windows360 y WSL364, exit0, cargo xtask ci con fmt,
+clippy, workspace, docs y deny. Homes temporales, cero modelos; cinco fixes
+en commits separados. Windows primero pasó tests/docs y falló solo al tomar
+lock cargo-deny en sandbox; se repitió con escalación y pasó completo.
+WSL primero E_ACCESSDENIED y después pasó con escalación en filesystem Linux.
+Recibo evidence/bug-fixes-ci.json. Escaneo Gitleaks de historial y329 archivos
+publicables:0 hallazgos sin justificar, tres regresiones pasan. ZIP/instalación
+siguen pendientes de actualizar; no se da por probado un binario anterior.
+
 - Hooks Git: regresión nativa RED ejecutó post-checkout inocuo de un directorio
   versionado .githooks mediante configuración local. git_output ahora fuerza un
   directorio temporal privado vacío en cada comando; no usa hooksPath vacío ni

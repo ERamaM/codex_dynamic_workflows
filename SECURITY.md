@@ -1,7 +1,8 @@
 # Security
 
-codex-wf 0.1.0 is experimental. The 2026-11-08 publication review is
-incomplete and production remains blocked; see the [report](docs/publicacion.md).
+codex-wf 0.1.0 is experimental. Supported findings from the publication review
+have [reproductions and repairs](docs/bug-audit-2026-11-09.md), but native acceptance
+still blocks production; see the [report](docs/publicacion.md).
 There is no defined version support policy or repair SLA.
 
 ## Trust boundaries

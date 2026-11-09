@@ -140,6 +140,12 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan;
 
 ## Aceptación
 
+Contrato posterior, 2026-11-09: la petición explícita autoriza el arranque directo,
+sin elicitation ni segunda confirmación. Las comprobaciones históricas de
+aprobación abajo describen el contrato anterior, retirado por el usuario.
+Tests CLI/MCP/resume sin stdin/elicitation pasan; integridad/caller/sandbox se
+conservan. Ver direct-start.json y specs/README.md.
+
 Cierre 2026-11-07 sobre 04d5058: `cargo xtask ci` pasa completo en Windows
 (154 tests) y WSL, con deny sin relajar política. CLI install/doctor/uninstall
 también pasó en Linux con home temporal sin auth. TUI Windows 0.167.0 mostró

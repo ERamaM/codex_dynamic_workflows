@@ -1,0 +1,30 @@
+{
+  "sourceCommit": "b37a30e",
+  "ci": {
+    "windows": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 360,
+      "logSha256": "534bd92946d50bace75fdc3385b58ff2a067103445ebddbde06cf38713fc1ead",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    },
+    "linux": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 364,
+      "logSha256": "517cf2d5cae39fb6a2e9a03e7223df7d7f648772708da478a20cd7f39404c2f2",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    }
+  },
+  "secrets": {
+    "scanner": "Gitleaks 8.30.1",
+    "regressionsPassed": 3,
+    "historyFindings": 0,
+    "workingTreeFindings": 0,
+    "publishableFiles": 329
+  },
+  "installedBinaryUpdated": false,
+  "packageUpdated": false
+}

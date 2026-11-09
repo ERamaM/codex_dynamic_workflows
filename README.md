@@ -4,9 +4,10 @@ Script-driven Codex workflows with background agents, a terminal dashboard,
 persistent execution history and resume support. Runs on Windows PowerShell
 and native Linux in WSL.
 
-**Status: experimental, 0.1.0. Not approved for production.** The latest code
-review was incomplete and identified open risks around Git hooks and token
-accounting after interruption. See the [publication report](docs/publicacion.md)
+**Status: experimental, 0.1.0. Not approved for production.** Three Luna review
+workflows and parent-owned regressions led to five bug fixes; native acceptance
+still has open gates. See the [audit and repairs](docs/bug-audit-2026-11-09.md),
+[publication report](docs/publicacion.md)
 and [verification record](specs/verificacion-final.md) before deploying.
 
 ## Features

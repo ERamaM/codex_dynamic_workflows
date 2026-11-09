@@ -2,7 +2,8 @@
 
 **Verdict: NO GO for production.** This prepares the source for publication,
 without a push or new remote. Green CI and a clean credential scan do not close
-the functional findings or pending native acceptance.
+the pending native acceptance. Supported functional findings now have executed
+regressions and [five parent-owned repairs](bug-audit-2026-11-09.md).
 
 ## Requested review
 
@@ -53,8 +54,11 @@ votes or `CONFIRMED` findings.
 Primary sources for the cron cross-check: [Cronie parser](https://github.com/cronie-crond/cronie/blob/master/src/entry.c)
 and [DOM/DOW selection](https://github.com/cronie-crond/cronie/blob/master/src/cron.c).
 
-The review skill does not apply fixes. These behaviors were not corrected, and
-this report does not claim the installed package has resolved them.
+The review skill did not apply fixes. The later parent-owned task reproduced
+and repaired the Git-hook and interrupted-usage cases, plus three further bugs.
+The **Open** labels in the table above describe the original review checkpoint;
+current source status is in the [repair report](bug-audit-2026-11-09.md). Package
+and installation verification remain separate from source validation.
 
 ## Secrets and publishable information
 
@@ -152,17 +156,17 @@ temporary Codex homes and no model runs. Four shipped skills passed validation.
 The final secret scan covered reachable history and 325 publishable files,
 with zero unjustified matches. See [the evidence receipt](../specs/evidence/publication-review.json).
 
-The next authorized work is three native Luna review workflows without token
-budgets, followed by parent-authored regression tests and bug fixes. Builds still
-needed for that work are retained; obsolete duplicate snapshots are cleaned at
-checkpoints. These future reviews do not retroactively complete the earlier runs.
+Three additional durable Luna workflows have now completed all nine requested
+agents without token budgets. Original script results remain incomplete; the
+parent normalized shorthand coverage claims, read genuine omissions and applied
+five independently reproduced repairs. See the [report](bug-audit-2026-11-09.md).
+This does not retroactively change the earlier budget-limited results.
 
 ## Deployment gates
 
-Resolve and test the two open risks; complete the review checks prevented by the
-budget and native acceptance D2/D8/P1/P2 documented in the
-[final verification record](../specs/verificacion-final.md). Repeating the same
-high-cost plan with a larger budget is not sufficient.
+Complete native acceptance D2/D8/P1/P2 documented in the
+[final verification record](../specs/verificacion-final.md). The later reviews
+had no token budgets; the supported source defects have regression-backed fixes.
 
 The current ZIP comes from an earlier source and retains instructions from
 before the local workflow skill improvements. It was not regenerated as part of
