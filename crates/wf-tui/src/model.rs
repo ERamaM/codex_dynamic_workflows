@@ -1,4 +1,4 @@
-use std::collections::{BTreeMap, VecDeque};
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
@@ -134,6 +134,7 @@ pub struct RunModel {
     pub run_id: String,
     pub name: String,
     pub phases: Vec<String>,
+    pub entered_phases: BTreeSet<String>,
     pub agents: BTreeMap<String, AgentModel>,
     pub agent_order: Vec<String>,
     pub current_phase: Option<String>,
@@ -153,7 +154,7 @@ impl RunModel {
         let phase = self
             .current_phase
             .clone()
-            .unwrap_or_else(|| "Sin fase".into());
+            .unwrap_or_else(|| "No phase".into());
         self.agent_in_phase(id, phase)
     }
     fn agent_in_phase(&mut self, id: &str, phase: String) -> &mut AgentModel {
@@ -179,11 +180,13 @@ impl RunModel {
                     self.ensure_phase(title);
                 }
                 self.terminal = None;
+                self.entered_phases.clear();
                 self.result = None;
                 self.paused = false;
             }
             RunEvent::Phase { title } => {
                 self.ensure_phase(title);
+                self.entered_phases.insert(title.clone());
                 self.current_phase = Some(title.clone());
             }
             RunEvent::AgentStarted {
@@ -197,7 +200,7 @@ impl RunModel {
                     .phase
                     .clone()
                     .or_else(|| self.current_phase.clone())
-                    .unwrap_or_else(|| "Sin fase".into());
+                    .unwrap_or_else(|| "No phase".into());
                 self.ensure_phase(&phase);
                 let agent = self.agent_in_phase(id, phase.clone());
                 agent.spec = spec.as_ref().clone();
@@ -234,6 +237,31 @@ impl RunModel {
                 self.paused = false;
             }
         }
+    }
+    #[must_use]
+    pub(crate) fn result_incomplete(&self) -> bool {
+        self.result
+            .as_ref()
+            .and_then(|result| result.get("status"))
+            .and_then(serde_json::Value::as_str)
+            == Some("incomplete")
+    }
+    pub(crate) fn result_limits(&self) -> Vec<&str> {
+        let Some(result) = &self.result else {
+            return Vec::new();
+        };
+        [
+            result.get("limits"),
+            result
+                .get("coverage")
+                .and_then(|coverage| coverage.get("limits")),
+        ]
+        .into_iter()
+        .flatten()
+        .filter_map(serde_json::Value::as_array)
+        .flatten()
+        .filter_map(serde_json::Value::as_str)
+        .collect()
     }
     #[must_use]
     pub fn tokens(&self) -> u64 {

@@ -155,7 +155,45 @@ fn agent_line_shows_requested_model_and_effort() {
         25,
         false,
     );
-    assert!(text.contains("Modelo pedido: gpt-6-luna · esfuerzo low"));
+    assert!(text.contains("Requested model: gpt-6-luna · effort low"));
+}
+
+#[test]
+fn completed_script_surfaces_its_incomplete_result_and_reason() {
+    let mut models = fixture();
+    models[0].apply(&RunEvent::RunFinished {
+        status: wf_core::RunStatus::Completed,
+        result: Some(serde_json::json!({
+            "status": "incomplete",
+            "limits": ["Budget prevented the integration critic"]
+        })),
+    });
+    let text = draw(&models, &View::Progress, 120, 25, false);
+    assert!(text.contains("incomplete result"));
+    assert!(text.contains("Budget prevented the integration critic"));
+    assert!(text.contains("archived"));
+    assert!(!text.contains("✓ script finished"));
+}
+
+#[test]
+fn empty_terminal_phases_distinguish_unentered_and_agent_free_work() {
+    let mut model = RunModel::default();
+    model.apply(&RunEvent::RunStarted {
+        run_id: "run-empty-phases".into(),
+        name: "phase-truthfulness".into(),
+        phases: vec!["Cross-check".into(), "Report".into()],
+    });
+    model.apply(&RunEvent::Phase {
+        title: "Report".into(),
+    });
+    model.apply(&RunEvent::RunFinished {
+        status: wf_core::RunStatus::Completed,
+        result: Some(serde_json::json!({"status":"incomplete"})),
+    });
+    let text = draw(&[model], &View::Progress, 120, 20, false);
+    assert!(text.contains("Cross-check · not entered"));
+    assert!(text.contains("Report · no agents"));
+    assert!(!text.contains("0/0"));
 }
 
 #[test]
@@ -169,7 +207,7 @@ fn agent_line_shows_default_when_inherited() {
         20,
         false,
     );
-    assert!(text.contains("por defecto"));
+    assert!(text.contains("default"));
 }
 
 #[test]
@@ -183,11 +221,11 @@ fn detail_marks_inherited_model_as_unconfirmed() {
         agent: "agent-1".into(),
     };
     let text = draw(&models, &view, 120, 25, false);
-    assert!(text.contains("Modelo: por defecto (configuración: configured-model, sin confirmar)"));
-    assert!(text.contains("Esfuerzo: por defecto (configuración: high, sin confirmar)"));
+    assert!(text.contains("Model: default (configured: configured-model, unconfirmed)"));
+    assert!(text.contains("Effort: default (configured: high, unconfirmed)"));
     models[0].agents.get_mut("agent-1").unwrap().defaults = None;
     let text = draw(&models, &view, 120, 25, false);
-    assert!(text.contains("Modelo: por defecto (no disponible)"));
+    assert!(text.contains("Model: default (unavailable)"));
 }
 
 fn activity(models: &mut [RunModel], id: &str, text: &str) {
@@ -246,8 +284,8 @@ fn detail_lists_recent_activity_and_expands() {
         agent: "agent-2".into(),
     };
     let text = draw(&models, &view, 120, 100, false);
-    assert!(text.contains("Actividad"));
-    assert!(text.contains("Razonamiento: ENTRY05"));
+    assert!(text.contains("Activity"));
+    assert!(text.contains("Reasoning: ENTRY05"));
     assert!(!text.contains("ENTRY04"));
     assert!(!text.contains("ENDMARKER"));
     let mut state = RenderState::new(&models, &view);
@@ -312,7 +350,7 @@ fn tool_line_shows_exit_code_and_files() {
         40,
         false,
     );
-    assert!(text.contains("✗ cargo test (salida 101)"));
+    assert!(text.contains("✗ cargo test (exit 101)"));
     assert!(text.contains("✓ file_change: src/a.rs, src/b.rs (+3)"));
 }
 
@@ -348,7 +386,7 @@ fn control_sequences_in_output_are_escaped() {
         .map(ratatui::buffer::Cell::symbol)
         .collect::<String>();
     assert!(text.contains("OUT"));
-    assert!(text.contains("truncad"));
+    assert!(text.contains("truncated"));
     assert!(!text.chars().any(char::is_control));
 }
 
@@ -366,7 +404,7 @@ fn reused_agent_without_activity_says_so() {
             40,
             false
         )
-        .contains("Reutilizado: sin actividad en esta ejecución")
+        .contains("Reused: no activity in this run")
     );
 }
 
@@ -381,7 +419,7 @@ fn old_run_without_activity_renders() {
         35,
         false,
     );
-    assert!(text.contains("Sin actividad registrada"));
+    assert!(text.contains("No activity recorded"));
     assert!(text.contains("agents/agent-1.jsonl"));
 }
 
@@ -395,7 +433,7 @@ fn detail_shows_type_origin_and_only_expands_instructions() {
         .spec
         .resolved_type = Some(wf_core::ResolvedAgentType {
         name: "explore".into(),
-        source: "proyecto: role.toml".into(),
+        source: "project: role.toml".into(),
         instructions: "ROLE_INSTRUCTIONS\u{1b}[2J".into(),
         digest: "digest".into(),
     });
@@ -403,7 +441,7 @@ fn detail_shows_type_origin_and_only_expands_instructions() {
         agent: "agent-1".into(),
     };
     let text = draw(&models, &view, 120, 35, false);
-    assert!(text.contains("Tipo: explore · origen: proyecto: role.toml"));
+    assert!(text.contains("Type: explore · origin: project: role.toml"));
     assert!(!text.contains("ROLE_INSTRUCTIONS"));
     let mut state = RenderState::new(&models, &view);
     state.expanded = true;
@@ -443,7 +481,7 @@ fn state_is_visible_without_color() {
     for symbol in ["✓", "●", "✗", "○"] {
         assert!(text.contains(symbol), "missing {symbol}: {text}");
     }
-    assert!(text.contains("solo lectura"));
+    assert!(text.contains("no live runner"));
     assert!(text.contains("● Review"));
 }
 #[test]
@@ -513,10 +551,10 @@ fn renderer_never_emits_terminal_control_sequences() {
 #[test]
 fn missing_runner_and_missing_events_are_not_reported_as_running() {
     let text = draw(&fixture(), &View::Progress, 120, 20, false);
-    assert!(text.contains("interrumpido"));
+    assert!(text.contains("interrupted"));
     let text = draw(&[RunModel::default()], &View::Progress, 120, 20, false);
-    assert!(text.contains("esperando"));
-    assert!(!text.contains("en curso"));
+    assert!(text.contains("waiting for events"));
+    assert!(!text.contains("running"));
 }
 
 #[test]
@@ -532,7 +570,7 @@ fn key_bar_keeps_controls_visible_at_sixty_columns() {
     ] {
         let text = draw(&fixture(), &view, 60, 20, false);
         let footer = text.lines().skip(18).collect::<Vec<_>>().join(" ");
-        for key in ["p pausa", "x parar", "r reiniciar", "s guardar", "q cerrar"] {
+        for key in ["p pause", "x stop", "r restart", "s save", "q close"] {
             assert!(footer.contains(key), "missing {key}: {footer}");
         }
     }
@@ -577,7 +615,7 @@ fn same_terminal_resizes_repeatedly_without_losing_controls() {
                 .iter()
                 .map(ratatui::buffer::Cell::symbol)
                 .collect::<String>();
-            assert!(text.contains("q cerrar panel"));
+            assert!(text.contains("q close panel"));
         }
     }
 }

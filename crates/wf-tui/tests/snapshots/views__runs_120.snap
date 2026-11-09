@@ -2,13 +2,13 @@
 source: crates/wf-tui/tests/views.rs
 expression: "draw(data, &view, width, 20, false)"
 ---
-Ejecuciones (2)
-Seleccionada: solo lectura
-┌Ejecuciones───────────────────────────────────────────────────────────────────────────────────────────────────────────┐
-│› ✗ interrumpido audit-endpoints                                                                                      │
-│    run-audit · 4 agentes · 7290 tokens conocidos                                                                     │
-│  ✗ interrumpido second workflow                                                                                      │
-│    run-second · 4 agentes · 7290 tokens conocidos                                                                    │
+Runs (2)
+Selected: no live runner
+┌Runs──────────────────────────────────────────────────────────────────────────────────────────────────────────────────┐
+│› ✗ interrupted audit-endpoints                                                                                       │
+│    run-audit · 4 agents · 7290 known tokens                                                                          │
+│  ✗ interrupted second workflow                                                                                       │
+│    run-second · 4 agents · 7290 known tokens                                                                         │
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
@@ -20,5 +20,5 @@ Seleccionada: solo lectura
 │                                                                                                                      │
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
-↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro
-p pausa  x parar  r reiniciar  s guardar  q cerrar panel
+↑↓ move  Enter/→ open  Esc/← back  f filter
+p pause  x stop  r restart  s save  q close panel

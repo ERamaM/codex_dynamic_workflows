@@ -186,7 +186,7 @@ fn unknown_phase_gets_own_group() {
     model.apply(&events[2]);
     assert!(model.phases.iter().any(|p| p == "Dynamic phase"));
     assert_eq!(model.phase_counts("Dynamic phase").running, 1);
-    assert!(!model.phases.iter().any(|p| p == "Sin fase"));
+    assert!(!model.phases.iter().any(|p| p == "No phase"));
 }
 
 #[test]

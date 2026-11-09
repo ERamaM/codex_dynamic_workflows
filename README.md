@@ -1,23 +1,34 @@
 # codex-wf
 
-Dynamic workflows para Codex: un script reparte el trabajo entre muchos agentes en segundo plano, con un panel en la terminal y reanudación. Funciona en PowerShell y en WSL bash.
+Script-driven Codex workflows with background agents, a terminal dashboard,
+persistent execution history and resume support. Runs on Windows PowerShell
+and native Linux in WSL.
 
-**Versión 0.1.0:** M0–M8 implementados; el cierre y la evidencia por entorno están
-en la verificación enlazada abajo. M8 añade actividad y modelo pedido en el panel,
-tipos de agente, workflows hijos y revisión de código incluida. El ZIP instala
-sin herramientas de desarrollo. La aceptación visual del split y el login Linux
-siguen sujetos a los pasos humanos documentados. Monitor, loop y avisos
-automáticos usan `codex-wf session`.
-Ver [verificación actual](specs/verificacion-final.md), [plan](specs/README.md) y [diseño](specs/00-diseno.md).
+**Status: experimental, 0.1.0. Not approved for production.** The latest code
+review was incomplete and identified open risks around Git hooks and token
+accounting after interruption. See the [publication report](docs/publicacion.md)
+and [verification record](specs/verificacion-final.md) before deploying.
 
-## Instalar desde el ZIP
+## Features
 
-Extrae **todo** `dist/codex-wf-0.1.0.zip`. Solo necesitas la distribución nativa
-completa de Codex: mínimo comprobado 0.166.0; sesiones, monitor y loop requieren
-0.167.0 o posterior. Git, Windows Terminal y tmux son opcionales. Codex-wf no
-necesita Node, Python, Rust, compiladores ni runtimes de C/C++.
+- JavaScript workflows with parallel agents, pipelines and execution phases.
+- Agent types and child workflows with model, effort and sandbox selection.
+- Durable journals, result reuse and preservation of worktrees with changes.
+- Terminal dashboard showing activity, known token usage and execution controls.
+- MCP integration and the `workflow`, `code-review`, `monitor` and `loop` skills.
 
-PowerShell, desde la carpeta extraída:
+QuickJS scripts have no direct file, network or process access. Agents perform
+external operations through Codex under the approved sandbox ceiling. Workflows
+require an explicit approval of their exact preview.
+
+## Install from the release ZIP
+
+Extract the **entire** `codex-wf-0.1.0.zip`. A complete native Codex distribution
+is required: the tested minimum is 0.166.0; hosted sessions, monitor and loop
+require 0.167.0 or later. Git, Windows Terminal and tmux are optional.
+Installing the ZIP does not require Rust, Node, Python, a compiler or C/C++ runtimes.
+
+From the extracted directory in PowerShell:
 
 ```powershell
 .\install.cmd
@@ -25,7 +36,7 @@ $wf = Join-Path $env:USERPROFILE '.codex-wf\bin\codex-wf.exe'
 & $wf doctor
 ```
 
-WSL bash, incluso desde una carpeta extraída en `/mnt/...`:
+In WSL bash, including when the extracted ZIP is under `/mnt/...`:
 
 ```sh
 sh install.sh
@@ -33,63 +44,132 @@ wf="$HOME/.codex-wf/bin/codex-wf"
 "$wf" doctor
 ```
 
-Windows puede mostrar un aviso porque el ejecutable **no está firmado**.
-`SHA256SUMS` incluye hashes y el commit de origen. El instalador copia el binario
-al home nativo, registra MCP con ruta absoluta e instala workflow, monitor, loop
-y code-review (esta última solo se activa explícitamente); no
-modifica `PATH`. Reinicia Codex después de instalar. Cada sistema usa su propio
-login y estado. `doctor` no consume cuota ni valida la renovación del token.
+The Windows executable is **unsigned**. Check the files against `SHA256SUMS`,
+which also records the source commit. Restart Codex after installation.
+The installer registers MCP using an absolute path and installs the four skills;
+it does not change `PATH`. Each operating system uses its own Codex login and
+state. `doctor` does not consume model quota or validate authentication refresh.
 
-Para actualizar, cierra las ejecuciones y sesiones que usen la instalación y
-ejecuta el instalador del nuevo ZIP. `uninstall` conserva los runs; `uninstall
---purge` retira los elegibles y preserva worktrees, datos ilegibles y cambios
-ajenos con un aviso. Consulta la [guía](docs/guia.md).
+To update, close processes using the installation and run the new ZIP installer.
+`uninstall` preserves runs. `uninstall --purge` removes eligible runs while
+preserving worktrees, unreadable data and unrelated changes with a warning.
 
-## Preparar el entorno de desarrollo
+The existing local ZIP predates the latest instruction changes. It is **not** a
+release of the current source tree; rebuild and validate a source-bound package
+before distributing it. Native acceptance still has documented open steps.
 
-Requiere Rust 1.99 (rust-toolchain.toml) y herramientas C/C++ del sistema para
-compilar. Para ejecutar agentes hace falta Codex nativo y login válido. Git,
-Windows Terminal y tmux amplían funciones. Estos requisitos de compilación no
-son necesarios para instalar el ZIP.
+## Use from Codex
 
-**Windows:** Visual Studio Build Tools con C++.
+After installation and restart, request a workflow explicitly:
 
-**WSL:** copia Git dentro del filesystem Linux, con compilador C y Codex nativo;
-no compiles en /mnt/d ni ejecutes el shim de Codex de Windows. Mantén el repo
-fuera de OneDrive. Cargo-deny debe estar disponible para CI.
+```text
+$workflow Review crates/wf-store and crates/wf-engine with two parallel
+reviewers and a final critic. Use gpt-6-luna high and read-only access.
+Report areas that were not reviewed.
+```
+
+Inspect the agent roles, permissions and budget in the preview before approving
+in the trusted MCP approval form. The tool arguments themselves do not approve
+the run. A refused, expired or failed approval is not retried without a new
+request.
+`$code-review high` runs the included review workflow. Without an explicit target,
+it reviews working-tree changes against HEAD, including untracked files. That
+is not a whole-repository audit. It supports `low`, `medium`, `high`, `xhigh`
+and `max`, but not PR numbers, `ultra`, publishing comments or applying fixes.
+A project or personal workflow can override the included definition; check its
+origin and sandbox in the preview. Preview origin values are `builtin`,
+`project` and `personal`; `incluido` is accepted only for legacy compatibility.
+
+In direct Codex sessions the skill receives results through `workflow_wait` in
+the current turn. Idle-session notifications require `codex-wf session`.
+If the panel cannot open, the tool returns a manual command. Closing the panel
+with `q` leaves the runner active. Windows can deny process breakaway, in which
+case closing the host may interrupt the runner.
+
+The [usage guide](docs/guia.md) and [troubleshooting guide](docs/solucion-de-problemas.md)
+currently provide additional instructions in Spanish. The [examples](examples/)
+cover quota-free execution, agent types, review and child workflows. Examples
+that launch agents consume quota and require approval.
+
+## Security and cost
+
+Use trusted repositories. Worktree creation invokes Git on the host before
+Codex starts; repository hooks are outside the agent sandbox. Token budgets are
+disabled by default and enabled only when explicitly requested. Optional budgets
+stop new starts at known usage thresholds, but active agents can exceed them.
+Gross input usage includes cached input and is not a monetary cost estimate.
+Unknown usage and interruptions limit accounting accuracy. An `incomplete`
+review or an empty findings list is not evidence that the application is safe.
+
+The dashboard distinguishes a finished script from an explicit `incomplete`
+result. Archived runs show `archived`; agent-free phases show `no agents` when
+entered, or `not entered` when the script never entered them. These labels do
+not certify that script-only work was successful.
+
+Runs and traces may contain prompts, source code, command output and sensitive
+data. Do not publish Codex homes, runtime state, `.env`, private test homes or
+raw diagnostics. Publish through Git rather than archiving the workspace folder.
+See [SECURITY.md](SECURITY.md) and the [publication checklist](docs/publicacion.md).
+
+## Build and verify
+
+Development requires Rust 1.99, Cargo and a native C/C++ toolchain. Windows needs
+Visual Studio Build Tools with C++; WSL needs native Linux tooling and Codex.
+Build Linux inside its own filesystem, not `/mnt/d`, and keep build outputs
+outside OneDrive. These tools are not required by users installing the ZIP.
 
 ```text
 cargo build --locked -p codex-wf
+cargo xtask check
+cargo xtask ci
+cargo xtask package
 ```
 
-El ejecutable queda en target/debug/codex-wf.exe (Windows) o target/debug/codex-wf
-(Linux). Sigue la [guía](docs/guia.md) para instalar, probar un workflow sin cuota,
-aprobar agentes, guardar, reanudar y desinstalar. Consulta
-[solución de problemas](docs/solucion-de-problemas.md) para login, rutas y panel.
-Los [ejemplos](examples/) se validan con parse_script; revision.js consume dos
-agentes y requiere alcance concreto y aprobación.
+The debug binary is `target/debug/codex-wf.exe` on Windows or
+`target/debug/codex-wf` on Linux. CI runs formatting, lints, workspace tests,
+documentation and cargo-deny. Packaging requires a clean `main` checkout and
+produces native Windows and WSL binaries in a verified ZIP under `dist/`.
 
-## Comprobaciones
+Before publishing, install the official Gitleaks 8.30.1 distribution and run:
 
-```bash
-cargo xtask check   # formato y lints
-cargo xtask ci      # además: tests, documentación y dependencias
-cargo xtask package # main limpio; builds nativos Windows y WSL, ZIP verificado
+```text
+python scripts/check-secrets.py --gitleaks <path-to-gitleaks>
 ```
 
-`cargo xtask smoke --package <zip> --codex <binario-nativo> --auth-file <auth.json>
---root <directorio-nuevo>` ejecuta la instalación limpia y un agente real. Solo
-se usa en el gate autorizado, con `CODEX_WF_E2E=1`; copia auth al home privado de
-pruebas y la retira al terminar. No copies configuración entre sistemas.
+Python 3 is needed only for this development check. It scans reachable Git
+history and current publishable files, including non-ignored untracked files.
+CI runs the same check with a checksum-pinned scanner. Exact fixture hash/path
+exceptions are protected by three regression checks; test directories are not
+blanket-excluded. A passing scan cannot guarantee that no secret exists.
 
-Los tests normales no invocan Codex. Los E2E ignorados requieren el gate autorizado
-y CODEX_WF_E2E=1 con CODEX_HOME temporal; no se ejecutan por rutina. No se hace
-push ni se añaden remotos sin petición expresa.
+Ordinary tests use temporary `CODEX_HOME` directories and never invoke Codex or
+the network. Ignored end-to-end tests require an authorized gate and
+`CODEX_WF_E2E=1`; they are not routine checks. The real-model smoke command is:
 
-Desde Codex, `$code-review low` prepara la revisión incluida y conserva la
-aprobación habitual. También admite `medium`, `high`, `xhigh` y `max`, sin PR,
-`ultra`, comentarios ni fixes. Desde CLI: `codex-wf run --name code-review`.
-La vista previa muestra el origen real: una definición de proyecto o personal
-puede sustituir a la incluida. Revisa `coverage` y `incomplete` en el resultado.
-Los [ejemplos de tipos](examples/agent-types.js) y
-[composición](examples/sub-workflow.js) también consumen cuota tras aprobarlos.
+```text
+cargo xtask smoke --package <zip> --codex <native-binary> --auth-file <auth.json> --root <new-private-directory>
+```
+
+It consumes model quota, installs in a private home, copies authentication only
+into that home and removes it afterward. Do not share configuration or login
+files between Windows and WSL. Do not run this gate without authorization.
+
+## Architecture
+
+| Component | Responsibility |
+|---|---|
+| `wf-core`, `wf-store` | Contracts, events, journals and execution files |
+| `wf-engine` | QuickJS, scheduling, composition and reuse |
+| `wf-codex` | Native Codex processes, event parsing and worktrees |
+| `wf-tui`, `wf-watch` | Dashboard, monitors, loops and session delivery |
+| `codex-wf`, `xtask` | CLI/MCP, installation, verification and packaging |
+
+The engine is tested against `AgentBackend` without model processes or network
+access. See the [design](specs/00-diseno.md), [implementation plans](specs/README.md)
+and [platform verification](specs/verificacion-final.md) for evidence and limits.
+
+## License
+
+No distribution license has been selected for this repository. The owner must
+choose one before offering it as open-source software. Dependency license checks
+do not grant a license to this project's source code.

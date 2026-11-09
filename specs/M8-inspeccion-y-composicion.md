@@ -558,6 +558,31 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 - [x] Skill validada y CI Windows348 tests exit0; cobertura/fuentes completas y reparto multiagente explícitos. Detalle en verificacion-final.md y evidencia workflow-preparation.json.
 - [ ] Plan de4 revisores+1 contraste: preparado, pero no ejecutado porque caducó la aprobación MCP. Requiere nueva petición y aprobación; no se marca ejecución multiagente comprobada.
 
+## Revisión de publicación posterior (2026-11-08)
+
+- [x] Ejecutar code-review incluido high con gpt-6-luna y recoger su resultado:
+  cuatro agentes completados; incomplete por nueve verificaciones impedidas.
+- [x] Documentar hallazgos, contraste local y NO GO en docs/publicacion.md.
+- [x] README, SECURITY, reglas de exclusión de credenciales y gate Gitleaks con
+  tres regresiones sobre excepciones estrechas; historial y árbol escaneados.
+- [x] Workflow de traducción con tres escritores gpt-6-luna high y reparto real;
+  crítico impedido por presupuesto, integración final realizada por parent.
+- [x] README/código e instrucciones de producto en inglés; compatibilidad de
+  orígenes históricos probada, ocho snapshots actualizados y skills validadas.
+- [x] Dos regresiones del panel distinguen script terminado y resultado incomplete,
+  fase no visitada/ningún agente, y archived frente a permisos del agente.
+- [x] CI final del checkpoint Windows353/WSL357, skills válidas, escaneo de secretos
+  sin coincidencias no justificadas; recibo publication-review.json.
+- [x] Presupuesto opt-in: no se añade por decisión del asistente; prueba CLI/MCP
+  de None/unlimited y documentación actualizada.
+- [ ] Petición posterior: tres auditorías Luna sin presupuesto y fixes del parent.
+- [ ] Petición posterior: arranque directo sin confirmación humana adicional,
+  como única forma de workflow, conservando validación y sandbox.
+- [ ] Resolver riesgos de hooks Git y contabilidad de gasto tras interrupción;
+  esta skill de revisión no aplica fixes. No se confunden con aceptación verde.
+- [ ] Completar verificaciones de revisión y aceptación nativa pendientes,
+  generar paquete final y elegir licencia/destino antes de publicar/desplegar.
+
 ## Fuera de alcance
 
 - `ultra`, publicar comentarios en PR y `--fix`.

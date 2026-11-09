@@ -1,0 +1,164 @@
+# Publication review and preparation — 2026-11-08
+
+**Verdict: NO GO for production.** This prepares the source for publication,
+without a push or new remote. Green CI and a clean credential scan do not close
+the functional findings or pending native acceptance.
+
+## Requested review
+
+Skill `code-review`, **bundled** workflow, `high` level, read-only.
+Run `run-1794173825598-155757fe64bd4db699f810e83a6e8c67`.
+Reviewed source: `d8807d7ba8d18f84791101723a4eca9f424c1d9b`.
+Target: empty Git tree `4b825dc642cb6eb9a060e54bf8d69288fbee4904..HEAD`,
+to include all versioned application files, not only pending changes. The three
+local untracked examples and generated directories were not included.
+
+Events confirmed the requested `gpt-6-luna` model: one low-effort scope agent,
+fixed by the bundled workflow, and three high-effort reviewers (correctness,
+security, and tests). The panel opened according to the MCP response; the result
+was received in this turn through `workflow_wait`. This does not prove window
+focus or automatic delivery to an idle session.
+
+| Coverage and cost | Observed result |
+|---|---|
+| Engine status | `completed` |
+| Review status | `incomplete` |
+| Logical agent attempts | 13 |
+| Completed / failed processes | 4 / 0 |
+| Checks prevented by budget | 9 |
+| Rounds / stop reason | 1 / `budget` |
+| Requested budget | 600,000 tokens, soft |
+| Known usage | 3,837,227 tokens: 3,817,105 input, 20,122 output |
+| Unknown usage / retained worktrees | 0 / none |
+
+Active agents exceeded the budget before the checks could start. The budget was
+not automatically increased and the review was not relaunched. A Windows
+breakaway warning also indicates the runner may end when its host closes. This
+perspective-based review does not establish that every function was read: the
+scope agent returned a representative list and reported truncated output. It is
+not presented as a completed exhaustive audit.
+
+## Findings and later cross-check
+
+The workflow's labels are preserved. No finding received votes, and all three
+are **UNVERIFIED** in the original result; later observations do not become
+votes or `CONFIRMED` findings.
+
+| Case | Evidence and status |
+|---|---|
+| Git hooks, high | `crates/wf-codex/src/worktree.rs:164` creates worktrees with `git worktree add --detach`, without disabling hooks. A local reproduction in a temporary repository ran a harmless `post-checkout` hook with that command, without launching Codex. This supports the risk of host code running before the sandbox; it is not an E2E exploit. **Open; production blocker with untrusted repositories.** |
+| Tokens on resume, medium | `crates/wf-engine/src/reuse.rs:107` reconstructs usage only from `AgentFinished`. The journal does not store incremental usage, and `runner.rs` loads this policy without reconciling token events from an interrupted agent. Static cross-check: the scenario is consistent. **Open, without a crash reproduction or fix in this task.** |
+| Cron with `*/2`, medium | `crates/wf-watch/src/cron.rs:63`. **Refuted for the specific example** `0 0 */2 * mon`: Cronie/Vixie marks DOM_STAR when the field starts with `*` and uses AND between day fields when that marker is present. The behavior reported matches that semantics. No equivalence is inferred for all expressions, and cron was not changed. |
+
+Primary sources for the cron cross-check: [Cronie parser](https://github.com/cronie-crond/cronie/blob/master/src/entry.c)
+and [DOM/DOW selection](https://github.com/cronie-crond/cronie/blob/master/src/cron.c).
+
+The review skill does not apply fixes. These behaviors were not corrected, and
+this report does not claim the installed package has resolved them.
+
+## Secrets and publishable information
+
+Gitleaks **8.30.1**, downloaded from the official project and verified against
+its published checksum, was used. SHA-256 of the Windows ZIP:
+`d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e`.
+The 78 initially reachable commits were scanned with `--all --full-history`,
+along with a copy of current publishable files, including non-ignored untracked
+files. Private reports use 100% redaction; values and lines of possible secrets
+are not published.
+
+The first pass without exceptions found nine historical and nine current
+matches: JSON fields named `key` containing SHA-256 content identifiers in
+three fixtures. These were checked against `AgentKey` and `agent_key` in
+`wf-core/src/key.rs`; they are not credentials. `.gitleaks.toml` keeps the
+default rules and excepts only those exact values in their exact path. It does
+not exclude test directories.
+
+`scripts/check-secrets.py` checks three conditions: known fixtures are clean,
+a new synthetic key inside a fixture is detected, and an allowed value in
+another file is detected. It failed first with default rules, then passed. With
+the exceptions, the scan reports **zero unjustified matches**. This cannot
+prove the absolute absence of secrets or query external services.
+
+The `Secrets` CI job downloads a Linux scanner pinned by SHA-256, fetches full
+history, and runs those regression checks and both scans. It does not upload
+reports containing source data. New `.gitignore` rules help prevent accidental
+addition of Codex homes, auth, `.env`, and common key files; they do not change
+history.
+
+## Before pushing the source
+
+- Review `git status --short` and `git diff --cached --stat`; do not use `git add .`.
+- Do not include the three unrelated local examples, `.test-homes`, `.tools`,
+  `spikes/m0/private`, `dist`, targets, Codex homes, or runs. The examples remain
+  on disk.
+- Run `python scripts/check-secrets.py --gitleaks <path>` and `cargo xtask ci`.
+- Publish through Git, not by compressing the working directory. Ignored local
+  data is not part of the scan of publishable files.
+- History contains local evidence names/paths and author metadata; decide whether
+  to expose these if the repository will be public. History is not rewritten.
+- The owner must choose a license before announcing this as free software. No
+  license or vulnerability-reporting address is invented here.
+- The user chooses destination and visibility and authorizes publication. This
+  task adds no remotes and performs no push.
+
+## English implementation workflow and integration
+
+Run `run-1794174980710-b2b398b6097d45699a4d28e52fc25ca9` used three parallel
+`gpt-6-luna` high-effort writers with disjoint ownership: panel, CLI/examples,
+and public documentation/skills. All three completed without process failures.
+The engine completed, but the workflow returned `incomplete`: its 350,000-token
+soft budget prevented the dependent critic from starting. No repair agents ran.
+The parent inspected and integrated the changes without additional model runs.
+The known total is 2,802,190 tokens (2,771,191 input and 30,999 output).
+
+Native `turn.completed` usage was compared with normalized events: one matching
+usage event per agent, with no double summation. Input includes 2,569,472 cached
+tokens and 201,719 uncached tokens. Gross input plus output is the engine's
+budget metric; it is not a monetary cost estimate. The active agents exceeded
+the soft budget before reporting their final usage.
+
+README, product labels, built-in review phases, tracked example prompts and
+shipped skill instructions are now English. Historic Unicode test payloads and
+Spanish design/verification documents remain intact. New origins are
+`builtin`/`project`/`personal`; `incluido` remains recognized when loading legacy
+metadata. A regression protects that compatibility.
+
+The user also identified an ambiguous terminal display. New rendering
+regressions failed first, then passed: a completed script returning
+`status: incomplete` displays `incomplete result` and its explicit limit reason;
+empty terminal phases distinguish `not entered` from `no agents`; archived runs
+are labeled `archived`, not as if their agents had read-only permissions.
+Generic completed scripts display `script finished`, without certifying their
+task's outcome. Eight 60/120-column snapshots were regenerated and inspected.
+No engine status, token accounting or sandbox rules changed in this checkpoint.
+The subsequent user request to start workflows directly without a second human
+confirmation is a separate implementation task; it is not claimed complete here.
+
+Token budgets are disabled by default. A CLI/MCP regression verifies the absent
+budget remains `None` in saved configuration and appears as unlimited in the
+preview. Assistant instructions now add a token limit only when explicitly
+requested by the user.
+
+Checkpoint CI passed in Windows (353 tests) and native WSL (357 tests), with
+temporary Codex homes and no model runs. Four shipped skills passed validation.
+The final secret scan covered reachable history and 325 publishable files,
+with zero unjustified matches. See [the evidence receipt](../specs/evidence/publication-review.json).
+
+The next authorized work is three native Luna review workflows without token
+budgets, followed by parent-authored regression tests and bug fixes. Builds still
+needed for that work are retained; obsolete duplicate snapshots are cleaned at
+checkpoints. These future reviews do not retroactively complete the earlier runs.
+
+## Deployment gates
+
+Resolve and test the two open risks; complete the review checks prevented by the
+budget and native acceptance D2/D8/P1/P2 documented in the
+[final verification record](../specs/verificacion-final.md). Repeating the same
+high-cost plan with a larger budget is not sufficient.
+
+The current ZIP comes from an earlier source and retains instructions from
+before the local workflow skill improvements. It was not regenerated as part of
+this documentation preparation. Produce a package tied to the final commit,
+verify hashes, and repeat only the applicable gates. Do not present the earlier
+ZIP as containing this task's changes. Final command results are recorded in
+the verification record and the source-bound publication evidence.

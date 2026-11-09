@@ -2,23 +2,23 @@
 source: crates/wf-tui/tests/views.rs
 expression: "draw(data, &view, width, 20, false)"
 ---
-✗ interrumpido · solo lectura · audit-endpoints
-7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
+✗ interrupted · no live runner · audit-endpoints
+7290 known tokens + ? · time ? · ! 1 warning
 ┌auth.ts───────────────────────────────────────────────────┐
-│✓ terminado auth.ts · por defecto · 0 herramientas ·      │
-│tokens 1230                                               │
-│Intento 1                                                 │
-│Modelo: por defecto (no disponible)                       │
-│Esfuerzo: por defecto (no disponible)                     │
+│✓ completed auth.ts · default · 0 tools · tokens 1230     │
+│Attempt 1                                                 │
+│Model: default (unavailable)                              │
+│Effort: default (unavailable)                             │
 │                                                          │
 │Prompt                                                    │
 │Review auth.ts and return actionable findings.            │
-│Actividad (últimas 0 de 0; 0 descartadas)                 │
-│Sin actividad registrada                                  │
-│Traza completa: agents/agent-1.jsonl                      │
-│Herramientas (0)                                          │
-│Resultado                                                 │
+│Activity (latest 0 of 0; 0 dropped)                       │
+│No activity recorded                                      │
+│Full trace: agents/agent-1.jsonl                          │
+│Tools (0)                                                 │
+│Result                                                    │
 │{                                                         │
+│  "findings": []                                          │
 └──────────────────────────────────────────────────────────┘
-j/k desplazar  Enter expandir  Esc atrás  f filtro
-p pausa  x parar  r reiniciar  s guardar  q cerrar panel
+j/k scroll  Enter expand  Esc back  f filter
+p pause  x stop  r restart  s save  q close panel

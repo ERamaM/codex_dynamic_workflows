@@ -154,7 +154,7 @@ impl App {
     }
     fn writable(&mut self) -> bool {
         if self.read_only() {
-            self.notice = Some("Solo lectura: no hay un runner activo para esta ejecución.".into());
+            self.notice = Some("Read-only: no active runner for this run.".into());
             false
         } else {
             true
@@ -317,7 +317,7 @@ impl App {
                     id: agent.id.clone(),
                 });
             }
-            self.notice = Some("El agente no está activo.".into());
+            self.notice = Some("The agent is not active.".into());
         } else {
             self.confirm_target = self.selected_run_id().map(str::to_owned);
             self.dialog = Dialog::ConfirmStop;
@@ -335,7 +335,7 @@ impl App {
                 id: agent.id.clone(),
             });
         }
-        self.notice = Some("Selecciona un agente activo para reiniciarlo.".into());
+        self.notice = Some("Select an active agent to restart it.".into());
         None
     }
     /// Translate input without terminal, filesystem, process or network access.
@@ -384,7 +384,7 @@ impl App {
                     self.command_target = Some(id);
                     return Some(ControlCommand::Stop);
                 }
-                self.notice = Some("La ejecución ya no tiene un runner activo.".into());
+                self.notice = Some("This run no longer has an active runner.".into());
             }
             Action::Cancel | Action::Back => {
                 self.dialog = Dialog::None;
@@ -399,7 +399,7 @@ impl App {
             && matches!(action, Action::Pause | Action::Restart | Action::Save)
         {
             self.notice = Some(
-                "Monitor/loop: solo admite parar; no pausa, reinicia ni guarda workflows.".into(),
+                "Monitor/loop: only stopping is supported; workflows cannot be paused, restarted, or saved.".into(),
             );
             return None;
         }

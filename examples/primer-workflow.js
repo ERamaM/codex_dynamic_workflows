@@ -1,9 +1,9 @@
 export const meta = {
   name: 'primer-workflow',
-  description: 'Comprueba runtime, argumentos y presupuesto sin agentes ni cuota',
+  description: 'Check the runtime, arguments, and budget without agents or quota',
   sandbox: 'read-only',
-  phases: [{ title: 'Comprobar' }],
+  phases: [{ title: 'Check' }],
 };
-phase('Comprobar');
-log('Este ejemplo no llama a Codex ni ejecuta agentes.');
+phase('Check');
+log('This example does not call Codex or run agents.');
 return { args, budget: budget.total, remaining: budget.remaining() };

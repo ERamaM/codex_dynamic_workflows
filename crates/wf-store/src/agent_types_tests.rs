@@ -32,7 +32,7 @@ fn project_agent_type_overrides_personal_and_builtin() {
         .resolve("explore")
         .unwrap();
     assert_eq!(def.description, "project");
-    assert!(def.source.contains("proyecto"));
+    assert!(def.source.contains("project"));
 }
 
 #[test]

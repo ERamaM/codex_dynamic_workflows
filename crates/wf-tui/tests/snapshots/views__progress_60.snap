@@ -2,23 +2,23 @@
 source: crates/wf-tui/tests/views.rs
 expression: "draw(data, &view, width, 20, false)"
 ---
-✗ interrumpido · solo lectura · audit-endpoints
-7290 tokens conocidos + ? · tiempo ? · ! 1 aviso
-┌Fases─────────────────────────────────────────────────────┐
+✗ interrupted · no live runner · audit-endpoints
+7290 known tokens + ? · time ? · ! 1 warning
+┌Phases────────────────────────────────────────────────────┐
 │› ✓ Scan 1/1                                              │
-│    ✓ terminado auth.ts · por defecto · 0 herramientas · t│
+│    ✓ completed auth.ts · default · 0 tools · tokens 1230 │
 │  ● Review 1/3                                            │
-│    ● en curso users.ts · por defecto · 1 herramienta · to│
+│    ● running users.ts · default · 1 tool · tokens 2430   │
 │    ✓ read users.ts                                       │
-│    ✗ fallido legacy.ts · por defecto · 0 herramientas · t│
-│    ○ pendiente admin.ts · por defecto · 0 herramientas · │
+│    ✗ failed legacy.ts · default · 0 tools · tokens 3630  │
+│    ○ queued admin.ts · default · 0 tools · tokens ?      │
 │                                                          │
 │                                                          │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
-┌Avisos y log (1 mensaje)──────────────────────────────────┐
+┌Notices and log (1 message)───────────────────────────────┐
 │! A write was denied by the read-only sandbox             │
 │                                                          │
 └──────────────────────────────────────────────────────────┘
-↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro
-p pausa  x parar  r reiniciar  s guardar  q cerrar panel
+↑↓ move  Enter/→ open  Esc/← back  f filter
+p pause  x stop  r restart  s save  q close panel

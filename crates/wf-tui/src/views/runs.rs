@@ -24,7 +24,7 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>)
                     theme::style(color, state.monochrome),
                 ),
                 Line::raw(format!(
-                    "  {} · {} agentes · {} tokens conocidos",
+                    "  {} · {} agents · {} known tokens",
                     theme::line(&model.run_id),
                     model.agents.len(),
                     model.tokens()
@@ -34,8 +34,8 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>)
         .collect();
     if items.is_empty() {
         frame.render_widget(
-            Paragraph::new("No hay ejecuciones para este filtro")
-                .block(Block::default().borders(Borders::ALL).title("Ejecuciones")),
+            Paragraph::new("No runs match this filter")
+                .block(Block::default().borders(Borders::ALL).title("Runs")),
             area,
         );
         return;
@@ -45,7 +45,7 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>)
         area,
         items,
         state.selected,
-        "Ejecuciones".into(),
+        "Runs".into(),
         state.monochrome,
     );
 }

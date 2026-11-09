@@ -23,14 +23,14 @@ fn preview_shows_type_origin() {
     assert!(
         commands::preview(&dir, false)
             .unwrap()
-            .contains("code-reviewer (incluido)")
+            .contains("code-reviewer (builtin)")
     );
     let agents = temp.path().join("repo/.codex-wf/agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(agents.join("code-reviewer.toml"),"description='project'\ninstructions='Original project instructions'\nsandbox='workspace-write'\n").unwrap();
     let preview = commands::preview(&dir, false).unwrap();
-    assert!(preview.contains("code-reviewer (proyecto:"));
-    assert!(preview.contains("reemplaza al incluido"));
+    assert!(preview.contains("code-reviewer (project:"));
+    assert!(preview.contains("overrides the builtin type"));
 }
 
 #[test]
@@ -39,7 +39,7 @@ fn preview_warns_on_missing_literal_type() {
         prepare("await agent('x',{agentType:'missing'});await agent('x',{agentType:args.role});");
     let preview = commands::preview(&dir, false).unwrap();
     assert!(preview.contains("WARNING") && preview.contains("missing"));
-    assert!(preview.contains("referencias dinámicas"));
+    assert!(preview.contains("dynamic references"));
 }
 
 #[test]
@@ -53,7 +53,7 @@ fn builtin_agent_types_are_valid() {
     assert_eq!(embedded::AGENT_TYPES.len(), 4);
     for (name, _) in embedded::AGENT_TYPES {
         let role = registry.resolve(name).unwrap();
-        assert_eq!(role.source, "incluido");
+        assert_eq!(role.source, "builtin");
         if *name == "general-purpose" {
             assert_eq!(role.instructions, "");
             assert!(role.sandbox.is_none());
@@ -105,7 +105,7 @@ async fn runner_resolves_types_and_resumes_from_snapshot() {
     assert!(
         commands::preview(&dir, true)
             .unwrap()
-            .contains("copia guardada")
+            .contains("saved run snapshots")
     );
     let resumed = codex_wf::runner::execute(dir.clone(), backend.clone())
         .await
@@ -115,7 +115,7 @@ async fn runner_resolves_types_and_resumes_from_snapshot() {
     assert_eq!(requests.len(), 1);
     assert_eq!(
         requests[0].resolved_type.as_ref().unwrap().source,
-        "incluido"
+        "builtin"
     );
     let events = wf_store::read_events(&dir).unwrap();
     assert!(events.iter().any(|event|matches!(event,wf_core::RunEvent::AgentStarted {spec,..} if spec.resolved_type.as_ref().is_some_and(|role|role.name=="explore"))));

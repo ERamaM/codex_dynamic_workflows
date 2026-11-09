@@ -1,85 +1,96 @@
 ---
 name: workflow
-description: Escribe y lanza workflows codex-wf cuando el usuario pide explícitamente ejecutar un workflow con agentes en segundo plano, panel y reanudación.
+description: Write and launch codex-wf workflows with background agents, a dashboard, and resume support when the user explicitly requests a workflow.
 ---
 
 # Workflow
 
-Úsala cuando el usuario pide un workflow. Una solicitud de análisis o implementación
-ordinaria no autoriza por sí sola agentes en segundo plano ni gasto adicional.
+Use this skill when the user asks for a workflow. An ordinary analysis or
+implementation request does not by itself authorize background agents or
+additional model usage.
 
-Lee [la API y los patrones](references/api.md) al escribir el script. Explora el
-repositorio si hace falta para elegir entradas concretas y criterios de finalización.
-El script dirige el reparto; los agentes realizan las operaciones sobre archivos.
-Conserva el alcance pedido y elige el sandbox mínimo: `read-only` para análisis;
-`workspace-write` solo para cambios autorizados, preferiblemente en worktrees si
-varios agentes pueden escribir. Ajusta tamaño y presupuesto a la tarea solicitada.
+Read the [API and patterns](references/api.md) when writing a script. Explore
+the repository as needed to choose concrete inputs and completion criteria. The
+script directs task distribution; agents perform file operations. Preserve the
+requested scope and choose the least permissive sandbox: `read-only` for
+analysis; `workspace-write` only for authorized changes, preferably in
+worktrees when multiple agents may write. Set scale to fit the task.
 
-Antes de preparar, relaciona el resultado pedido con la evidencia necesaria y
-las entradas concretas de cada agente. En tareas amplias, comprueba que las áreas
-relevantes tienen fuentes y una salida verificable; para una tarea sencilla basta
-un plan proporcional. Elige el reparto después de comprobar esa cobertura.
-Respeta la orquestación multiagente pedida o acordada en la conversación:
-materializa responsabilidades y dependencias reales en el script. No la reduzcas
-a una única llamada para ahorrar consumo ni añadas agentes de relleno.
-En una evaluación de código, leer cabeceras no basta para juzgar comportamiento:
-incluye funciones completas y tests pertinentes, o declara qué queda sin evaluar.
-Un muestreo no sustituye silenciosamente una evaluación global.
+Token budgets are **disabled by default**. Omit `budget` from preparation unless
+the user explicitly requests a token limit. Do not invent a token ceiling that
+prevents requested agents or verification from starting. A user-requested budget
+remains an optional control; it is never a hard cap on an active agent.
 
-Acota coste eliminando contexto redundante, agrupando lecturas o suministrando
-evidencia de fuentes identificadas. No impongas un número arbitrario de llamadas
-o líneas que haga inviable el resultado pedido. El presupuesto del motor limita
-nuevos arranques; **no es un tope duro para un agente activo**. Revisa alcance,
-evidencia, permisos y criterio de salida útil antes de solicitar la aprobación.
-`workflow_prepare` valida el script y sus parámetros, no la suficiencia del plan.
-Lee [preparación y cobertura](references/api.md#preparación-y-cobertura) para
-inspecciones amplias o cuando las entradas todavía no estén claras.
+Before preparing, map the requested outcome to the evidence needed and each
+agent's concrete inputs. For broad tasks, check that relevant areas have sources
+and verifiable outputs; a simple task needs only a proportionate plan. Choose the
+distribution after checking coverage. Follow multi-agent orchestration requested
+or agreed in the conversation: encode real responsibilities and dependencies in
+the script. Do not reduce it to one call to save usage or add filler agents. For
+code evaluation, headers alone do not establish behavior: include complete
+functions and relevant tests, or state what remains unevaluated. Do not silently
+substitute sampling for a global evaluation.
 
-Guarda el script en el proyecto y llama `workflow_prepare` con `script_path`,
-`cwd` absoluto, `args` y presupuesto en tokens cuando corresponda. También admite
-`script` inline. La preparación valida sin ejecutar y devuelve `token` y `preview`.
-Llama `workflow_start` con ese token y la vista previa exacta. El servidor muestra
-la aprobación con nombre, descripción, fases, permisos, ruta y reutilización si
-se reanuda. No sustituyas este paso por comandos CLI autoaprobados. Si se rechaza,
-caduca o falla la aprobación, no lo vuelvas a preparar/arrancar salvo nueva petición.
-No cambies silenciosamente el script o sus argumentos después de la vista previa.
-Pasa args como valor JSON real (objeto/array/número/etc.), sin codificarlo dentro
-de una cadena. Comprueba la línea Args (JSON): `[4,5]` y `"[4,5]"` son tipos distintos.
+Control cost by removing redundant context, grouping reads, or supplying
+evidence from identified sources. Do not impose arbitrary call or line limits
+that make the requested outcome infeasible. The engine budget limits new starts;
+**it is not a hard cap for an active agent**. Review scope, evidence, permissions,
+and a useful stopping criterion before requesting approval. `workflow_prepare`
+validates the script and parameters, not whether the plan is sufficient. Read
+[preparation and coverage](references/api.md#preparation-and-coverage) for broad
+inspections or when inputs are not yet clear.
 
-Si el usuario quiere reutilizarlo, `workflow_save` guarda el script del `runId`
-con `scope: "project"` o `"personal"`. También se puede pulsar `s` en el panel
-y elegir 1 proyecto o 2 personal. El nombre viene de `meta.name`: letras, números,
-guion o guion bajo, sin rutas ni puntos. Nunca se sobrescribe: usa otro nombre
-para una versión nueva. `workflow_prepare` con `name`, `cwd` y `args` encuentra
-primero el workflow del directorio de proyecto más cercano, después el personal
-y finalmente los incluidos en el binario. `code-review` viene incluido; su skill
-se activa solo si se pide explícitamente. Una sustitución de proyecto/personal
-aparece con su origen y sandbox en la vista previa aprobada.
-Siempre requiere la misma aprobación antes de ejecutar, incluso tras reiniciar Codex.
+Save the script in the project and call `workflow_prepare` with `script_path`,
+absolute `cwd` and `args`. Include `budget` only when the user explicitly requests
+a token limit. Inline `script` is
+also supported. Preparation validates without executing and returns `token`
+and `preview`. Call `workflow_start` with that token and the exact preview. The
+server presents approval with the name, description, phases, permissions, path,
+and reuse details when resuming. The trusted MCP approval form decides; tool
+arguments do not approve. Do not replace this with auto-approved CLI
+commands. If approval is refused, expires, or fails, do not prepare or start
+again without a new user request. Do not silently change the script or its
+arguments after preview. Pass args as actual JSON values (object/array/number,
+etc.), not encoded inside a string. Check the Args (JSON) line: `[4,5]` and
+`"[4,5]"` are different types.
 
-Explica el `runId`, el resultado de abrir el panel y el comando manual si no se pudo
-abrir. El panel permite pausar, parar/reiniciar agentes y consultar sus detalles;
-cerrarlo con `q` deja el runner en marcha. `workflow_pause`, `workflow_continue`
-y `workflow_stop` controlan un run vivo. Continuar una pausa no reejecuta el journal.
-Para reanudar una interrupción usa `workflow_prepare` con `resume_from`: requiere
-otra aprobación. Un run completado requiere además `force: true` explícito.
+If the user wants to reuse it, `workflow_save` saves the script from a `runId`
+with `scope: "project"` or `"personal"`. The panel's `s` key also offers 1 for
+project or 2 for personal. The name comes from `meta.name`: letters, numbers,
+hyphens, or underscores, with no paths or periods. Names are never overwritten;
+choose a different one for a new version. `workflow_prepare` with `name`, `cwd`,
+and `args` looks first for the nearest project workflow, then personal, then
+workflows bundled in the binary. `code-review` is bundled; its skill activates
+only when explicitly requested. Preview origins are `builtin`, `project`, and
+`personal`; `incluido` is accepted for legacy compatibility. A project or
+personal override shows its origin and sandbox in the approval preview. The same
+approval is required before every execution, including after restarting Codex.
 
-Comprueba `notification` en la respuesta de `workflow_start`. Con `automatic: true`
-la sesión alojada recibe id/estado cuando queda libre; entonces consulta
-`workflow_result` para informar. Con `automatic: false`, Codex directo carece de
-aviso en reposo: llama a `workflow_wait` para recibir el resultado en este turno,
-sin pedir al usuario que vuelva a preguntar. Cada espera dura45 segundos por
-defecto (máximo50); si vence y sigue running, puede repetirse hasta20 veces.
-Interrumpe la espera ante pausa, estado prepared, petición del usuario o ese
-límite, e informa del estado pendiente y de cómo retomarlo. Agotar/cancelar una
-espera no para el runner. Si el usuario pidió expresamente dejarlo desconectado,
-puedes terminar el turno indicando que en Codex directo no habrá aviso automático.
-`workflow_status` consulta estado, `workflow_list` localiza runs y `workflow_open`
-reabre el panel. No prometas notificación en segundo plano sin canal alojado.
+Explain the `runId`, whether the dashboard opened, and the manual command if it
+could not open. The dashboard can pause, stop/restart agents, and show details;
+quitting it with `q` leaves the runner active. `workflow_pause`,
+`workflow_continue`, and `workflow_stop` control a live run. Continuing a pause
+does not replay the journal. To resume an interruption, call `workflow_prepare`
+with `resume_from`; this needs another approval. A completed run also requires
+explicit `force: true`.
 
-Redacta el informe desde el sobre de `workflow_result`: resultado útil, cobertura,
-fallos, límites aplicados, uso conocido/desconocido y worktrees conservados con sus
-rutas. No vuelques logs o datos intermedios enteros. Un resultado en disco de más
-de 64 KiB se referencia por `resultPath`; no confundas su ruta con su contenido.
-Un script terminado puede contener agentes fallidos: distingue ambos estados.
-No inventes comprobaciones nativas, foco de ventanas, entrega de avisos ni costes.
+Check `notification` in the `workflow_start` response. With `automatic: true`,
+the hosted session receives the id/status when it is free; then call
+`workflow_result` to report. With `automatic: false`, direct Codex has no idle
+notification: call `workflow_wait` to receive the result in this turn instead
+of asking the user to follow up. Each wait lasts 45 seconds by default (maximum
+50); if it times out while still running, repeat up to 20 times. Stop waiting if
+paused, prepared, the user asks, or the limit is reached; report the pending
+state and how to resume. Exhausting or cancelling a wait does not stop the
+runner. If the user explicitly asked to leave it disconnected, you may end the
+turn by stating that direct Codex will not send an automatic notification.
+`workflow_status` checks status, `workflow_list` locates runs, and
+`workflow_open` reopens the dashboard. Do not promise an idle notification
+without a hosted channel.
+
+Write the report from the `workflow_result` envelope: useful outcome, coverage,
+failures, applied limits, known/unknown usage, and retained worktrees with their
+paths. Do not dump complete logs or intermediate data. A result over 64 KiB on
+disk is referenced by `resultPath`; do not confuse its path with its contents.
+A completed script can contain failed agents, so distinguish the two statuses.
+Do not invent native checks, window focus, notification delivery, or costs.

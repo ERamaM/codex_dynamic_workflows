@@ -43,7 +43,7 @@ fn real_m7_events_render_in_new_panel_at_60_and_120_columns() {
                 .collect::<String>();
             assert!(text.contains("kill-resume"));
             if matches!(view, wf_tui::View::Detail { .. }) {
-                assert!(text.contains("Reutilizado: sin actividad"));
+                assert!(text.contains("Reused: no activity"));
             }
         }
     }

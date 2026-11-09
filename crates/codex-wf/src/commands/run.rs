@@ -91,18 +91,18 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
     let origin = cfg
         .source_origin
         .as_deref()
-        .unwrap_or("archivo o script explícito");
-    writeln!(text, "Origen: {origin}").map_err(|e| e.to_string())?;
+        .unwrap_or("explicit file or script");
+    writeln!(text, "Origin: {origin}").map_err(|e| e.to_string())?;
     let review_name = meta.name == "code-review"
         || cfg
             .source_path
             .as_ref()
             .and_then(|path| path.file_stem())
             .is_some_and(|stem| stem.eq_ignore_ascii_case("code-review"));
-    if review_name && origin != "incluido" {
+    if review_name && !is_builtin_origin(origin) {
         writeln!(
             text,
-            "WARNING: reemplaza al workflow incluido code-review; origen {origin}; sandbox {:?}",
+            "WARNING: overrides the builtin code-review workflow; origin {origin}; sandbox {:?}",
             meta.sandbox
         )
         .map_err(|e| e.to_string())?;
@@ -127,6 +127,10 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
     }
     Ok(text)
 }
+fn is_builtin_origin(origin: &str) -> bool {
+    // "incluido" is the legacy origin stored in existing run metadata.
+    origin == "builtin" || origin == "incluido"
+}
 fn reference_preview(
     dir: &RunDir,
     cfg: &RunConfig,
@@ -145,22 +149,20 @@ fn reference_preview(
     let mut text = String::new();
     if let Some(original) = original {
         registry = registry.preview_snapshots(original.path().into());
-        text.push_str(
-            "Reanudación: los tipos ya usados conservan la copia guardada en la ejecución.\n",
-        );
+        text.push_str("Resume: previously used agent types keep their saved run snapshots.\n");
     }
     text.push_str(&child_preview(root, cfg, &refs, original)?);
     for name in refs.agent_types {
         match registry.resolve(&name) {
             Ok(def) => {
-                writeln!(text, "Tipos: {} ({})", def.name, def.source)
+                writeln!(text, "Agent types: {} ({})", def.name, def.source)
                     .map_err(|e| e.to_string())?;
-                if def.source != "incluido"
+                if !is_builtin_origin(&def.source)
                     && crate::embedded::AGENT_TYPES
                         .iter()
                         .any(|(builtin, _)| builtin.eq_ignore_ascii_case(&name))
                 {
-                    writeln!(text,"WARNING: {} reemplaza al incluido; origen real: {}; sandbox del tipo: {:?}",def.name,def.source,def.sandbox).map_err(|e|e.to_string())?;
+                    writeln!(text,"WARNING: {} overrides the builtin type; actual origin: {}; type sandbox: {:?}",def.name,def.source,def.sandbox).map_err(|e|e.to_string())?;
                 }
             }
             Err(error) => {
@@ -169,7 +171,7 @@ fn reference_preview(
         }
     }
     if refs.dynamic {
-        text.push_str("WARNING: referencias dinámicas; se resuelven en ejecución, siempre bajo el techo de sandbox\n");
+        text.push_str("WARNING: dynamic references are resolved at runtime, always within the sandbox ceiling.\n");
     }
     Ok(text)
 }
@@ -186,7 +188,7 @@ fn child_preview(
     }
     let mut text = String::new();
     if !refs.workflows.is_empty() || !refs.workflow_paths.is_empty() || refs.dynamic {
-        text.push_str("Este script puede lanzar otros workflows, siempre bajo el techo de sandbox aprobado. Al reanudar usa sus copias guardadas.\n");
+        text.push_str("This script may launch child workflows within the approved sandbox ceiling. Resume uses their saved snapshots.\n");
     }
     let references = refs
         .workflows
@@ -199,13 +201,13 @@ fn child_preview(
             Ok(child) => {
                 writeln!(
                     text,
-                    "Hijos: {} ({}; sandbox {:?})",
+                    "Children: {} ({}; sandbox {:?})",
                     child.parsed.meta.name, child.source, child.parsed.meta.sandbox
                 )
                 .map_err(|e| e.to_string())?;
             }
             Err(error) => {
-                writeln!(text, "WARNING: hijo {reference:?}: {error}")
+                writeln!(text, "WARNING: child {reference:?}: {error}")
                     .map_err(|e| e.to_string())?;
             }
         }

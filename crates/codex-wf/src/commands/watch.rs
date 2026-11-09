@@ -123,7 +123,8 @@ impl WatchState {
                     "stopped" => Some(RunStatus::Stopped),
                     "interrupted" => Some(RunStatus::Interrupted),
                     "failed" => Some(RunStatus::Failed {
-                        message: "El runner informó un fallo; falta el evento final.".into(),
+                        message: "The runner reported a failure; the final event is missing."
+                            .into(),
                     }),
                     _ => None,
                 };
@@ -169,8 +170,8 @@ impl WatchState {
                 .map_err(|e| e.to_string())
         });
         self.app.notice = Some(match result {
-            Ok(path) => format!("Workflow guardado: {}", path.display()),
-            Err(error) => format!("No se pudo guardar: {error}"),
+            Ok(path) => format!("Workflow saved: {}", path.display()),
+            Err(error) => format!("Could not save workflow: {error}"),
         });
     }
     /// File-backed elapsed time, or unknown when the filesystem has no birth time.

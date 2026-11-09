@@ -105,9 +105,12 @@ imports ni temporizadores; el backend hace las operaciones bajo el sandbox aprob
 Read-only es el techo por defecto; las escrituras requieren autorización y pueden
 aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos.
 
-La sesión queda libre mientras corre. Si falla el panel, se devuelve comando
-manual. Solicita workflow_result para el informe: incluye fallos, límites, uso y
-worktrees conservados; por encima de 64 KiB usa resultPath durable. Esta versión
+Si falla el panel, se devuelve un comando manual. En Codex directo la skill
+recibe el resultado en el turno mediante workflow_wait (45s por llamada, hasta
+20 esperas); una espera agotada no detiene el runner. Avisos a una sesión
+inactiva requieren codex-wf session. workflow_result también permite consultar
+el informe: incluye fallos, límites, uso y worktrees conservados; por encima de
+64 KiB usa resultPath durable. Esta versión
 entrega avisos automáticos si se usa codex-wf session. En Codex directo,
 `workflow_start` devuelve `notification.automatic: false` y `workflow_wait`
 recibe la terminación en el turno actual:45 segundos por llamada, máximo50.

@@ -100,11 +100,11 @@ impl AgentFilter {
     #[must_use]
     pub const fn label(self) -> &'static str {
         match self {
-            Self::All => "todos",
-            Self::Running => "activos",
-            Self::Completed => "terminados",
-            Self::Failed => "fallidos",
-            Self::Stopped => "detenidos",
+            Self::All => "all",
+            Self::Running => "running",
+            Self::Completed => "completed",
+            Self::Failed => "failed",
+            Self::Stopped => "stopped",
         }
     }
 }
@@ -180,7 +180,7 @@ impl RenderState<'_> {
             && model.terminal.is_none()
             && !self.alive.get(index).copied().unwrap_or(false)
         {
-            ("✗ interrumpido", Color::Red)
+            ("✗ interrupted", Color::Red)
         } else {
             theme::run_tag(model)
         }
@@ -224,23 +224,27 @@ pub(crate) fn list(
 fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
     let (tag, color) = state.tag(state.run, model);
     let readonly = if state.read_only() {
-        " · solo lectura"
+        if model.terminal.is_some() {
+            " · archived"
+        } else {
+            " · no live runner"
+        }
     } else {
         ""
     };
     let usage = if model.agents.values().all(|agent| agent.usage_known) {
         format!("{} tokens", model.tokens())
     } else {
-        format!("{} tokens conocidos + ?", model.tokens())
+        format!("{} known tokens + ?", model.tokens())
     };
     let elapsed = state.elapsed.map_or_else(
-        || "tiempo ?".into(),
+        || "time ?".into(),
         |d| format!("{:02}:{:02}", d.as_secs() / 60, d.as_secs() % 60),
     );
-    let warnings = match model.limits.len() {
+    let warnings = match model.limits.len() + model.result_limits().len() {
         0 => String::new(),
-        1 => " · ! 1 aviso".into(),
-        n => format!(" · ! {n} avisos"),
+        1 => " · ! 1 warning".into(),
+        n => format!(" · ! {n} warnings"),
     };
     vec![
         Line::styled(
@@ -252,32 +256,32 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
 }
 fn footer(state: &RenderState<'_>, view: &View, width: u16) -> String {
     if state.dialog == Dialog::SaveWorkflow {
-        return "Guardar: 1 proyecto · 2 personal · Esc cancelar".into();
+        return "Save: 1 project · 2 personal · Esc cancel".into();
     }
     if state.dialog == Dialog::ConfirmStop {
         if width < 60 {
-            return "¿Parar? y/n · q salir".into();
+            return "Stop? y/n · q quit".into();
         }
         let name = state
             .models
             .iter()
             .find(|m| Some(m.run_id.as_str()) == state.confirm_target)
-            .map_or("esta ejecución", |m| m.name.as_str());
+            .map_or("this run", |m| m.name.as_str());
         let name = theme::line(name).chars().take(30).collect::<String>();
-        return format!("¿Parar {name}?\ny confirma · n/Esc cancela · q cerrar panel");
+        return format!("Stop {name}?\ny confirm · n/Esc cancel · q close panel");
     }
     if let Some(notice) = state.notice {
         return theme::line(notice);
     }
     if width < 60 {
-        return "↑↓ q salir ↵ entrar".into();
+        return "↑↓ move  q quit  ↵ open".into();
     }
     let first = if matches!(view, View::Detail { .. }) {
-        "j/k desplazar  Enter expandir  Esc atrás  f filtro"
+        "j/k scroll  Enter expand  Esc back  f filter"
     } else {
-        "↑↓ mover  Enter/→ entrar  Esc/← atrás  f filtro"
+        "↑↓ move  Enter/→ open  Esc/← back  f filter"
     };
-    format!("{first}\np pausa  x parar  r reiniciar  s guardar  q cerrar panel")
+    format!("{first}\np pause  x stop  r restart  s save  q close panel")
 }
 pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {
     let area = frame.area();
@@ -304,13 +308,17 @@ pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {
     if let Some(model) = state.models.get(state.run) {
         let heading = if matches!(effective, View::Runs) {
             vec![
-                Line::raw(format!("Ejecuciones ({})", state.models.len())),
+                Line::raw(format!("Runs ({})", state.models.len())),
                 Line::raw(if state.run_indices().is_empty() {
-                    "Sin coincidencias"
+                    "No matches"
                 } else if state.read_only() {
-                    "Seleccionada: solo lectura"
+                    if model.terminal.is_some() {
+                        "Selected: archived"
+                    } else {
+                        "Selected: no live runner"
+                    }
                 } else {
-                    "Seleccionada: controles activos"
+                    "Selected: controls active"
                 }),
             ]
         } else {
@@ -324,10 +332,7 @@ pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {
             View::Detail { agent } => detail::render(frame, layout[1], state, model, agent),
         }
     } else {
-        frame.render_widget(
-            Paragraph::new("No hay ejecuciones. Esperando eventos…"),
-            layout[1],
-        );
+        frame.render_widget(Paragraph::new("No runs. Waiting for events…"), layout[1]);
     }
     frame.render_widget(
         Paragraph::new(footer(state, effective, area.width)).wrap(Wrap { trim: false }),

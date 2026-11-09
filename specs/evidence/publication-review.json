@@ -1,0 +1,188 @@
+{
+  "sourceBeforeChanges": "d8807d7ba8d18f84791101723a4eca9f424c1d9b",
+  "review": {
+    "runId": "run-1794173825598-155757fe64bd4db699f810e83a6e8c67",
+    "engineStatus": {
+      "type": "completed"
+    },
+    "resultStatus": "incomplete",
+    "agents": [
+      {
+        "label": "scope",
+        "model": "gpt-6-luna",
+        "effort": "low",
+        "sandbox": "read-only"
+      },
+      {
+        "label": "review correctness round 1",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "read-only"
+      },
+      {
+        "label": "review security round 1",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "read-only"
+      },
+      {
+        "label": "review tests round 1",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "read-only"
+      }
+    ],
+    "resultSha256": "b7669fdc8d6f912a7e8e78164aad08bb6a4ee088f1ca3e758fb766a8afe5c143",
+    "coverage": {
+      "agents": 13,
+      "failedAgents": 9,
+      "limits": [
+        "Less than 10% of budget remains; no new review round or verification starts."
+      ],
+      "rounds": 1,
+      "stoppedBy": "budget"
+    },
+    "limits": []
+  },
+  "englishImplementation": {
+    "runId": "run-1794174980710-b2b398b6097d45699a4d28e52fc25ca9",
+    "engineStatus": {
+      "type": "completed"
+    },
+    "resultStatus": "incomplete",
+    "agents": [
+      {
+        "label": "ui",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "workspace-write"
+      },
+      {
+        "label": "cli",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "workspace-write"
+      },
+      {
+        "label": "docs",
+        "model": "gpt-6-luna",
+        "effort": "high",
+        "sandbox": "workspace-write"
+      }
+    ],
+    "resultSha256": "b064ca9bc664bca7a76858b5b6b67e5b0527e4594ecc014bbb4faf718ca7845e",
+    "coverage": null,
+    "limits": [
+      "Budget prevented dependent critic; parent must inspect integration."
+    ]
+  },
+  "tokenCheck": {
+    "agents": [
+      {
+        "agent": "agent-1",
+        "nativeUsage": [
+          {
+            "input_tokens": 816678,
+            "cached_input_tokens": 750976,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 8649,
+            "reasoning_output_tokens": 2062
+          }
+        ],
+        "normalizedUsage": [
+          {
+            "type": "tokens",
+            "input": 816678,
+            "output": 8649
+          }
+        ]
+      },
+      {
+        "agent": "agent-2",
+        "nativeUsage": [
+          {
+            "input_tokens": 815747,
+            "cached_input_tokens": 745216,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 9483,
+            "reasoning_output_tokens": 3783
+          }
+        ],
+        "normalizedUsage": [
+          {
+            "type": "tokens",
+            "input": 815747,
+            "output": 9483
+          }
+        ]
+      },
+      {
+        "agent": "agent-3",
+        "nativeUsage": [
+          {
+            "input_tokens": 1138766,
+            "cached_input_tokens": 1073280,
+            "cache_write_input_tokens": 0,
+            "output_tokens": 12867,
+            "reasoning_output_tokens": 2155
+          }
+        ],
+        "normalizedUsage": [
+          {
+            "type": "tokens",
+            "input": 1138766,
+            "output": 12867
+          }
+        ]
+      }
+    ],
+    "nativeInput": 2771191,
+    "nativeOutput": 30999
+  },
+  "ci": {
+    "windows": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 353,
+      "logSha256": "b2b127cda5ad08e8bf49112a1fa55e2c288a9929f2aa59372980f23438280213",
+      "temporaryCodexHome": true,
+      "modelRuns": 0
+    },
+    "linux": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 357,
+      "logSha256": "51d5dc74b68bcb0d69dbb1e1307de1d3f18bc4f5289dae1a05c2e717deaa7744",
+      "temporaryCodexHome": true,
+      "modelRuns": 0
+    }
+  },
+  "secretScanner": {
+    "version": "gitleaks 8.30.1",
+    "windowsArchiveSha256": "d29144deff3a68aa93ced33dddf84b7fdc26070add4aa0f4513094c8332afc4e",
+    "linuxArchiveSha256": "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb",
+    "initialFindingsPerScan": 9,
+    "classification": "Exact fixture AgentKey SHA256 identifiers, not credentials",
+    "exceptions": "Exact value AND original fixture path, generic-api-key only",
+    "regressions": 3,
+    "finalUnjustifiedFindings": 0,
+    "scope": [
+      "reachable history --all --full-history",
+      "tracked and non-ignored untracked working tree"
+    ]
+  },
+  "hookProbe": {
+    "command": "git worktree add --detach <temporary-tree> HEAD",
+    "postCheckoutHookExecuted": true,
+    "codexLaunched": false,
+    "scope": "Git command used by Worktree::create, not an end-to-end sandbox exploit",
+    "realRepoOrGitConfigChanged": false
+  },
+  "productionVerdict": "NO GO: open findings and native acceptance. No package or deployment claimed.",
+  "tokenBudgetDefault": "Disabled. CLI/MCP regression passed; assistant instructions require an explicit user token limit.",
+  "nextUserRequestedWork": [
+    "Three native Luna review workflows without token budgets; parent fixes verified bugs",
+    "Direct workflow start as the sole behavior, no second human confirmation"
+  ],
+  "installedBinaryUpdated": false
+}

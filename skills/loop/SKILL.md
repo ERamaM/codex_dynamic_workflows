@@ -20,9 +20,10 @@ smaller `max_wakes` when possible. Busy sessions retain one pending wake, withou
 a backlog. SelfPaced starts in 60 s and uses a 3600 s fallback after each wake.
 
 Call `loop_prepare`; present the exact prompt, calendar, expiry and limit. Call
-`loop_start` with the unchanged token and preview for the trusted approval form.
-Refusal starts nothing. Report the job id and stop command. Do not create a new
-job to evade a refusal, expiry or wake limit.
+`loop_start` with the unchanged token and preview for the trusted MCP approval
+form; tool arguments do not approve. If approval is refused, expires, or fails,
+do not prepare or start again without a new user request. Report the job id and
+stop command. Do not create a new job to evade a refusal, expiry, or wake limit.
 
 On a SelfPaced wake, work only within the previously approved scope, then call
 `schedule_wakeup` with that job id and a justified delay (clamped to 60..3600 s).

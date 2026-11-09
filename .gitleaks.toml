@@ -1,0 +1,31 @@
+title = "codex-wf publication checks"
+
+[extend]
+useDefault = true
+
+# AgentKey content hashes produced by crates/wf-core/src/key.rs, not credentials.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+description = "Exact historical fixture AgentKey values at their original path"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(?:^|/)crates/codex-wf/tests/fixtures/m7-linux-hardkill/events\.jsonl$''']
+regexes = ['''^(?:20183f6a93bc421160b111bf50173c43b26f298d236970d12f72be8b4cd1063a|af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f)$''']
+
+# AgentKey content hashes produced by crates/wf-core/src/key.rs, not credentials.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+description = "Exact historical fixture AgentKey values at their original path"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(?:^|/)crates/codex-wf/tests/fixtures/m7-linux-hardkill/journal\.jsonl$''']
+regexes = ['''^(?:20183f6a93bc421160b111bf50173c43b26f298d236970d12f72be8b4cd1063a|af202eeb9d096a8483a541c13a6d466d55052da2737eb4c848ead115a1b9aa7f)$''']
+
+# AgentKey content hashes produced by crates/wf-core/src/key.rs, not credentials.
+[[allowlists]]
+targetRules = ["generic-api-key"]
+description = "Exact historical fixture AgentKey values at their original path"
+condition = "AND"
+regexTarget = "secret"
+paths = ['''(?:^|/)crates/wf-tui/tests/fixtures/legacy-real-events\.jsonl$''']
+regexes = ['''^(?:4c90c03fd551f3bcf151be0d87d4c749e05c04dfaa0e0f7d8eb266d1b899acd0|ab482739ef243d580b163e74f3099617fcabaa387913ae4d12f483dbfda6f706)$''']

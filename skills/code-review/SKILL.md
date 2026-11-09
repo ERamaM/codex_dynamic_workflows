@@ -1,33 +1,41 @@
 ---
 name: code-review
-description: Ejecuta el workflow codex-wf de revisión de código cuando el usuario invoca explícitamente esta skill.
+description: Run the codex-wf code review workflow when the user explicitly invokes this skill.
 ---
 
-# Revisión de código
+# Code review
 
-Prepara `workflow_prepare` con `name: "code-review"`, el `cwd` absoluto y
-`args` como objeto JSON. Usa `level: "medium"` si no se indica otro nivel;
-admite `low`, `medium`, `high`, `xhigh` y `max`. `target` puede ser revisión,
-rango o ruta. Si se omite, revisa cambios frente a HEAD, incluidos archivos
-sin seguir. `ultra` usa la nube de Anthropic; lo más cercano aquí es `max`.
-Este workflow no admite números de PR, publicar comentarios ni aplicar fixes.
+Call `workflow_prepare` with `name: "code-review"`, the absolute `cwd`, and
+`args` as a JSON object. Use `level: "medium"` unless another level is
+specified; supported levels are `low`, `medium`, `high`, `xhigh`, and `max`.
+`target` may be a revision, range, or path. If omitted, review changes against
+HEAD, including untracked files. `ultra` uses Anthropic's cloud; `max` is the
+closest supported level here. This workflow does not support PR numbers,
+publishing comments, or applying fixes.
 
-Lee la vista previa antes de arrancar. Si el origen es distinto de `incluido`
-o el sandbox distinto de `read-only`, avisa expresamente al usuario de ese
-origen y sus permisos antes de pedir aprobación: un workflow del proyecto o
-personal puede sustituir al incluido. Envía el token y la vista previa exacta
-a `workflow_start`, conservando su aprobación habitual. No sustituyas esa
-aprobación por comandos autoaprobados ni cambies argumentos silenciosamente.
-Si se rechaza o caduca, no vuelvas a arrancarlo sin una nueva petición.
+Token budgets are disabled by default. Omit the preparation `budget` field
+unless the user explicitly requests a token limit; do not block reviewers or
+verification with a limit chosen by the assistant.
 
-Comunica el runId, panel o alternativa manual. Si `workflow_start` devuelve
-`notification.automatic: false`, recibe el resultado con `workflow_wait`
-(45 segundos por llamada, hasta20 esperas; parar ante pausa/prepared o petición
-del usuario), en vez de pedir que el usuario vuelva a preguntar. No promete
-avisos en reposo: requieren sesión alojada. Una espera agotada no para el run.
-Redacta el resultado desde ese sobre o desde `workflow_result`.
-Incluye siempre `coverage`: intentos de agentes, fallidos o impedidos,
-rondas, motivo de parada y límites. Distingue `clean`, `findings`,
-`nothing-to-review` e `incomplete`. Un fallo o un límite no significa ausencia
-de defectos. Conserva las etiquetas `UNVERIFIED`, `PLAUSIBLE` y `CONFIRMED`:
-un solo verificador nunca confirma un hallazgo. No vuelques trazas completas.
+Read the preview before starting. Preview origins are `builtin`, `project`, and
+`personal`; `incluido` is accepted for legacy compatibility. If the origin is
+neither `builtin` nor legacy `incluido`, or the sandbox is not `read-only`,
+explicitly tell the user the origin and permissions before
+requesting approval: a project or personal workflow can override the bundled
+one. Send the exact token and preview to `workflow_start`, preserving its normal
+approval. Do not replace approval with auto-approved commands or silently
+change arguments. If approval is refused, expires, or fails, do not start again
+without a new user request.
+
+Report the runId, dashboard status, or manual alternative. If
+`workflow_start` returns `notification.automatic: false`, receive the result
+using `workflow_wait` (45 seconds per call, up to 20 waits; stop if paused,
+prepared, or the user asks), rather than asking the user to follow up. Do not
+promise idle notifications; they require a hosted session. A timed-out wait does
+not stop the run. Report from that envelope or `workflow_result`.
+
+Always include `coverage`: agent attempts, failed or prevented checks, rounds,
+stop reason, and limits. Distinguish `clean`, `findings`, `nothing-to-review`,
+and `incomplete`. A failure or limit does not mean there are no defects. Preserve
+the labels `UNVERIFIED`, `PLAUSIBLE`, and `CONFIRMED`: one verifier can never
+confirm a finding. Do not dump complete traces.

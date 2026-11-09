@@ -15,7 +15,7 @@ pub(crate) fn tool_line(name: &str, status: ToolStatus, detail: Option<&ToolDeta
     let mut text = format!("{symbol} {}", line(name));
     if let Some(detail) = detail {
         if let Some(code) = detail.exit_code {
-            let _ = write!(text, " (salida {code})");
+            let _ = write!(text, " (exit {code})");
         }
         if !detail.files.is_empty() {
             text.push_str(": ");
@@ -33,7 +33,7 @@ pub(crate) fn tool_line(name: &str, status: ToolStatus, detail: Option<&ToolDeta
             }
         }
         if detail.truncated {
-            text.push_str(" [truncado]");
+            text.push_str(" [truncated]");
         }
     }
     text
@@ -47,14 +47,14 @@ pub(crate) fn activity_text(event: &AgentEvent) -> String {
             truncated,
         } => {
             let label = match kind {
-                ActivityKind::Message => "Mensaje",
-                ActivityKind::Reasoning => "Razonamiento",
+                ActivityKind::Message => "Message",
+                ActivityKind::Reasoning => "Reasoning",
                 ActivityKind::Plan => "Plan",
             };
             format!(
                 "{label}: {}{}",
                 safe(text),
-                if *truncated { " [truncado]" } else { "" }
+                if *truncated { " [truncated]" } else { "" }
             )
         }
         AgentEvent::ToolCall {
@@ -97,7 +97,7 @@ pub(crate) fn agent_lines(
         let preview = agent
             .activity
             .back()
-            .map_or_else(|| "Sin actividad registrada".into(), activity_text);
+            .map_or_else(|| "No activity recorded".into(), activity_text);
         lines.push(Line::raw(clipped(&line(&preview), width)));
     }
     lines
@@ -128,23 +128,26 @@ pub(crate) fn line(text: &str) -> String {
 }
 pub(crate) fn agent_tag(agent: &AgentModel) -> (&'static str, Color) {
     match agent.state {
-        AgentState::Queued => ("○ pendiente", Color::DarkGray),
-        AgentState::Running => ("● en curso", Color::Cyan),
-        AgentState::Completed if agent.reused => ("✓ reutilizado", Color::Green),
-        AgentState::Completed => ("✓ terminado", Color::Green),
-        AgentState::Failed => ("✗ fallido", Color::Red),
-        AgentState::Stopped => ("○ detenido", Color::Yellow),
+        AgentState::Queued => ("○ queued", Color::DarkGray),
+        AgentState::Running => ("● running", Color::Cyan),
+        AgentState::Completed if agent.reused => ("✓ reused", Color::Green),
+        AgentState::Completed => ("✓ completed", Color::Green),
+        AgentState::Failed => ("✗ failed", Color::Red),
+        AgentState::Stopped => ("○ stopped", Color::Yellow),
     }
 }
 pub(crate) fn run_tag(model: &RunModel) -> (&'static str, Color) {
     match &model.terminal {
-        Some(RunStatus::Completed) => ("✓ terminado", Color::Green),
-        Some(RunStatus::Failed { .. }) => ("✗ fallido", Color::Red),
-        Some(RunStatus::Stopped) => ("○ detenido", Color::Yellow),
-        Some(RunStatus::Interrupted) => ("✗ interrumpido", Color::Red),
-        None if !model.started => ("○ esperando eventos", Color::DarkGray),
-        None if model.paused => ("○ pausado", Color::Yellow),
-        None => ("● en curso", Color::Cyan),
+        Some(RunStatus::Completed) if model.result_incomplete() => {
+            ("! incomplete result", Color::Yellow)
+        }
+        Some(RunStatus::Completed) => ("✓ script finished", Color::Green),
+        Some(RunStatus::Failed { .. }) => ("✗ failed", Color::Red),
+        Some(RunStatus::Stopped) => ("○ stopped", Color::Yellow),
+        Some(RunStatus::Interrupted) => ("✗ interrupted", Color::Red),
+        None if !model.started => ("○ waiting for events", Color::DarkGray),
+        None if model.paused => ("○ paused", Color::Yellow),
+        None => ("● running", Color::Cyan),
     }
 }
 pub(crate) fn tokens(agent: &AgentModel) -> String {
@@ -157,9 +160,9 @@ pub(crate) fn tokens(agent: &AgentModel) -> String {
 pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> {
     let (tag, color) = agent_tag(agent);
     let tools = if agent.tools.len() == 1 {
-        "herramienta"
+        "tool"
     } else {
-        "herramientas"
+        "tools"
     };
     Line::from(vec![
         Span::styled(tag, style(color, monochrome)),
@@ -174,11 +177,11 @@ pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> 
 }
 fn model_label(agent: &AgentModel) -> String {
     match (&agent.spec.model, &agent.spec.effort) {
-        (None, None) => "por defecto".into(),
+        (None, None) => "default".into(),
         (model, effort) => format!(
             "{}/{}",
-            model.as_deref().unwrap_or("por defecto"),
-            effort.as_deref().unwrap_or("por defecto")
+            model.as_deref().unwrap_or("default"),
+            effort.as_deref().unwrap_or("default")
         ),
     }
 }

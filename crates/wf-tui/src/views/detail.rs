@@ -13,7 +13,7 @@ fn preview(text: &str, expanded: bool) -> String {
         text
     } else {
         format!(
-            "{}… [Enter para expandir]",
+            "{}… [Press Enter to expand]",
             text.chars().take(320).collect::<String>()
         )
     }
@@ -21,29 +21,29 @@ fn preview(text: &str, expanded: bool) -> String {
 fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'static>> {
     let mut lines = vec![
         theme::agent_line(agent, monochrome),
-        Line::raw(format!("Intento {}", agent.attempt)),
+        Line::raw(format!("Attempt {}", agent.attempt)),
         Line::raw(theme::line(&agent.spec.model.as_ref().map_or_else(
             || {
                 inherited(
-                    "Modelo",
+                    "Model",
                     agent.defaults.as_ref().and_then(|d| d.model.as_deref()),
                 )
             },
             |model| {
                 format!(
-                    "Modelo pedido: {model} · esfuerzo {}",
-                    agent.spec.effort.as_deref().unwrap_or("por defecto")
+                    "Requested model: {model} · effort {}",
+                    agent.spec.effort.as_deref().unwrap_or("default")
                 )
             },
         ))),
         Line::raw(theme::line(&agent.spec.effort.as_ref().map_or_else(
             || {
                 inherited(
-                    "Esfuerzo",
+                    "Effort",
                     agent.defaults.as_ref().and_then(|d| d.effort.as_deref()),
                 )
             },
-            |effort| format!("Esfuerzo pedido: {effort}"),
+            |effort| format!("Requested effort: {effort}"),
         ))),
         Line::raw(""),
         Line::raw("Prompt"),
@@ -55,11 +55,11 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     );
     if let Some(role) = &agent.spec.resolved_type {
         lines.push(Line::raw(theme::line(&format!(
-            "Tipo: {} · origen: {}",
+            "Type: {} · origin: {}",
             role.name, role.source
         ))));
         if expanded && !role.instructions.is_empty() {
-            lines.push(Line::raw("Instrucciones del tipo"));
+            lines.push(Line::raw("Type instructions"));
             lines.extend(
                 theme::safe(&role.instructions)
                     .lines()
@@ -69,18 +69,18 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     }
     lines.extend(activity_lines(agent, expanded));
     lines.extend(tool_lines(agent, expanded));
-    lines.push(Line::raw("Resultado"));
+    lines.push(Line::raw("Result"));
     let result = match &agent.outcome {
         Some(AgentOutcome::Completed { text, value, .. }) => value.as_ref().map_or_else(
             || text.clone(),
             |value| {
                 serde_json::to_string_pretty(value)
-                    .unwrap_or_else(|error| format!("Error de formato: {error}"))
+                    .unwrap_or_else(|error| format!("Formatting error: {error}"))
             },
         ),
         Some(AgentOutcome::Failed { reason, .. }) => format!("Error: {reason}"),
-        Some(AgentOutcome::Stopped) => "Agente detenido".into(),
-        None => "Esperando resultado…".into(),
+        Some(AgentOutcome::Stopped) => "Agent stopped".into(),
+        None => "Waiting for result…".into(),
     };
     lines.extend(
         preview(&result, expanded)
@@ -93,7 +93,7 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     }) = &agent.outcome
     {
         lines.push(Line::raw(theme::line(&format!(
-            "Worktree: {} · rama {} · cambios {}",
+            "Worktree: {} · branch {} · changes {}",
             tree.path.display(),
             tree.branch,
             tree.changed
@@ -108,9 +108,9 @@ fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
     let mut lines = vec![];
     let count = agent.tools.len();
     lines.push(Line::raw(if count <= 10 {
-        format!("Herramientas ({count})")
+        format!("Tools ({count})")
     } else {
-        format!("Herramientas (últimas 10 de {count})")
+        format!("Tools (latest 10 of {count})")
     }));
     for call in agent.tools.iter().rev().take(10).rev() {
         lines.push(Line::raw(theme::tool_line(
@@ -124,7 +124,7 @@ fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
                 .as_ref()
                 .and_then(|detail| detail.output_tail.as_deref())
         {
-            lines.push(Line::raw("Salida (cola):"));
+            lines.push(Line::raw("Output tail:"));
             lines.extend(theme::safe(output).lines().map(|s| Line::raw(s.to_owned())));
         }
     }
@@ -133,16 +133,16 @@ fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
 fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
     let mut lines = vec![];
     lines.push(Line::raw(format!(
-        "Actividad (últimas {} de {}; {} descartadas)",
+        "Activity (latest {} of {}; {} dropped)",
         agent.activity.len().min(20),
         agent.activity.len(),
         agent.activity_dropped
     )));
     if agent.activity.is_empty() {
         lines.push(Line::raw(if agent.reused {
-            "Reutilizado: sin actividad en esta ejecución"
+            "Reused: no activity in this run"
         } else {
-            "Sin actividad registrada"
+            "No activity recorded"
         }));
     }
     for entry in agent.activity.iter().rev().take(20).rev() {
@@ -153,7 +153,7 @@ fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
         );
     }
     lines.push(Line::raw(theme::line(&format!(
-        "Traza completa: agents/{}.jsonl",
+        "Full trace: agents/{}.jsonl",
         agent.id
     ))));
     lines
@@ -183,8 +183,8 @@ fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> 
 }
 fn inherited(label: &str, hint: Option<&str>) -> String {
     hint.map_or_else(
-        || format!("{label}: por defecto (no disponible)"),
-        |hint| format!("{label}: por defecto (configuración: {hint}, sin confirmar)"),
+        || format!("{label}: default (unavailable)"),
+        |hint| format!("{label}: default (configured: {hint}, unconfirmed)"),
     )
 }
 pub(super) fn max_scroll(agent: &AgentModel, expanded: bool, width: u16, height: u16) -> usize {
@@ -208,7 +208,7 @@ pub(super) fn render(
         return;
     }
     let Some(agent) = model.agents.get(id) else {
-        frame.render_widget(Paragraph::new("Agente no disponible"), area);
+        frame.render_widget(Paragraph::new("Agent unavailable"), area);
         return;
     };
     let block = Block::default()

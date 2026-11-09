@@ -23,9 +23,9 @@ fn prepare() -> (tempfile::TempDir, wf_store::RunDir, std::path::PathBuf) {
 fn preview_announces_child_workflows() {
     let (_temp, dir, _child) = prepare();
     let preview = commands::preview(&dir, false).unwrap();
-    assert!(preview.contains("Hijos: child"));
+    assert!(preview.contains("Children: child"));
     assert!(preview.contains("ReadOnly"));
-    assert!(preview.contains("puede lanzar otros workflows"));
+    assert!(preview.contains("may launch child workflows"));
     assert!(!dir.path().join("workflows").exists());
 }
 

@@ -57,7 +57,7 @@ impl AgentTypes {
             .unwrap_or(&cwd);
         for ancestor in cwd.ancestors() {
             if let Some(path) = candidate(&ancestor.join(".codex-wf/agents"), name)? {
-                return Ok((read(&path)?, format!("proyecto: {}", path.display())));
+                return Ok((read(&path)?, format!("project: {}", path.display())));
             }
             if ancestor == boundary {
                 break;
@@ -69,7 +69,7 @@ impl AgentTypes {
         self.builtins
             .iter()
             .find(|(key, _)| key.to_lowercase() == name)
-            .map(|(_, text)| ((*text).into(), "incluido".into()))
+            .map(|(_, text)| ((*text).into(), "builtin".into()))
             .ok_or_else(|| format!("unknown agent type: {name}"))
     }
     fn load(&self, name: &str) -> Result<AgentTypeDef, String> {

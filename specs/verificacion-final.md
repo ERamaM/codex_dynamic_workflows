@@ -1,5 +1,94 @@
 # Verificación final
 
+## Revisión de bugs y preparación de publicación (2026-11-08)
+
+**NO GO para producción.** Informe trazable en [docs/publicacion.md](../docs/publicacion.md).
+Se completan README, política de seguridad y protección contra publicación
+accidental de credenciales; no se hace push ni se añade remoto.
+
+Workflow code-review incluido, high/read-only, run
+run-1794173825598-155757fe64bd4db699f810e83a6e8c67, fuente d8807d7.
+El rango árbol vacío..HEAD incluye la aplicación versionada. Eventos verifican
+gpt-6-luna: alcance low y tres revisores high. Panel abierto según MCP, resultado
+recibido en este turno por workflow_wait. Motor completed, revisión incomplete:
+13 intentos lógicos,4 agentes completados,0 fallidos en ejecución y9 verificaciones
+impedidas por presupuesto;1 ronda, stoppedBy=budget. Uso completo3.837.227 tokens
+frente a presupuesto blando600.000. Sin worktrees. No se relanza ni se afirma
+cobertura exhaustiva por función.
+
+Tres hallazgos UNVERIFIED en el resultado original: hooks Git fuera de sandbox,
+gasto de agentes interrumpidos al reanudar y cron */2. Reproducción Git inocua
+confirma ejecución de post-checkout al crear un worktree, sin Codex/E2E. El gasto
+al reanudar tiene respaldo estático y queda abierto. El escenario concreto cron
+se descarta al contrastarlo con las fuentes primarias Cronie/Vixie; el informe
+conserva la etiqueta original y separa ese contraste. No se aplican fixes.
+
+Gitleaks8.30.1 verificado por SHA256: pasada inicial sobre78 commits y archivos
+publicables detectó nueve coincidencias por cada escaneo, todas AgentKey SHA256
+en tres fixtures. Se contrastan con el generador de claves; no son credenciales.
+Excepciones por ruta+valor exactos, reglas por defecto conservadas. Tres regresiones
+(fixtures, clave nueva dentro de fixture, valor permitido fuera de ruta) fallan
+antes y pasan después. Escaneo posterior de historial/árbol da cero coincidencias
+no justificadas. scripts/check-secrets.py y CI Secrets hacen repetible el gate,
+con redacción100% y binario Linux fijado por hash. No se publican logs privados.
+
+Workflow dinámico posterior autorizado para idioma/publicación:
+run-1794174980710-b2b398b6097d45699a4d28e52fc25ca9. Tres escritores paralelos
+gpt-6-luna high (panel; CLI/ejemplos; docs/skills), todos completados sin fallo.
+Motor completed, resultado incomplete: presupuesto blando350000 impidió el crítico,
+sin reparaciones. Uso conocido2.802.190; ese flujo no se relanza. El parent
+contrasta los diffs y completa integración/checks directamente.
+
+README, mensajes de producto, fases code-review, ejemplos versionados y skills
+embebidas en inglés. Regresión RED de detalle del panel antes de traducir;
+después 24 tests de vistas pasan. Se conservan datos Unicode/históricos y se
+prueba compatibilidad con origen antiguo incluido. Las cuatro skills pasan
+quick_validate con PyYAML temporal, sin cambiar Python ni Codex global.
+
+Incidencia del panel aportada por el usuario: verde terminado confundía script
+con tarea, 0/0 no diferenciaba fases no visitadas y solo lectura describía la
+ausencia de runner. Dos regresiones RED->GREEN: result.status=incomplete visible
+con sus límites, fases not entered/no agents y estado archived. Ocho snapshots
+60/120 regenerados/revisados. El estado del motor y el sandbox no se cambian.
+Contador contrastado con trazas: un turn.completed y un evento tokens por agente,
+sin doble suma. Entrada2.771.191 incluye2.569.472 caché y201.719 no cacheada;
+salida30.999. Los totales brutos son presupuesto, no precio monetario.
+
+CI inicial Windows348 pasó tras escalación del lock cargo-deny; escaneo Linux
+y sus tres regresiones pasan. El primer CI de traducción Linux encontró una
+expectativa castellana en legacy_m7; se corrige el assert, conservando intacta
+la fixture histórica. El checkpoint final pasa cargo xtask ci en Windows353 y
+WSL357 tests, ambos exit0, con fmt/clippy/docs/deny y CODEX_HOME temporal.
+Recibo saneado: specs/evidence/publication-review.json. Cuatro skills válidas;
+escaneo final de historial y325 archivos publicables:0 coincidencias injustificadas,
+con las tres regresiones de excepciones estrechas pasando.
+
+El intento Windows anterior terminó1073807364 y el de Linux perdió su proceso
+antes del cierre; no se trataron como verdes. Se verificó ausencia de procesos
+antes de repetir el mismo snapshot; el marcador exit antiguo Linux se retira
+ahora al inicio para no confundirlo con una prueba nueva. Los gates anteriores
+de352/356 tests son históricos, separados del checkpoint final353/357.
+
+Petición posterior: presupuesto de tokens desactivado por defecto, salvo límite
+explícito del usuario. CLI y MCP ya guardaban None; una nueva regresión verifica
+parseo, config persistida y preview unlimited. Se actualizan las instrucciones
+y el ejemplo principal para no inventar techos. La opción explícita se conserva.
+
+Trabajo siguiente autorizado: tres workflows de revisión Luna sin presupuesto,
+orquestados mediante agentes nativos porque el plugin cargado exige intervención;
+el parent contrasta y corrige los bugs con TDD. Artefactos en .test-homes/bug-audits.
+También se pide arranque directo como única forma de workflow, sin modo alternativo
+ni segunda confirmación; esa modificación aún no se declara implementada aquí.
+La limpieza periódica conserva targets usados por los fixes pendientes y retira
+solo copias redundantes cerradas; recibos locales de checkpoint/cierre.
+
+Pendientes de producción: resolver los dos riesgos abiertos, completar revisión
+impedida y gates nativos D2/D8/P1/P2; licencia/contacto privado para una publicación
+pública, destino/visibilidad y paquete ligado al commit final. El ZIP previo no
+incorpora la última mejora de instrucciones. No se reescribe historial ni se
+simulan gates. Los tipos de agente temporales solo fijaron Luna para este run
+y fueron retirados; la configuración real de Codex no se modifica.
+
 ## Preparación de workflows (2026-11-08)
 
 El usuario señaló una preparación insuficiente y la sustitución de una

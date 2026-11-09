@@ -75,11 +75,11 @@ impl SavedWorkflow {
     #[must_use]
     pub fn origin(&self) -> String {
         match self.scope {
-            Scope::Builtin => "incluido".into(),
+            Scope::Builtin => "builtin".into(),
             Scope::Project | Scope::Personal => format!(
                 "{}: {}",
                 if self.scope == Scope::Project {
-                    "proyecto"
+                    "project"
                 } else {
                     "personal"
                 },
