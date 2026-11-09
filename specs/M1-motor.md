@@ -212,3 +212,8 @@ usa explícitamente un Future boxed equivalente a async-trait para evitar el lin
 esa macro en Rust 1.99. `from_journal` devuelve Result para informar nothing to resume.
 JSON Schema usa 0.18.3 con drafts 2019/2020 y resolver sin I/O: las versiones recientes
 arrastraban MIT-0, fuera de deny.toml. No se relajó ninguna política.
+
+## Auditor?a posterior (2026-11-09)
+
+- [x] max_items inferior al techo4096 se aplica a parallel/pipeline antes de agentes;
+  regresi?n RED->GREEN y checks/workspace Windows pasan. CI final multiplataforma pendiente.

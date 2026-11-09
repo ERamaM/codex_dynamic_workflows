@@ -1,5 +1,13 @@
 # Verificación final
 
+## Correcciones de auditoría (2026-11-09)
+
+- Límite configurable: regresión RED (max_items=1 admitía dos agentes),
+  corregida para parallel y pipeline antes de ejecutar thunks. Se conserva el techo4096.
+  cargo xtask check y cargo test --workspace --locked pasan en Windows
+  (log .test-homes/bugs-list-worktree-tests.log; CODEX_HOME temporal, cero modelos).
+  CI y WSL de este checkpoint pendientes; no se heredan los verdes anteriores.
+
 ## Arranque directo solicitado (2026-11-09)
 
 Cambio explícito del usuario: no es un modo opcional. La petición de ejecutar

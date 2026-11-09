@@ -106,6 +106,42 @@ async fn pipeline_failed_stage_gives_null_and_skips_rest() {
 }
 
 #[tokio::test]
+async fn configured_list_limit_rejects_before_starting_agents() {
+    for body in [
+        "return await parallel([()=>agent('one'),()=>agent('two')]);",
+        "return await pipeline(['one','two'], value=>agent(value));",
+    ] {
+        let host = Arc::new(Host::default());
+        let script = parse_script(&format!(
+            "export const meta={{name:'limit',description:'Test'}}; {body}"
+        ))
+        .unwrap();
+        let out = run_workflow(
+            RunInput {
+                script,
+                args: Value::Null,
+                budget_total: None,
+                limits: Limits {
+                    max_items: 1,
+                    ..Limits::default()
+                },
+            },
+            host.clone(),
+        )
+        .await;
+        assert!(matches!(out.status, RunStatus::Failed { message } if message.contains("1 items")));
+        assert!(host.calls.lock().unwrap().is_empty());
+        assert!(
+            host.logs
+                .lock()
+                .unwrap()
+                .iter()
+                .any(|line| line.contains("1 items"))
+        );
+    }
+}
+
+#[tokio::test]
 async fn list_above_4096_is_an_explicit_error() {
     for body in [
         "return await parallel(Array(4097).fill(()=>1));",

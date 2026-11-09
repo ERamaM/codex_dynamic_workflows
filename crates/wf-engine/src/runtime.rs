@@ -158,6 +158,7 @@ pub(crate) async fn execute(
         globals.set("__wfLimit",Function::new(ctx.clone(),move|message:String|limit_host.limit(&message)).map_err(convert)?).map_err(convert)?;
         globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| host.log(&message)).map_err(convert)?).map_err(convert)?;
         globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
+        globals.set("__wfMaxItems", input.limits.max_items.min(4096)).map_err(convert)?;
         globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
         let encode=if depth==0 {"JSON.stringify(value===undefined?null:value)"} else {"JSON.stringify(value===undefined?null:value,(_key,v)=>{if(['function','symbol','bigint'].includes(typeof v)||(typeof v==='number'&&!Number.isFinite(v)))throw TypeError('child result must be JSON');return v;})"};
         let source = format!("(async()=>{{\n{}\nreturn await(async()=>{{\n{}\n}})();\n}})().then(value=>{encode})", include_str!("prelude.js"), input.script.body);

@@ -7,6 +7,8 @@ const __limit = globalThis.__wfLimit;
 const __child = globalThis.__wfChild;
 const args = JSON.parse(globalThis.__wfArgs);
 const __total = JSON.parse(globalThis.__wfBudget);
+const __maxItems = globalThis.__wfMaxItems;
+delete globalThis.__wfMaxItems;
 delete globalThis.__wfAgent;
 delete globalThis.__wfSpent;
 delete globalThis.__wfPhase;
@@ -37,9 +39,10 @@ const phase = title => __phase(String(title));
 const log = message => __log(String(message));
 const __listLimit = items => {
   if (!Array.isArray(items)) throw new TypeError('expected an array');
-  if (items.length > 4096) {
-    __limit('list exceeds 4096 items');
-    throw new RangeError('list exceeds 4096 items');
+  if (items.length > __maxItems) {
+    const message = `list exceeds ${__maxItems} items`;
+    __limit(message);
+    throw new RangeError(message);
   }
 };
 const parallel = async thunks => {
