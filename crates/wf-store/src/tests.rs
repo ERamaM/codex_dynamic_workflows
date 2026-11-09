@@ -162,6 +162,48 @@ fn durable_sink_records_outcomes_and_owns_lease() {
 }
 
 #[test]
+fn reopening_sink_recovers_a_journal_outcome_after_event_append_failure_once() {
+    use wf_core::{AgentOutcome, AgentSpec, EventSink, agent_key};
+    let temp = tempdir().unwrap();
+    let dir = RunDir::create(temp.path(), "write-ahead").unwrap();
+    let sink = crate::RunSink::acquire(dir.clone()).unwrap();
+    let spec = AgentSpec::new("review");
+    sink.emit(&RunEvent::AgentStarted {
+        id: "agent-1".into(),
+        key: agent_key(&spec, 0),
+        spec: Box::new(spec),
+        attempt: 1,
+        defaults: None,
+    })
+    .unwrap();
+    let saved = dir.path().join("saved-events.jsonl");
+    fs::rename(dir.events_path(), &saved).unwrap();
+    fs::create_dir(dir.events_path()).unwrap();
+    let finish = RunEvent::AgentFinished {
+        id: "agent-1".into(),
+        outcome: AgentOutcome::Completed {
+            text: "durable result".into(),
+            value: None,
+            worktree: None,
+        },
+    };
+    assert!(sink.emit(&finish).is_err());
+    drop(sink);
+    assert!(matches!(
+        crate::read_journal(dir.journal_path()).unwrap().last(),
+        Some(JournalEntry::AgentFinished { .. })
+    ));
+    fs::remove_dir(dir.events_path()).unwrap();
+    fs::rename(saved, dir.events_path()).unwrap();
+    for _ in 0..2 {
+        let _sink = crate::RunSink::acquire(dir.clone()).unwrap();
+        let events = read_events(&dir).unwrap();
+        assert_eq!(events.iter().filter(|event| **event == finish).count(), 1);
+        assert_eq!(events.len(), 2);
+    }
+}
+
+#[test]
 fn complete_corrupt_tail_is_not_mistaken_for_truncation() {
     let temp = tempdir().unwrap();
     let path = temp.path().join("journal.jsonl");

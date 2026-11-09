@@ -215,6 +215,10 @@ arrastraban MIT-0, fuera de deny.toml. No se relajó ninguna política.
 
 ## Auditoría posterior (2026-11-09)
 
+- [x] Recuperar finales write-ahead ausentes del log al reabrir RunSink;
+  inyección de fallo real de append, recuperación exactamente una vez y
+  checks/workspace Windows pasan. No se promete transacción entre dos archivos.
+
 - [x] Recuperar gasto conocido de agentes interrumpidos desde eventos, sin duplicar
   totales de finales del journal; regresión RED->GREEN, 12 pruebas de reuso y
   checks/workspace Windows pasan. Presupuestos siguen opcionales y desactivados por defecto.

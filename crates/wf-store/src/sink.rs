@@ -1,5 +1,5 @@
 //! Persist scheduler observations and logical agent outcomes under one run lease.
-use crate::{Journal, JournalEntry, RunDir, RunLock, StoreError, append_event};
+use crate::{Journal, JournalEntry, RunDir, RunLock, StoreError, append_event, read_events};
 use std::{collections::BTreeMap, sync::Mutex};
 use wf_core::{AgentEvent, EventSink, RunEvent};
 
@@ -23,8 +23,9 @@ impl RunSink {
     pub fn acquire(dir: RunDir) -> Result<Self, StoreError> {
         let lock = RunLock::acquire(&dir)?;
         let journal = Journal::open(dir.journal_path())?;
-        let seq = journal
-            .read_all()?
+        let entries = journal.read_all()?;
+        recover_outcomes(&dir, &entries)?;
+        let seq = entries
             .iter()
             .filter_map(|entry| match entry {
                 JournalEntry::AgentStarted { seq, .. }
@@ -94,6 +95,45 @@ impl RunSink {
         }
         append_event(&self.dir, event)
     }
+}
+
+// The fsynced journal is write-ahead: an event append can fail after its outcome
+// commits. Repair that missing observation under the exclusive lease, exactly once.
+fn recover_outcomes(dir: &RunDir, entries: &[JournalEntry]) -> Result<(), StoreError> {
+    let events = read_events(dir)?;
+    let outcomes: BTreeMap<_, _> = events
+        .iter()
+        .filter_map(|event| match event {
+            RunEvent::AgentFinished { id, outcome } | RunEvent::AgentReused { id, outcome, .. } => {
+                Some((id, outcome))
+            }
+            _ => None,
+        })
+        .collect();
+    for entry in entries {
+        if let JournalEntry::AgentFinished {
+            agent_id, outcome, ..
+        } = entry
+        {
+            match outcomes.get(agent_id) {
+                Some(recorded) if *recorded != outcome => {
+                    return Err(StoreError::Corrupt {
+                        line: 0,
+                        message: format!("journal/event outcome mismatch for {agent_id}"),
+                    });
+                }
+                Some(_) => {}
+                None => append_event(
+                    dir,
+                    &RunEvent::AgentFinished {
+                        id: agent_id.clone(),
+                        outcome: outcome.clone(),
+                    },
+                )?,
+            }
+        }
+    }
+    Ok(())
 }
 
 impl EventSink for RunSink {

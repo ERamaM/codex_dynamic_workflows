@@ -283,6 +283,11 @@ codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
 ### Semántica
 - Cada `agent()` tiene como clave un hash de su prompt y sus opciones normalizadas, más su número de aparición entre llamadas con el mismo hash.
 - El journal registra el inicio y el final de cada agente. Se escribe con `fsync` al terminar un agente y tolera una última línea truncada.
+- Journal y eventos no forman una transacción de dos archivos: el journal es
+  write-ahead. Si falla el append del evento, se informa el error. Al adquirir de
+  nuevo la lease de RunSink se recuperan los finales ausentes desde el journal,
+  una sola vez; resultados incompatibles fallan por corrupción. Hasta recuperar
+  la lease el log puede estar incompleto y no acredita el estado de los agentes.
 - Al reanudar, los finales del journal conservan su total de tokens; para inicios
   sin final se suma el uso conocido de events.jsonl, sin contar dos veces finales.
   Solo se recupera uso efectivamente registrado, nunca uso desconocido tras una muerte.

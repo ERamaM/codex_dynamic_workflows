@@ -2,6 +2,14 @@
 
 ## Correcciones de auditoría (2026-11-09)
 
+- Journal/log: RED con events.jsonl temporalmente sustituido por un directorio
+  propio confirmó final durable sin observación. Reabrir RunSink bajo lease
+  exclusiva recupera ese final exactamente una vez; no duplica al reabrir otra vez.
+  Se mantiene el error de escritura y se rechazan outcomes contradictorios;
+  no se promete atomicidad entre dos archivos ni un log completo antes de recuperar.
+  29 tests store, checks y workspace Windows pasan (.test-homes/bugs-recovery-tests.log).
+  CI/WSL de este checkpoint pendientes, sin llamadas a modelos ni config real.
+
 - Gasto interrumpido: RED recuperó3 de10 tokens conocidos. Reuso ahora reconcilia
   eventos de agentes sin final y totales del journal para agentes terminados.
   Dos reanudaciones mantienen10 y un límite explícito agotado impide otro backend;
