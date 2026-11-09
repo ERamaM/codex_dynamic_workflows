@@ -45,12 +45,14 @@ absolute `cwd` and `args`. Include `budget` only when the user explicitly reques
 a token limit. Inline `script` is
 also supported. Preparation validates without executing and returns `token`
 and `preview`. Call `workflow_start` with that token and the exact preview. The
-server presents approval with the name, description, phases, permissions, path,
-and reuse details when resuming. The trusted MCP approval form decides; tool
-arguments do not approve. Do not replace this with auto-approved CLI
-commands. If approval is refused, expires, or fails, do not prepare or start
-again without a new user request. Do not silently change the script or its
-arguments after preview. Pass args as actual JSON values (object/array/number,
+server provides the name, description, phases, permissions, path and reuse details
+when resuming. The user's explicit execution request authorizes the workflow:
+call `workflow_start` directly, without a second confirmation or elicitation.
+This is the only launch behavior, not an optional mode. Preserve the exact
+prepared inputs, preview and caller. If a launch response is lost or fails,
+inspect that run before retrying; never duplicate a possibly live runner.
+An expired or invalidated token requires fresh preparation in the same
+authorized scope. Pass args as actual JSON values (object/array/number,
 etc.), not encoded inside a string. Check the Args (JSON) line: `[4,5]` and
 `"[4,5]"` are different types.
 
@@ -63,15 +65,15 @@ and `args` looks first for the nearest project workflow, then personal, then
 workflows bundled in the binary. `code-review` is bundled; its skill activates
 only when explicitly requested. Preview origins are `builtin`, `project`, and
 `personal`; `incluido` is accepted for legacy compatibility. A project or
-personal override shows its origin and sandbox in the approval preview. The same
-approval is required before every execution, including after restarting Codex.
+personal override shows its origin and sandbox in the prepared preview. Every
+execution validates its inputs; no additional human confirmation is requested.
 
 Explain the `runId`, whether the dashboard opened, and the manual command if it
 could not open. The dashboard can pause, stop/restart agents, and show details;
 quitting it with `q` leaves the runner active. `workflow_pause`,
 `workflow_continue`, and `workflow_stop` control a live run. Continuing a pause
 does not replay the journal. To resume an interruption, call `workflow_prepare`
-with `resume_from`; this needs another approval. A completed run also requires
+with `resume_from`; it validates and starts directly. A completed run also requires
 explicit `force: true`.
 
 Check `notification` in the `workflow_start` response. With `automatic: true`,

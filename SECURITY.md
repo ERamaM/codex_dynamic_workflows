@@ -6,7 +6,7 @@ There is no defined version support policy or repair SLA.
 
 ## Trust boundaries
 
-An approval authorizes a workflow and its sandbox ceiling; it does not guarantee
+An explicit execution request authorizes a workflow and its sandbox ceiling; it does not guarantee
 that its code or the reviewed repository is safe. Use trusted repositories,
 the least permission needed, and inspect project agent types or workflows that
 override bundled definitions. Worktree creation runs Git before Codex; Git hooks

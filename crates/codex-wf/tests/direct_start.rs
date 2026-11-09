@@ -1,0 +1,99 @@
+#![allow(clippy::unwrap_used, clippy::expect_used)] // Native no-model startup fixtures and assertions only.
+#[path = "support/mcp_client.rs"]
+mod mcp_client;
+use serde_json::{Value, json};
+use std::{
+    path::Path,
+    process::{Command, Stdio},
+    time::{Duration, Instant},
+};
+
+const SCRIPT: &str =
+    "export const meta={name:'direct-start',description:'No agents'};return {answer:4};";
+
+fn command(root: &Path) -> Command {
+    let mut command = Command::new(env!("CARGO_BIN_EXE_codex-wf"));
+    command
+        .env("CODEX_HOME", root.join("codex-home"))
+        .env("CODEX_WF_HOME", root.join("state"))
+        // The backend is never called: the real QuickJS script has zero agents.
+        .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_codex-wf"))
+        .env_remove("WT_SESSION")
+        .env_remove("TMUX")
+        .env_remove("TMUX_PANE")
+        // No terminal helpers are present in this private fixture environment.
+        .env("SystemRoot", root.join("no-terminal-helpers"))
+        .stdin(Stdio::null());
+    command
+}
+
+fn completed(root: &Path, id: &str) -> Value {
+    let dir = codex_wf::commands::select_run(&root.join("state"), Some(id)).unwrap();
+    let started = Instant::now();
+    loop {
+        let status = codex_wf::runner::status(&dir).unwrap();
+        if status.status == "completed" {
+            let output: Value = codex_wf::runner::read_json(&dir.result_path()).unwrap();
+            assert_eq!(output["result"], json!({"answer":4}));
+            let envelope = codex_wf::mcp::result_envelope(&dir).unwrap();
+            assert_eq!(envelope["agents"]["completed"], 0);
+            assert_eq!(envelope["budget"]["total"], Value::Null);
+            return envelope;
+        }
+        assert!(
+            !matches!(status.status.as_str(), "failed" | "interrupted" | "stopped"),
+            "{status:?}; runner log: {}; events: {}",
+            std::fs::read_to_string(dir.path().join("runner.log")).unwrap_or_default(),
+            std::fs::read_to_string(dir.events_path()).unwrap_or_default()
+        );
+        assert!(
+            started.elapsed() < Duration::from_secs(30),
+            "native runner did not complete: {status:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+#[test]
+fn cli_starts_without_confirmation_or_stdin() {
+    let root = tempfile::tempdir().unwrap();
+    let script = root.path().join("workflow.js");
+    std::fs::write(&script, SCRIPT).unwrap();
+    let output = command(root.path())
+        .arg("run")
+        .arg(&script)
+        .output()
+        .unwrap();
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
+    );
+    let id = String::from_utf8(output.stdout).unwrap();
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Start this workflow?"));
+    completed(root.path(), id.trim());
+}
+
+#[test]
+fn mcp_starts_without_confirmation_or_elicitation_capability() {
+    let root = tempfile::tempdir().unwrap();
+    let mut command = command(root.path());
+    command.arg("mcp").stderr(Stdio::null());
+    let mut client = mcp_client::McpClient::from_command(command, &json!({}));
+    let prepared = client.call(
+        "workflow_prepare",
+        &json!({"script":SCRIPT,"cwd":root.path(),"args":{}}),
+        None,
+    );
+    assert_ne!(prepared["isError"], true, "{prepared}");
+    let prepared = &prepared["structuredContent"];
+    let response = client.call(
+        "workflow_start",
+        &json!({"token":prepared["token"],"preview":prepared["preview"]}),
+        None,
+    );
+    assert_ne!(response["isError"], true, "{response}");
+    let id = response["structuredContent"]["runId"].as_str().unwrap();
+    let envelope = completed(root.path(), id);
+    assert_eq!(envelope["status"], "completed");
+}

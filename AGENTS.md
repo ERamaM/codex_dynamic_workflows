@@ -8,6 +8,8 @@ Empieza por [`specs/README.md`](specs/README.md): explica el orden de trabajo, l
 - Marca el progreso en el plan del hito.
 
 ## Reglas
+- Los workflows solicitados arrancan directamente, sin confirmación humana adicional. Validar entradas, caller y sandbox; no lanzar trabajo inferido de una consulta ordinaria.
+- El presupuesto de tokens está desactivado por defecto; solo se configura si el usuario lo pide explícitamente.
 - No uses `unwrap`, `expect`, `panic!`, `todo!` ni `dbg!` fuera de tests.
 - No uses `#[allow]` sin un comentario que lo justifique.
 - Todo el código debe funcionar en Windows y en Linux. Nada de rutas fijas ni de asumir un shell.

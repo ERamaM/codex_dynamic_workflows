@@ -132,7 +132,15 @@ Generic completed scripts display `script finished`, without certifying their
 task's outcome. Eight 60/120-column snapshots were regenerated and inspected.
 No engine status, token accounting or sandbox rules changed in this checkpoint.
 The subsequent user request to start workflows directly without a second human
-confirmation is a separate implementation task; it is not claimed complete here.
+confirmation is implemented as the sole workflow launch behavior. CLI and MCP
+native zero-agent tests failed first on the old prompts, then returned 4 without
+stdin or elicitation capabilities. Resume likewise starts directly. Single-use,
+expiry, caller binding, exact-input and sandbox checks remain in place; no real
+Codex configuration was changed. Monitor and loop contracts remain separate.
+CI passed in Windows (355 tests) and WSL (359 tests); see
+[the direct-start receipt](../specs/evidence/direct-start.json). The first Windows
+CI observed one interrupted native CLI probe; 30 focused repetitions and the next
+full CI passed. Its cause is not asserted and host-close acceptance remains open.
 
 Token budgets are disabled by default. A CLI/MCP regression verifies the absent
 budget remains `None` in saved configuration and appears as unlimited in the

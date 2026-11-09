@@ -1,5 +1,34 @@
 # Verificación final
 
+## Arranque directo solicitado (2026-11-09)
+
+Cambio explícito del usuario: no es un modo opcional. La petición de ejecutar
+autoriza el workflow; CLI, resume y workflow_start no deben pedir una segunda
+confirmación. Se retira elicitation solo de workflows; los contratos de monitor
+y loop no forman parte de esta petición. Se conservan caller, sandbox, caducidad,
+token de un solo uso y huella exacta de inputs/resume. No se cambia config real
+de Codex ni se añade una vía full-access.
+
+TDD: pruebas nuevas CLI stdin=null y cliente MCP sin capacidad elicitation
+fallaron por la confirmación previa. Después pasan: procesos nativos, QuickJS
+devuelve {answer:4}, cero agentes/modelos y CODEX_HOME temporal, sin auth.
+Tests MCP de integridad/reanudación y protocolo con preview alterado pasan;
+continúan rechazando datos modificados y replay antes de lanzar.
+La prueba de resume se adapta al nuevo contrato, con script editado y resultado2.
+CI completo Windows355 y WSL359 pasan, exit0, con fmt/clippy/docs/deny y homes
+temporales; cuatro skills válidas. Recibo: specs/evidence/direct-start.json.
+La primera CI Windows observó un interrupted aislado en el probe CLI. Se conservó
+el fallo, se añadió diagnóstico y pasaron30 repeticiones nativas sin agentes y
+la CI completa posterior. No se inventa una causa ni se certifica P2/cierre del host.
+
+Los handles de los tres revisores nativos no sobreviven a esta continuación.
+Se recupera un informe engine (dos hallazgos estáticos), pero falta su coverage.json;
+boundary/interface no dejaron informe final. No se simula su cierre ni se les da
+por completados. Las tres revisiones se ejecutarán con el binario actualizado,
+estado durable y sin presupuesto, antes de que el parent aplique fixes. El binario
+de auditoría será una copia estable del debug validado, sin sustituir todavía la
+instalación real ni el ZIP anterior. No se usan flags de autoaprobación.
+
 ## Revisión de bugs y preparación de publicación (2026-11-08)
 
 **NO GO para producción.** Informe trazable en [docs/publicacion.md](../docs/publicacion.md).

@@ -15,8 +15,8 @@ pub mod watch;
 pub mod watcher;
 pub use resume::{resume_warning, validate_resume};
 pub use run::{
-    approve, launch_runner, launch_with_program, prepare_run, preview, preview_with_type_snapshots,
-    run_id,
+    launch_runner, launch_with_program, prepare_run, preview, preview_with_type_snapshots, run_id,
+    show_preview,
 };
 pub use status::{list_runs, select_run};
 

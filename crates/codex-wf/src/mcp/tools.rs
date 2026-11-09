@@ -215,7 +215,7 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Validate a workflow without executing it. Returns the exact preview and a single-use approval token expiring in 15 minutes."
+        description = "Validate a requested workflow without executing it. Returns its exact preview and a single-use start token expiring in 15 minutes. Token budgets are disabled unless explicitly requested."
     )]
     fn workflow_prepare(
         &self,
@@ -232,7 +232,7 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Save a run's script as a named project or personal workflow. Never overwrites an existing workflow; rename meta.name to save a new version. Reusing it with workflow_prepare(name) still requires approval."
+        description = "Save a run's script as a named project or personal workflow. Never overwrites an existing workflow; rename meta.name to save a new version. Reuse validates through workflow_prepare(name) and starts directly on the user's request."
     )]
     fn workflow_save(&self, Parameters(request): Parameters<SaveRequest>) -> CallToolResult {
         reply((|| {
@@ -249,7 +249,7 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Start the exact prepared workflow after explicit user approval by MCP elicitation. Pass the token and unchanged preview from workflow_prepare. Refusal or missing elicitation never launches a runner."
+        description = "Start the exact prepared workflow directly on the user's execution request, without a second confirmation or elicitation. Pass the token and unchanged preview from workflow_prepare. Caller, sandbox, integrity and single-use checks remain enforced."
     )]
     async fn workflow_start(
         &self,
@@ -268,7 +268,7 @@ impl McpServer {
         )
     }
     #[tool(
-        description = "Wait up to 45 seconds by default (maximum 50) for an approved running workflow to finish, then return its result envelope. In direct Codex use after workflow_start to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
+        description = "Wait up to 45 seconds by default (maximum 50) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_start to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
     )]
     async fn workflow_wait(&self, Parameters(request): Parameters<WaitRequest>) -> CallToolResult {
         reply(
@@ -297,7 +297,7 @@ impl McpServer {
         reply(self.control(&request.run_id, ControlCommand::Pause).await)
     }
     #[tool(
-        description = "Remove a live workflow's pause. Does not resume a journal or require a new approval."
+        description = "Remove a live workflow's pause. Does not resume a journal or ask for confirmation."
     )]
     async fn workflow_continue(
         &self,
@@ -378,10 +378,6 @@ impl McpServer {
         request: StartRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<serde_json::Value, String> {
-        use rmcp::model::{
-            BooleanSchema, ElicitRequestParams, ElicitationAction, ElicitationSchema,
-            PrimitiveSchemaDefinition,
-        };
         let pending = self
             .service
             .lock()
@@ -389,36 +385,9 @@ impl McpServer {
             .take(&request.token, &request.preview, Instant::now())?;
         pending
             .verify_caller(super::caller::current(&self.root, context.meta.clone())?.as_ref())?;
-        let schema = ElicitationSchema::builder()
-            .required_property(
-                "approved",
-                PrimitiveSchemaDefinition::Boolean(BooleanSchema::default()),
-            )
-            .build()
-            .map_err(std::string::ToString::to_string)?;
-        let approval = context
-            .peer
-            .create_elicitation_with_timeout(
-                ElicitRequestParams::FormElicitationParams {
-                    meta: None,
-                    message: format!("Start this workflow?\n{}", request.preview),
-                    requested_schema: schema,
-                },
-                Some(Duration::from_secs(120)),
-            )
+        let id = tokio::task::spawn_blocking(move || pending.launch(commands::launch_runner))
             .await
-            .map_err(|e| format!("explicit approval failed; no runner started: {e}"))?;
-        let accepted = approval.action == ElicitationAction::Accept
-            && approval
-                .content
-                .as_ref()
-                .and_then(|v| v.get("approved"))
-                .and_then(serde_json::Value::as_bool)
-                == Some(true);
-        let id =
-            tokio::task::spawn_blocking(move || pending.launch(accepted, commands::launch_runner))
-                .await
-                .map_err(|e| e.to_string())??;
+            .map_err(|e| e.to_string())??;
         let panel=self.open_panel(id.clone()).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
         // A read failure after launching must not pretend the start failed;
         // keep the id so callers do not accidentally prepare a duplicate.
@@ -445,7 +414,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "Start workflows only after the exact preview is approved. After workflow_start, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session."
+            "An explicit user request to execute a workflow authorizes its launch. Prepare and start it directly without a second confirmation; token budgets are disabled unless the user requests one. Preserve exact-preview integrity, caller binding and sandbox ceilings. After workflow_start, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session. Monitor and loop approval rules remain separate."
         )
     }
 }

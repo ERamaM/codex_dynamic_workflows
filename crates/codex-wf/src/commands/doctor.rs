@@ -189,9 +189,9 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
                 );
             }
             if doc.get("approval_policy").and_then(toml_edit::Item::as_str) == Some("never") {
-                report.add("approval","warning","approval_policy=never: tool approval can be automatic; workflow elicitation remains required");
+                report.add("approval","ok","approval_policy=never: tool approvals may be automatic; requested workflows start directly without elicitation. Sandbox policies still apply.");
             } else {
-                report.add("approval","ok","No global autoapproval setting detected in this config; organization/project rules are not verified");
+                report.add("approval","ok","Requested workflows start without a second confirmation; Codex tool and organization/project policies remain external.");
             }
         }
         Err(error) => report.add("mcp", "error", error),

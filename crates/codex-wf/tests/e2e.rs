@@ -216,8 +216,8 @@ fn e2e_mcp_prepare_start_result() {
     let refused = &refused["structuredContent"];
     let refusal = client.call(
         "workflow_start",
-        &json!({"token":refused["token"],"preview":refused["preview"]}),
-        Some(false),
+        &json!({"token":refused["token"],"preview":"modified preview"}),
+        None,
     );
     assert_eq!(refusal["isError"], true);
     let declined_dir = RunDir::open(
@@ -232,7 +232,7 @@ fn e2e_mcp_prepare_start_result() {
     let started = client.call(
         "workflow_start",
         &json!({"token":prepared["token"],"preview":prepared["preview"]}),
-        Some(true),
+        None,
     );
     std::fs::write(
         session.root.join("start.json"),

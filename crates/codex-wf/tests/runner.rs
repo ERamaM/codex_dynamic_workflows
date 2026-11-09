@@ -51,7 +51,7 @@ fn config(root: &std::path::Path) -> RunConfig {
     RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
 }
 #[tokio::test]
-async fn declined_cli_resume_preserves_original_script_metadata_and_result() {
+async fn cli_resume_starts_directly_without_confirmation_or_stdin() {
     let root = tempfile::tempdir().unwrap();
     let source_path = root.path().join("editable.js");
     let original = "export const meta={name:'original',description:'before'}; return 1;";
@@ -74,16 +74,30 @@ async fn declined_cli_resume_preserves_original_script_metadata_and_result() {
         .args(["resume", &id, "--force"])
         .env("CODEX_WF_HOME", root.path())
         .env("CODEX_HOME", root.path().join("codex-home"))
+        .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_codex-wf"))
         .stdin(std::process::Stdio::null())
         .output()
         .unwrap();
-    assert!(!output.status.success());
-    assert_eq!(
-        std::fs::read_to_string(dir.script_path()).unwrap(),
-        original
+    assert!(
+        output.status.success(),
+        "{}",
+        String::from_utf8_lossy(&output.stderr)
     );
-    assert_eq!(std::fs::read(dir.path().join("meta.json")).unwrap(), meta);
-    assert_eq!(std::fs::read(dir.result_path()).unwrap(), result);
+    assert!(!String::from_utf8_lossy(&output.stderr).contains("Start this workflow?"));
+    let start = std::time::Instant::now();
+    while status(&dir).unwrap().status != "completed" {
+        assert!(start.elapsed() < Duration::from_secs(30));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    assert!(
+        std::fs::read_to_string(dir.script_path())
+            .unwrap()
+            .contains("return 2")
+    );
+    assert_ne!(std::fs::read(dir.path().join("meta.json")).unwrap(), meta);
+    assert_ne!(std::fs::read(dir.result_path()).unwrap(), result);
+    let output: serde_json::Value = codex_wf::runner::read_json(&dir.result_path()).unwrap();
+    assert_eq!(output["result"], 2);
 }
 
 #[cfg(unix)]

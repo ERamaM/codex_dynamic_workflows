@@ -67,19 +67,20 @@ entre Windows y WSL; cada sistema necesita Codex nativo y login propios.
 
 ## Primer workflow sin cuota
 
-El ejemplo no lanza agentes ni llama a Codex. Revisa el preview y responde y para
-aprobar. Devuelve runId sin esperar al final. El array JSON evita las comillas
+El ejemplo no lanza agentes ni llama a Codex. Muestra el preview y arranca
+directamente, sin leer stdin ni pedir confirmación. Devuelve runId sin esperar
+al final. El array JSON evita las comillas
 interiores problemáticas de Windows PowerShell 5.
 
 ```powershell
-$id = & $wf run .\examples\primer-workflow.js --args '[1,2,3]' --budget 1000
+$id = & $wf run .\examples\primer-workflow.js --args '[1,2,3]'
 & $wf status $id
 & $wf list
 & $wf watch $id
 ```
 
 ```bash
-id=$("$wf" run ./examples/primer-workflow.js --args '[1,2,3]' --budget 1000)
+id=$("$wf" run ./examples/primer-workflow.js --args '[1,2,3]')
 "$wf" status "$id"
 "$wf" list
 "$wf" watch "$id"
@@ -94,11 +95,12 @@ consultar/guardar, sin controles de procesos vivos.
 
 Pide explícitamente `$workflow` con alcance y criterio de terminación. Ejemplo:
 «$workflow revisa el módulo X en solo lectura y contrasta omisiones; dos agentes
-y presupuesto de 50000 tokens». Se escribe JS, workflow_prepare devuelve preview
-y workflow_start pide elicitation con nombre, descripción, permisos, script, cwd,
-fases, presupuesto y reutilización. Rechazar no ejecuta nada ni autoriza reintentos.
+y sin presupuesto de tokens». Se escribe JS, workflow_prepare devuelve preview
+y workflow_start ejecuta directamente la petición, sin elicitation ni segunda
+confirmación. El token de un solo uso sigue validando inputs, caller y sandbox.
 
-Los agentes consumen cuota. Budget cuenta tokens conocidos, no dinero: detiene
+Los agentes consumen cuota. El presupuesto está desactivado salvo límite explícito
+del usuario. Cuando se pide, budget cuenta tokens conocidos, no dinero: detiene
 agentes nuevos al alcanzar el tope; los activos pueden superarlo. Uso ausente
 significa total/restante desconocidos. El script no tiene red, archivos, procesos,
 imports ni temporizadores; el backend hace las operaciones bajo el sandbox aprobado.
@@ -127,10 +129,10 @@ admite letras, números, guion y guion bajo; no rutas, puntos o nombres de dispo
 No sobrescribe: usa otro nombre para una versión nueva. Se busca desde cwd hasta
 la raíz Git en .codex-wf/workflows; gana el más cercano, después el personal en
 ~/.codex-wf/workflows y finalmente los incluidos en el binario. En otra sesión workflow_prepare con name/cwd/args vuelve a
-exigir aprobación. examples/revision.js requiere args.scope y consume dos agentes:
+pedir confirmación adicional. examples/revision.js requiere args.scope y consume dos agentes:
 revisa contenido/coste antes de autorizarlo.
 
-Para el run completado del ejemplo (force permite este caso, sigue pidiendo aprobación):
+Para el run completado del ejemplo (force permite este caso, sin confirmación adicional):
 
 ```powershell
 & $wf resume $id --force
@@ -288,7 +290,7 @@ Consulta examples/agent-types.js y examples/sub-workflow.js antes de aprobarlos.
 
 ## Revisión incluida
 
-`$code-review low` prepara el workflow incluido por nombre y mantiene aprobación.
+`$code-review low` prepara el workflow incluido por nombre y lo arranca directamente.
 Sin nivel usa medium. Desde CLI, `codex-wf run --name code-review` usa también
 medium; para argumentos JSON complejos en PowerShell antiguo prefiere MCP.
 El target opcional es revisión, rango a..b o ruta. Sin target revisa cambios
@@ -318,8 +320,8 @@ empieza otra ronda/verificación; tope de rondas y recorte low5 se anuncian como
 incomplete. Esto no certifica ausencia total de defectos.
 
 Un workflow de proyecto/personal puede sustituir a code-review. El preview
-indica origen y sandbox y avisa; la skill debe señalarlo antes de pedir
-aprobación. Su activación implícita está deshabilitada. La instalación conserva
+indica origen y sandbox y avisa; la skill los comunica sin pedir una segunda
+confirmación. Su activación implícita está deshabilitada. La instalación conserva
 skills ajenas o editadas y puede rechazar una colisión; no las sobrescribe.
 
 ## Higiene del repositorio de desarrollo

@@ -215,26 +215,9 @@ fn child_preview(
     Ok(text)
 }
 /// # Errors
-/// Returns an error on input failure or refusal; never defaults to approval.
-pub fn approve(preview: &str, yes: bool) -> Result<(), String> {
-    eprintln!("{preview}");
-    if yes {
-        return Ok(());
-    }
-    eprint!("Start this workflow? [y/N] ");
-    io::stderr().flush().map_err(|e| e.to_string())?;
-    let mut answer = String::new();
-    io::stdin()
-        .read_line(&mut answer)
-        .map_err(|e| e.to_string())?;
-    if matches!(
-        answer.trim().to_ascii_lowercase().as_str(),
-        "y" | "yes" | "s" | "si" | "sí"
-    ) {
-        Ok(())
-    } else {
-        Err("workflow was not approved".into())
-    }
+/// Reports a diagnostic output failure; never reads stdin or asks for confirmation.
+pub fn show_preview(preview: &str) -> Result<(), String> {
+    writeln!(io::stderr(), "{preview}").map_err(|error| error.to_string())
 }
 
 /// # Errors

@@ -44,6 +44,7 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         budget: Option<u64>,
+        /// Compatibility option; workflows always start directly without a prompt.
         #[arg(long)]
         yes: bool,
     },
@@ -94,6 +95,7 @@ pub enum Command {
         run_id: Option<String>,
         #[arg(long)]
         force: bool,
+        /// Compatibility option; resumption starts directly without a prompt.
         #[arg(long)]
         yes: bool,
     },
@@ -236,7 +238,7 @@ fn resume_cli(
     root: &std::path::Path,
     run_id: Option<&str>,
     force: bool,
-    yes: bool,
+    _yes: bool,
 ) -> Result<(), String> {
     let dir = commands::select_run(root, run_id)?;
     let mut service = crate::mcp::WorkflowService::new(root.into());
@@ -251,13 +253,13 @@ fn resume_cli(
         force,
     };
     let prepared = service.prepare(request)?;
-    commands::approve(&prepared.preview, yes)?;
+    commands::show_preview(&prepared.preview)?;
     let pending = service.take(
         &prepared.token,
         &prepared.preview,
         std::time::Instant::now(),
     )?;
-    let id = pending.launch(true, commands::launch_runner)?;
+    let id = pending.launch(commands::launch_runner)?;
     println!("{id}");
     Ok(())
 }
@@ -269,7 +271,7 @@ fn run_cli(
     args: &str,
     cwd: Option<PathBuf>,
     budget: Option<u64>,
-    yes: bool,
+    _yes: bool,
 ) -> Result<(), String> {
     let cwd = cwd
         .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
@@ -304,7 +306,7 @@ fn run_cli(
     cfg.source_path = source_path;
     cfg.source_origin = origin;
     let dir = commands::prepare_run(root, &source, &cfg)?;
-    commands::approve(&commands::preview(&dir, false)?, yes)?;
+    commands::show_preview(&commands::preview(&dir, false)?)?;
     commands::launch_runner(&dir)?;
     println!("{}", commands::run_id(&dir)?);
     Ok(())

@@ -32,17 +32,8 @@ async fn saved_workflow_runs_with_args_after_service_restart() {
     let pending = service
         .take(&prepared.token, &prepared.preview, Instant::now())
         .unwrap();
-    // Finding a saved workflow still requires the normal trusted approval.
-    assert!(pending.launch(false, |_| unreachable!()).is_err());
-    let req = serde_json::from_value(json!({"name":"saved","cwd":root.path(),"args":{"value":42}}))
-        .unwrap();
-    let prepared = service.prepare(req).unwrap();
     let dir = codex_wf::commands::select_run(root.path(), Some(&prepared.run_id)).unwrap();
-    service
-        .take(&prepared.token, &prepared.preview, Instant::now())
-        .unwrap()
-        .launch(true, |_| Ok(1))
-        .unwrap();
+    pending.launch(|_| Ok(1)).unwrap();
     let backend = std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![]));
     let result = codex_wf::runner::execute(dir, backend).await.unwrap();
     assert_eq!(result.result, json!(42));
@@ -162,7 +153,7 @@ fn token_is_invalid_if_script_args_cwd_or_budget_changed() {
     }
 }
 #[test]
-fn declined_approval_starts_nothing_and_changed_files_are_rechecked_after_approval() {
+fn changed_files_are_rechecked_before_direct_launch() {
     let root = tempfile::tempdir().unwrap();
     let mut service = WorkflowService::new(root.path().into());
     let prepared = service.prepare(request(root.path())).unwrap();
@@ -170,24 +161,11 @@ fn declined_approval_starts_nothing_and_changed_files_are_rechecked_after_approv
         .take(&prepared.token, &prepared.preview, Instant::now())
         .unwrap();
     let launches = Cell::new(0);
-    assert!(
-        pending
-            .launch(false, |_| {
-                launches.set(launches.get() + 1);
-                Ok(42)
-            })
-            .is_err()
-    );
-    assert_eq!(launches.get(), 0);
-    let prepared = service.prepare(request(root.path())).unwrap();
-    let pending = service
-        .take(&prepared.token, &prepared.preview, Instant::now())
-        .unwrap();
     let dir = codex_wf::commands::select_run(root.path(), Some(&prepared.run_id)).unwrap();
     std::fs::write(dir.script_path(), SCRIPT.replace("must not", "changed")).unwrap();
     assert!(
         pending
-            .launch(true, |_| {
+            .launch(|_| {
                 launches.set(launches.get() + 1);
                 Ok(42)
             })
@@ -197,7 +175,7 @@ fn declined_approval_starts_nothing_and_changed_files_are_rechecked_after_approv
 }
 
 #[tokio::test]
-async fn resume_requires_approval_and_does_not_edit_original_on_refusal() {
+async fn resume_changes_original_only_after_a_validated_start() {
     let root = tempfile::tempdir().unwrap();
     let source = "export const meta={name:'original',description:'resume'}; return 1;";
     let dir = codex_wf::commands::prepare_run(
@@ -226,13 +204,10 @@ async fn resume_requires_approval_and_does_not_edit_original_on_refusal() {
             .preview
             .contains(&format!("Resume {id}: at most 0 cached agents"))
     );
-    assert!(
-        service
-            .take(&prepared.token, &prepared.preview, Instant::now())
-            .unwrap()
-            .launch(false, |_| unreachable!())
-            .is_err()
-    );
+    // Preparing or consuming a token alone must not modify the original run.
+    let _unlaunched = service
+        .take(&prepared.token, &prepared.preview, Instant::now())
+        .unwrap();
     assert_eq!(std::fs::read_to_string(dir.script_path()).unwrap(), source);
     let prepared = service.prepare(req()).unwrap();
     let pending = service
@@ -245,7 +220,7 @@ async fn resume_requires_approval_and_does_not_edit_original_on_refusal() {
     .unwrap();
     assert!(
         pending
-            .launch(true, |_| unreachable!("modified resume must not launch"))
+            .launch(|_| unreachable!("modified resume must not launch"))
             .is_err()
     );
     std::fs::write(dir.script_path(), source).unwrap();
@@ -253,7 +228,7 @@ async fn resume_requires_approval_and_does_not_edit_original_on_refusal() {
     let resumed = service
         .take(&prepared.token, &prepared.preview, Instant::now())
         .unwrap()
-        .launch(true, |target| {
+        .launch(|target| {
             assert_eq!(target, &dir);
             let cfg = codex_wf::runner::RunConfig::load(target).unwrap();
             assert_eq!(cfg.budget, Some(99));

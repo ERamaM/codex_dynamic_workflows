@@ -1,0 +1,38 @@
+{
+  "feature": "Direct workflow start is the sole behavior on explicit execution requests; no second confirmation",
+  "ci": {
+    "windows": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 355,
+      "logSha256": "24a24436a079ca454b1eb95e57c7ec86b4a05beeded1797cc59312cf9caa2fc8",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    },
+    "linux": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 359,
+      "logSha256": "2475576efb187003d8d7393a0ddd7e5388ac90c30206c1d52786866a37b4e809",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    }
+  },
+  "red": [
+    "CLI with stdin null rejected the missing confirmation",
+    "MCP client without elicitation capability received an unexpected approval request"
+  ],
+  "green": [
+    "Native CLI starts without --yes or stdin",
+    "Native MCP starts with no elicitation capability",
+    "Both return {answer:4} through real QuickJS with zero agents",
+    "CLI resume starts directly with edited script and result2",
+    "Single-use, expiry, exact-input, caller and sandbox tests retained"
+  ],
+  "firstWindowsCI": "One CLI no-agent run reported interrupted; logs preserved. No cause asserted.",
+  "focusedFollowup": "30 native zero-agent CLI repetitions passed, then full Windows CI passed",
+  "remainingLifecycleLimit": "Windows can deny breakaway; host-close acceptance P2 is still not certified",
+  "configChanged": false,
+  "monitorLoopContractChanged": false,
+  "tokenBudgets": "disabled unless explicitly requested"
+}

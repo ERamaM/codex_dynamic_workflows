@@ -8,8 +8,9 @@ flujo nativo de ese sistema. No reintentes en bucle ni compartas credenciales
 Windows/Linux. En este equipo los E2E Linux requieren ese login y no son verdes.
 Install rechaza otra entrada codex-wf, config inválida y skills propias editadas;
 conserva datos y backup. No borres hooks/servidores ajenos para evitar el error.
-Doctor avisa de autoaprobación global; no certifica políticas de organización
-o proyecto. Un cliente sin elicitation no puede iniciar workflows por MCP.
+Doctor distingue la política externa de herramientas; no certifica políticas de
+organización o proyecto. Los workflows solicitados arrancan directamente incluso
+con clientes sin elicitation. Monitor y loop conservan sus reglas independientes.
 
 ## Panel y vida del proceso
 
@@ -20,7 +21,8 @@ la inspección visual WT/split/foco real sigue siendo paso humano pendiente.
 No captures watch por tubería: requiere terminal interactiva. Q solo cierra
 panel; reabrir reconstruye el historial. Si Windows deniega breakaway del Job
 del host, el límite se registra: cerrar ese host puede interrumpir al runner.
-No se garantiza supervivencia universal; resume requiere aprobación.
+No se garantiza supervivencia universal; resume valida la entrada y arranca
+directamente, sin confirmación adicional.
 
 La entrega automática requiere una sesión alojada con codex-wf session; en
 Codex directo usa workflow_result.

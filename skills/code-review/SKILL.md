@@ -20,12 +20,12 @@ verification with a limit chosen by the assistant.
 Read the preview before starting. Preview origins are `builtin`, `project`, and
 `personal`; `incluido` is accepted for legacy compatibility. If the origin is
 neither `builtin` nor legacy `incluido`, or the sandbox is not `read-only`,
-explicitly tell the user the origin and permissions before
-requesting approval: a project or personal workflow can override the bundled
-one. Send the exact token and preview to `workflow_start`, preserving its normal
-approval. Do not replace approval with auto-approved commands or silently
-change arguments. If approval is refused, expires, or fails, do not start again
-without a new user request.
+report its origin and permissions: a project or personal workflow can override
+the bundled one. The user's explicit review request authorizes launch. Send the
+exact token and preview to `workflow_start` directly, without a second
+confirmation or elicitation. Do not silently change inputs. If a launch response
+is lost, inspect that run before retrying; never duplicate a possibly live runner.
+Expired or invalidated tokens require fresh preparation in the authorized scope.
 
 Report the runId, dashboard status, or manual alternative. If
 `workflow_start` returns `notification.automatic: false`, receive the result

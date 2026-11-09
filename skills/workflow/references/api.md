@@ -8,7 +8,7 @@ apply only to explicitly budgeted requests.
 
 Every script begins with a literal `export const meta` containing `name`,
 `description`, optional `phases: [{title}]`, and `sandbox` (`read-only` by
-default or `workspace-write`). This sandbox is the approved ceiling; each agent
+default or `workspace-write`). This sandbox is the declared ceiling; each agent
 may use fewer permissions.
 
 - `await agent(prompt, opts?)` returns text, or validated JSON when `opts.schema`
@@ -70,17 +70,17 @@ review: valid JavaScript does not prove the plan will meet the request.
 - For multi-agent orchestration, check that the script launches the promised
   agents and dependencies, such as independent parallel reviews followed by a
   critic that consumes their results. Preserve the requested distribution; agent
-  count, roles, and parallelism must be visible before approval. One call wrapped
+  count, roles, and parallelism must be visible in the prepared preview. One call wrapped
   in JavaScript does not satisfy that distribution.
 - Review exit cases: sufficient evidence, failure, blockage, exhausted budget,
   and insufficient coverage. `completed` does not mean the task is resolved;
   no findings does not prove quality.
 
-Explain effective scope and material limits before approval. Sampling may be a
+Explain effective scope and material limits when preparing. Sampling may be a
 useful initial assessment, but must not be presented as an exhaustive audit or
 coverage of areas not inspected. If a pass is incomplete, diagnose missing
 evidence and revise the plan before proposing another paid run; preserve the
-usual approval and do not retry after refusal. Do not repeat the same failed plan
+user's authorized scope and inspect existing state before retrying. Do not repeat the same failed plan
 with a larger budget.
 
 ## Receiving completion
@@ -104,7 +104,8 @@ For the bundled review, prepare `name: "code-review"` with object `args`:
 `target` is a review, range, or path. Without a target it reviews the tree
 against HEAD, including untracked files. PRs, `ultra`, comments, and fixes are
 unsupported. Project or personal saves may override the bundled workflow:
-inspect preview origin and sandbox and preserve the usual exact approval.
+inspect preview origin and sandbox; launch directly on the explicit request,
+without another confirmation. The token protects exact prepared input integrity.
 
 The result includes `findings`, `status`, and `coverage` (agent attempts,
 failed/prevented checks, rounds, stop reason, and limits). `low` does not verify;

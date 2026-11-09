@@ -68,7 +68,8 @@ No reintentes en bucle una acción denegada: prueba una alternativa permitida o 
 - Debe funcionar en Windows y en Linux (WSL). Cada entorno usa su propio binario, configuración y estado.
 - Único cruce permitido entre entornos: `wt.exe` desde WSL para abrir el panel.
 - Prohibidos `--dangerously-bypass-approvals-and-sandbox` y `danger-full-access`.
-- Ningún workflow arranca sin aprobación del usuario.
+- Una petición explícita del usuario autoriza el workflow; arranca directamente, sin una segunda confirmación humana. Se conserva la validación de entradas, caller y sandbox (petición del 2026-11-09).
+- Presupuestos de tokens desactivados por defecto; solo se activan si el usuario pide un límite explícito.
 - Estado en `~/.codex-wf/`. Workflows de proyecto en `<repo>/.codex-wf/workflows/`.
 - Concurrencia por defecto `max(1, min(6, CPUs - 2))`, hasta 16. Máximo de 1000 agentes por ejecución y 4096 elementos en `parallel` o `pipeline`.
 - Los scripts tienen 64 MiB de memoria, sin `import`, temporizadores, archivos, red ni procesos. `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error.

@@ -18,8 +18,9 @@ and [verification record](specs/verificacion-final.md) before deploying.
 - MCP integration and the `workflow`, `code-review`, `monitor` and `loop` skills.
 
 QuickJS scripts have no direct file, network or process access. Agents perform
-external operations through Codex under the approved sandbox ceiling. Workflows
-require an explicit approval of their exact preview.
+external operations through Codex under the declared sandbox ceiling. Workflows
+start directly on the user's explicit execution request, without a second
+confirmation. Preparation still validates the exact inputs and sandbox.
 
 ## Install from the release ZIP
 
@@ -68,10 +69,10 @@ reviewers and a final critic. Use gpt-6-luna high and read-only access.
 Report areas that were not reviewed.
 ```
 
-Inspect the agent roles, permissions and budget in the preview before approving
-in the trusted MCP approval form. The tool arguments themselves do not approve
-the run. A refused, expired or failed approval is not retried without a new
-request.
+The preview records agent roles, permissions and any explicitly requested budget.
+Execution starts directly on the user's request, without a confirmation form.
+Prepared inputs are bound to a single-use token and the calling session. On a
+lost response, check the existing run before retrying so it is not duplicated.
 `$code-review high` runs the included review workflow. Without an explicit target,
 it reviews working-tree changes against HEAD, including untracked files. That
 is not a whole-repository audit. It supports `low`, `medium`, `high`, `xhigh`
@@ -89,7 +90,7 @@ case closing the host may interrupt the runner.
 The [usage guide](docs/guia.md) and [troubleshooting guide](docs/solucion-de-problemas.md)
 currently provide additional instructions in Spanish. The [examples](examples/)
 cover quota-free execution, agent types, review and child workflows. Examples
-that launch agents consume quota and require approval.
+that launch agents consume quota and require an explicit execution request.
 
 ## Security and cost
 

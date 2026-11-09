@@ -14,14 +14,20 @@ pub(super) struct McpClient {
     next: u64,
 }
 impl McpClient {
+    #[allow(dead_code)] // Shared E2E entry point; direct-start tests supply explicit client capabilities.
     pub(super) fn open(root: &Path, home: &Path) -> Self {
-        let mut child = Command::new(env!("CARGO_BIN_EXE_codex-wf"))
+        let mut command = Command::new(env!("CARGO_BIN_EXE_codex-wf"));
+        command
             .arg("mcp")
             .env("CODEX_HOME", home)
             .env("CODEX_WF_HOME", root.join("state"))
+            .stderr(std::fs::File::create(root.join("mcp.stderr")).unwrap());
+        Self::from_command(command, &json!({"elicitation":{"form":{}}}))
+    }
+    pub(super) fn from_command(mut command: Command, capabilities: &Value) -> Self {
+        let mut child = command
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
-            .stderr(std::fs::File::create(root.join("mcp.stderr")).unwrap())
             .spawn()
             .unwrap();
         let input = child.stdin.take().unwrap();
@@ -46,7 +52,7 @@ impl McpClient {
             frames,
             next: 1,
         };
-        client.request("initialize",&json!({"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"codex-wf-e2e","version":"0"}}),None);
+        client.request("initialize",&json!({"protocolVersion":"2025-11-25","capabilities":capabilities,"clientInfo":{"name":"codex-wf-e2e","version":"0"}}),None);
         client.send(&json!({"jsonrpc":"2.0","method":"notifications/initialized"}));
         client
     }

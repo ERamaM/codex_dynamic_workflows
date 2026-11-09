@@ -22,7 +22,7 @@ async fn read(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Value {
 }
 
 #[tokio::test]
-async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() {
+async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() {
     let root = tempfile::tempdir().unwrap();
     let server = codex_wf::mcp::McpServer::new(root.path().into());
     let (server_io, client_io) = tokio::io::duplex(128 * 1024);
@@ -37,7 +37,7 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
     });
     let (reader, mut writer) = tokio::io::split(client_io);
     let mut reader = BufReader::new(reader);
-    write(&mut writer,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{"elicitation":{"form":{}}},"clientInfo":{"name":"test","version":"0"}}})).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}})).await;
     let initialized = read(&mut reader).await;
     assert!(initialized.get("error").is_none(), "{initialized}");
     assert!(
@@ -76,20 +76,7 @@ async fn protocol_lists_schemas_prepares_and_declines_real_elicitation_frames() 
     let prepared = read(&mut reader).await;
     assert_ne!(prepared["result"]["isError"], true, "{prepared}");
     let prepared = &prepared["result"]["structuredContent"];
-    write(&mut writer,json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workflow_start","arguments":{"token":prepared["token"],"preview":prepared["preview"]}}})).await;
-    let elicitation = read(&mut reader).await;
-    assert_eq!(elicitation["method"], "elicitation/create");
-    assert!(
-        elicitation["params"]["message"]
-            .as_str()
-            .unwrap()
-            .contains("Sandbox ceiling")
-    );
-    write(
-        &mut writer,
-        json!({"jsonrpc":"2.0","id":elicitation["id"],"result":{"action":"decline"}}),
-    )
-    .await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workflow_start","arguments":{"token":prepared["token"],"preview":"modified preview"}}})).await;
     let refused = read(&mut reader).await;
     assert_eq!(refused["id"], 4);
     assert_eq!(refused["result"]["isError"], true);

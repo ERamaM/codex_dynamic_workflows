@@ -21,7 +21,7 @@ parcial**, con evidencia y pasos pendientes en `verificacion-final.md`:
 
 | Criterio | Evidencia / límite |
 |---|---|
-| Preparar y aprobar una petición desde Codex | MCP, elicitation y skill probados; no se lanza sin aprobación |
+| Preparar y ejecutar una petición desde Codex | La petición explícita autoriza el arranque directo; sin segunda confirmación (cambio solicitado el 2026-11-09) |
 | Agentes, esquema y reanudación sin repetir resultados válidos | E2E Windows y tests de motor/IPC en ambos sistemas; E2E Linux requiere login válido |
 | Panel al lado y foco conservado | Órdenes/fallback, PTY y renderizado a 60/120 columnas probados; inspección visual Windows Terminal pendiente |
 | Informe que vuelve a la sesión | Aviso nativo y respuesta posterior medidos en `codex-wf session`; Codex directo usa consulta `workflow_result` |
@@ -76,7 +76,7 @@ Sería un fracaso aunque técnicamente funcione:
 | Backend de agentes v1 | `codex exec --json` | Propuesta aceptada |
 | Reanudación | Reutilizar por contenido; regla más estricta para agentes que escriben (§8) | Propuesta aceptada |
 | Permisos | `meta.sandbox` como techo; `read-only` por defecto; sin `danger-full-access` (§6) | Propuesta aceptada |
-| Aprobación | Vista previa y token de un solo uso; también al reanudar desde journal (§9) | Propuesta aceptada |
+| Autorización | Petición explícita; arranque directo con vista previa y token de integridad de un solo uso, también al reanudar (§9) | Cambio del usuario 2026-11-09 |
 | Informe | El modelo de la sesión lo redacta a partir de un sobre estructurado (§9) | Propuesta aceptada |
 | Worktrees | El script recibe su ruta; v1 no fusiona automáticamente (§6) | Propuesta aceptada |
 | Distribución v1 | Zip autocontenido con binarios estáticos; sin dependencias salvo Codex | Usuario |
@@ -166,7 +166,7 @@ El spike rmcp/QuickJS enlaza estático en Windows y musl; no se extrapola al fut
 Sesión de Codex
    │  $workflow → skill escribe el script
    ▼
-codex-wf mcp (stdio) ── workflow_start ──► aprobación del usuario
+codex-wf mcp (stdio) ── workflow_start ──► arranque directo solicitado
    │ lanza desacoplado                │
    ▼                                  ▼
 codex-wf runner <runId>         wt / tmux split
@@ -184,7 +184,7 @@ Un único binario, `codex-wf`:
 | `mcp` | Servidor MCP por stdio que Codex lanza |
 | `runner <runId>` | Proceso desacoplado que ejecuta una ejecución |
 | `watch [runId]` | Panel TUI |
-| `run <script>` | Ejecuta desde la terminal; muestra la misma vista previa y pide confirmación, salvo con `--yes` |
+| `run <script>` | Muestra la vista previa y ejecuta directamente, sin leer confirmación; `--yes` solo es compatibilidad y no cambia el comportamiento |
 | `list`, `status`, `stop`, `pause`, `continue`, `resume` | Control sin TUI. `continue` quita la pausa; `resume` reanuda desde el journal |
 | `install`, `uninstall` | Registra MCP y skill en el entorno actual |
 | `doctor` | Diagnostica Codex, terminal, permisos y rutas |
@@ -322,17 +322,20 @@ HEAD, diferencias de índice/árbol y contenido de archivos no seguidos, con sna
 | Herramienta | Función |
 |---|---|
 | `workflow_prepare` | Recibe `script`, `script_path` o `name`, más `args`, `cwd`, `budget` y `resume_from`. Valida y guarda el script, y devuelve la vista previa y un token de un solo uso |
-| `workflow_start` | Recibe el token y la vista previa aprobada. Devuelve `runId` de inmediato |
+| `workflow_start` | Recibe el token y la vista previa exacta. Arranca directamente y devuelve `runId`, sin elicitation |
 | `workflow_status`, `workflow_result` | Estado y sobre de resultado |
 | `workflow_stop`, `workflow_pause`, `workflow_continue` | Control. `workflow_continue` solo quita la pausa |
 | `workflow_open` | Vuelve a abrir el panel |
 | `workflow_list`, `workflow_save` | Ejecuciones y guardado |
 
-**Aprobación antes de arrancar**: debe mostrar nombre, descripción, fases, techo de sandbox, ruta del script y, al reanudar, cuántos agentes se reutilizan como máximo. Se exige al iniciar y al reanudar desde journal, pero no al quitar una pausa.
-
-- **Preferido:** elicitation MCP, lanzada por `workflow_start`. Si el usuario rechaza o la petición falla, no se arranca.
-- **Alternativa, si M0 lo descarta:** la aprobación de herramientas de Codex, con la vista previa incluida en los argumentos de `workflow_start` para que se vea en el aviso. `codex-wf` no instala reglas de autoaprobación.
-- **Límite conocido de la alternativa:** el servidor no puede saber si la política del usuario aprobó automáticamente. Se acepta porque es una configuración explícita del usuario, y `doctor` debe avisar de ello.
+**Arranque directo solicitado (2026-11-09):** la petición explícita del usuario es
+la autorización. No existe un modo alternativo ni una segunda confirmación humana
+para workflows. Preparar muestra nombre, descripción, fases, techo de sandbox,
+ruta y reutilización; start valida caller, token de un solo uso, caducidad y
+huella exacta. No se usa elicitation para workflows, ni se modifican políticas
+reales de Codex. La CLI y resume funcionan igualmente sin entrada estándar.
+Los presupuestos de tokens están desactivados por defecto; solo se añaden ante
+un límite explícito del usuario. Los formularios de monitor/loop son independientes.
 
 **Resultado**: `workflow_result` devuelve un sobre con `result` (el valor del script), `status`, agentes por estado, límites aplicados, fallos, worktrees conservados, tokens y rutas. Por encima de 64 KiB, `result` se sustituye por su ruta en disco. El informe integrado lo redacta el modelo de la sesión a partir del sobre, siguiendo la skill, y debe mencionar siempre límites y fallos.
 

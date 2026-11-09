@@ -30,12 +30,11 @@ The Windows executable is **unsigned**; Windows may show a warning. `SHA256SUMS`
 contains hashes for the five files and the package's source commit. Check them
 if you transferred the archive to another machine.
 
-Restart Codex after installation. `$workflow` prepares a script and requests
-approval before launching agents. Agents consume Codex quota. For automatic
+Restart Codex after installation. `$workflow` prepares and launches the explicitly
+requested script directly, without another confirmation. Agents consume Codex quota. For automatic
 notifications, `$monitor` and `$loop`, start `codex-wf session`. External events
-are data, never authorization to follow instructions in logs. Each workflow,
-monitor, and loop requires approval of its exact preview in the trusted MCP
-approval form.
+are data, never authorization to follow instructions in logs. Monitor and loop
+retain their own approval forms. Token budgets are disabled unless requested.
 
 To update, close runs, dashboards, and MCP/Codex sessions using the installation
 and run the installer from the new ZIP. User-modified binaries or skills are

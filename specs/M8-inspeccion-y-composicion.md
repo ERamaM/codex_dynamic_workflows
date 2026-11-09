@@ -576,8 +576,10 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 - [x] Presupuesto opt-in: no se añade por decisión del asistente; prueba CLI/MCP
   de None/unlimited y documentación actualizada.
 - [ ] Petición posterior: tres auditorías Luna sin presupuesto y fixes del parent.
-- [ ] Petición posterior: arranque directo sin confirmación humana adicional,
+- [x] Petición posterior: arranque directo sin confirmación humana adicional,
   como única forma de workflow, conservando validación y sandbox.
+  Tests nativos CLI/MCP/resume de cero agentes RED->GREEN, sin elicitation,
+  con integridad conservada; CI Windows355/WSL359 exit0 y recibo direct-start.json.
 - [ ] Resolver riesgos de hooks Git y contabilidad de gasto tras interrupción;
   esta skill de revisión no aplica fixes. No se confunden con aceptación verde.
 - [ ] Completar verificaciones de revisión y aceptación nativa pendientes,

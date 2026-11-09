@@ -59,7 +59,7 @@ impl WorkflowService {
         self.tokens
             .retain(|_, p| now.saturating_duration_since(p.issued_at()) < Duration::from_mins(15));
         if self.tokens.len() >= 256 {
-            return Err("too many pending approvals (256); finish or wait for expiration".into());
+            return Err("too many pending starts (256); finish or wait for expiration".into());
         }
         let resume = request
             .resume_from

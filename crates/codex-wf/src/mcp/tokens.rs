@@ -44,7 +44,7 @@ impl PendingStart {
     }
     fn verify(&self, now: Instant) -> Result<(), String> {
         if now.saturating_duration_since(self.issued) >= Duration::from_mins(15) {
-            return Err("approval token expired; prepare again".into());
+            return Err("start token expired; prepare again".into());
         }
         if fingerprint(&self.candidate)? != self.fingerprint {
             return Err("prepared script or configuration changed; prepare again".into());
@@ -54,17 +54,13 @@ impl PendingStart {
         }
         Ok(())
     }
-    /// Launch only after the trusted approval provider accepted this exact preview.
+    /// Launch the exact prepared workflow in response to the user's execution request.
     /// # Errors
-    /// Rejects refusal, expiration, changed files, active resume or launch failures.
+    /// Rejects expiration, changed files, active resume or launch failures.
     pub fn launch(
         self,
-        approved: bool,
         launch: impl FnOnce(&RunDir) -> Result<u32, String>,
     ) -> Result<String, String> {
-        if !approved {
-            return Err("workflow was not approved; no runner started".into());
-        }
         self.verify(Instant::now())?;
         let target = if let Some(original) = &self.resume {
             let _lease = wf_store::RunLock::acquire(original).map_err(|e| e.to_string())?;
@@ -135,9 +131,9 @@ impl WorkflowService {
             tokens: HashMap::new(),
         }
     }
-    /// Consume the token before approval, preventing simultaneous/replayed starts.
+    /// Consume the token before launch, preventing simultaneous/replayed starts.
     /// # Errors
-    /// Rejects missing, expired, modified or mismatched requests. Even refusal consumes it.
+    /// Rejects missing, expired, modified or mismatched requests; every attempt consumes it.
     pub fn take(
         &mut self,
         token: &str,
@@ -147,9 +143,9 @@ impl WorkflowService {
         let pending = self
             .tokens
             .remove(token)
-            .ok_or("invalid or consumed approval token")?;
+            .ok_or("invalid or consumed start token")?;
         if pending.preview != preview {
-            return Err("approval preview does not match prepared preview".into());
+            return Err("start preview does not match prepared preview".into());
         }
         pending.verify(now)?;
         Ok(pending)

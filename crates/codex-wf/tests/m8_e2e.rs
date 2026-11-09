@@ -82,7 +82,7 @@ impl Case {
         let config = codex_wf::runner::RunConfig::new(self.cwd.clone(), args, None);
         let dir =
             codex_wf::commands::prepare_run(&self.root.join("state"), source, &config).unwrap();
-        codex_wf::commands::approve(&codex_wf::commands::preview(&dir, false).unwrap(), true)
+        codex_wf::commands::show_preview(&codex_wf::commands::preview(&dir, false).unwrap())
             .unwrap();
         let backend = Arc::new(CappedBackend(wf_codex::CodexBackend {
             program: wf_codex::resolve_codex(&wf_codex::Env::current()).unwrap(),
