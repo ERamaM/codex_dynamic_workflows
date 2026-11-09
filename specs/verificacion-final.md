@@ -2,6 +2,12 @@
 
 ## Correcciones de auditoría (2026-11-09)
 
+- Worktrees: regresión RED confirmó borrado de entregables ignorados por Git.
+  finish conserva cualquier cambio, incluidos ignorados; snapshot incorpora su
+  contenido para invalidar reutilización tras editarlo. Cuatro tests Git reales
+  de worktree y workspace Windows pasan, sin Codex/modelos. No se borran outputs
+  arbitrarios bajo la etiqueta de basura; la limpieza exige inspección de propiedad.
+
 - Límite configurable: regresión RED (max_items=1 admitía dos agentes),
   corregida para parallel y pipeline antes de ejecutar thunks. Se conserva el techo4096.
   cargo xtask check y cargo test --workspace --locked pasan en Windows

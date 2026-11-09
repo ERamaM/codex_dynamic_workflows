@@ -39,6 +39,28 @@ fn worktree_outside_git_repo_fails_with_clear_reason() {
 }
 
 #[test]
+fn ignored_deliverables_survive_cleanup_and_invalidate_reuse_when_edited() {
+    let root = repo();
+    std::fs::write(root.path().join(".gitignore"), "deliverable/\n").unwrap();
+    git(root.path(), &["add", ".gitignore"]);
+    git(
+        root.path(),
+        &["commit", "-m", "ignore generated deliverables"],
+    );
+    let path = root.path().join("tree");
+    let worktree = Worktree::create(root.path(), &path).unwrap();
+    std::fs::create_dir(path.join("deliverable")).unwrap();
+    let output = path.join("deliverable/result.txt");
+    std::fs::write(&output, "valuable output").unwrap();
+    let result = worktree.finish().unwrap();
+    assert!(result.changed, "ignored data must prevent worktree removal");
+    assert_eq!(std::fs::read_to_string(&output).unwrap(), "valuable output");
+    assert!(Worktree::unchanged(&result));
+    std::fs::write(&output, "edited output").unwrap();
+    assert!(!Worktree::unchanged(&result));
+}
+
+#[test]
 fn unchanged_worktree_is_removed() {
     let root = repo();
     let path = root.path().join("tree");

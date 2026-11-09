@@ -125,6 +125,10 @@ Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Co
 
 ## Aceptación
 
+- [x] Auditoría 2026-11-09: conservar entregables ignorados por Git y detectar
+  cambios en su contenido antes de reutilizar. Regresión RED->GREEN, cuatro tests
+  worktree y checks/workspace Windows pasan; CI final multiplataforma pendiente.
+
 - [x] `cargo xtask ci` pasa en Windows y WSL.
 - [ ] Los fin a fin pasan en ambos entornos. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.
 - [ ] Parar un workflow no deja procesos de `codex` vivos. **Justificado:** D2, Linux requiere login; evidencia Windows y fixtures nativos en el cierre final.

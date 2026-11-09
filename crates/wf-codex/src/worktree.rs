@@ -107,7 +107,8 @@ fn snapshot(path: &Path) -> Result<String, String> {
             "--cached",
         ],
     )?);
-    let untracked = git(path, &["ls-files", "--others", "--exclude-standard", "-z"])?;
+    // Ignored outputs may be valuable deliverables too; include their content in reuse.
+    let untracked = git(path, &["ls-files", "--others", "-z"])?;
     for name in untracked.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         hash.update(name.len().to_le_bytes());
         hash.update(name);
@@ -186,7 +187,12 @@ impl Worktree {
         let changed = head(&self.path)? != self.original_head
             || !git(
                 &self.path,
-                &["status", "--porcelain=v1", "--untracked-files=all"],
+                &[
+                    "status",
+                    "--porcelain=v1",
+                    "--untracked-files=all",
+                    "--ignored",
+                ],
             )?
             .is_empty();
         let info = WorktreeInfo {
