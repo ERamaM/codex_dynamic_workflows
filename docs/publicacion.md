@@ -183,10 +183,19 @@ temporary home: both still failed (`BLOCKED` / `incomplete`, zero tools), and
 temporary authentication was removed. The 29 successful tools in the actual
 audits do not turn these separate failed acceptance tests green.
 
-The real installation update returned Windows shared-file lock error 33 while
+The earlier real installation update returned Windows shared-file lock error 33 while
 four existing MCP callers used the installation. Configuration and binary
 hashes stayed unchanged; no callers were killed and no activity guard was
 removed. Close those Codex callers before updating from a separate terminal.
 The normal installer preserves modified skills. The local verification record
 also identifies a prepared updater for the two known, hash-verified preparation
 hotfixes; it preserves unknown edits and does not forge ownership metadata.
+
+On the later explicit reinstall request, all runs were checked and the four idle
+codex-wf MCP processes were stopped. The normal installer then updated the actual
+Windows installation. Its executable matches the verified ZIP payload, all six
+skill files match, unrelated configuration is preserved, and doctor passes.
+The installed MCP executable starts without elicitation and returns `{answer:4}`
+through workflow_wait in a temporary-home, zero-agent probe. Reopen Codex to load
+the new MCP connections and skills; the stopped stdio connections are not claimed
+to have reconnected automatically. The previous installation blocker is resolved.

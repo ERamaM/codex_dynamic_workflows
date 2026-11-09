@@ -1,0 +1,42 @@
+{
+  "installation": {
+    "updated": true,
+    "sourceCommit": "475737cc00b3ce46b3d8a9759eff0f94ad45036f",
+    "binarySha256": "a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af",
+    "unrelatedConfigPreserved": true,
+    "doctorExitCode": 0,
+    "authenticationRead": false,
+    "modelCalls": 0
+  },
+  "nativeMcpProbe": {
+    "binarySha256": "a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af",
+    "runId": "run-1794226493614-d5c0ebfadb32463588abc0b9b9b2b482",
+    "status": "completed",
+    "result": {
+      "answer": 4
+    },
+    "agents": 0,
+    "models": 0,
+    "temporaryCodexHome": true,
+    "realConfigTouched": false,
+    "clientHasElicitationCapability": false,
+    "confirmationRequests": 0,
+    "tokenBudget": null,
+    "waitReturnedTerminalResult": true,
+    "panelOpened": false
+  },
+  "stoppedIdleMcpProcesses": 4,
+  "guardsPreserved": true,
+  "unknownEditsPreserved": true,
+  "knownHotfixOwnershipVerifiedAgainstGit": "2cbc08a64f72d5ae9fe0b95da30d962a6371c0e7",
+  "callerConnectionsNeedReload": true,
+  "ci": {
+    "command": "cargo xtask ci",
+    "exitCode": 0,
+    "passedTests": 360,
+    "temporaryCodexHome": true,
+    "modelCalls": 0,
+    "logSha256": "f74909a25ed59800b084d291228043c3d778af47bbe36b063b6b297ffdb7a540"
+  },
+  "cleanupReceipt": ".test-homes/reinstall-cleanup.json"
+}

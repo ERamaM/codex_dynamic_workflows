@@ -594,10 +594,11 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
   política, auth temporal retirada. P1/P2 y licencia/destino requieren pasos externos.
 - [x] Package Windows y WSL nativo del commit475737c, ZIP y checksum verificados,
   MCP empaquetado sin elicitation devuelve4 por workflow_wait; recibo bug-fixes-release.json.
-- [ ] Actualizar instalación real al ZIP nuevo. **Justificado:** intento real con
-  escalación devolvió os error33 con cuatro callers MCP activos; hashes de config
-  y binario intactos. No se cierran sesiones ajenas. Updater preparado, pendiente
-  ejecutar tras cerrar Codex; detalles en verificacion-final.md.
+- [x] Actualizar instalación real al ZIP nuevo: petición posterior «reinstala»,
+  cuatro MCP ociosos detenidos tras comprobar actividad, migración de dos hotfixes
+  propios contrastados con Git original, installer/doctor exit0, binario y seis
+  assets verificados. Probe MCP sin elicitation devuelve4 por workflow_wait;
+  reabrir Codex para recargar conexiones y skills. Detalles en verificacion-final.md.
 
 ## Fuera de alcance
 

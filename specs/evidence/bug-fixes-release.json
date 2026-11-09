@@ -155,16 +155,26 @@
     "scope": "Only the two previously failed cases; no bypass, sandbox relaxation or success claim. Real audits separately recorded 29 completed tools."
   },
   "realInstallation": {
-    "updated": false,
-    "receipt": {
+    "updated": true,
+    "reason": "Later explicit reinstall stopped only verified idle MCP callers; normal installer applied update successfully.",
+    "preparedUpdater": "spikes/m0/private/apply-bug-fixes-update.py",
+    "updaterExecution": "Applied and verified; caller stdio connections still need Codex reload.",
+    "previousAttempt": {
       "binarySha256": "1A31B8BEB29E838FB6C34A35C3B3DA93FE7B31510F6E1B12EE059EA909B630D1",
       "exitCode": 1,
       "binaryUnchanged": true,
       "configUnchanged": true
     },
-    "reason": "Windows shared-file lock (os error 33); four existing MCP callers observed. No sessions killed or guard removed. Config and installed binary unchanged.",
-    "preparedUpdater": "spikes/m0/private/apply-bug-fixes-update.py",
-    "updaterExecution": "Syntax checked only; not claimed applied. Close calling Codex sessions, run from separate PowerShell, then reopen Codex."
+    "receipt": {
+      "updated": true,
+      "sourceCommit": "475737cc00b3ce46b3d8a9759eff0f94ad45036f",
+      "binarySha256": "a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af",
+      "unrelatedConfigPreserved": true,
+      "doctorExitCode": 0,
+      "authenticationRead": false,
+      "modelCalls": 0
+    },
+    "verification": "specs/evidence/reinstall-windows.json"
   },
   "skills": {
     "validated": 4,
@@ -180,7 +190,6 @@
     "D8 temporary-home tool policy and the two failed native cases",
     "P1 Windows Terminal visual acceptance",
     "P2 host-close acceptance",
-    "Close live MCP callers and apply prepared real installation update",
     "Owner license/contact/destination and explicit publication authorization"
   ],
   "publication": {

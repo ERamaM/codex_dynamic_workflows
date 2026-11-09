@@ -1,5 +1,38 @@
 # Verificación final
 
+## Reinstalación real Windows (2026-11-09)
+
+Petición explícita posterior «reinstala»: actualización aplicada, no solo preparada.
+Se comprobaron runs completed/prepared, ausencia de runners, monitores y sesiones
+alojadas; se detuvieron únicamente cuatro procesos codex-wf.exe mcp identificados
+por ruta y argumentos. Codex y las otras aplicaciones no se cerraron. El instalador
+normal conservó sus guards; no se borraron leases ni se falseó el manifest.
+
+El migrador detectó que el recibo de preparación seguía a otro hotfix anterior:
+el manifest conservaba el texto original. Se contrastaron sus hashes con los
+blobs Git del paquete2cbc08a y con el binario anterior; los dos archivos actuales
+coincidían exactamente con nuestros hotfixes conocidos. Solo se respaldaron y
+migraron esos dos textos; no se admiten cambios desconocidos por esa excepción.
+
+Binario instalado %USERPROFILE%\.codex-wf\bin\codex-wf.exe coincide byte a byte
+con el payload Windows del ZIP actual, SHA256
+`a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af`,
+fuente475737cc00b3ce46b3d8a9759eff0f94ad45036f. Los seis archivos de skills
+coinciden con las fuentes embebidas; configuración ajena al plugin conservada,
+auth no leída ni copiada y cero modelos. Doctor exit0.
+
+Probe MCP del binario instalado con home temporal, sin capacidad elicitation:
+arranca y workflow_wait devuelve {answer:4}, cero agentes y presupuesto null.
+Hace falta reabrir Codex para recargar sus conexiones MCP y skills; no se afirma
+que las conexiones stdio cerradas ya estén reconectadas en las sesiones abiertas.
+Recibo local .test-homes/bugs-release/real-update-receipt.json y probe en
+.test-homes/reinstall-native/receipt.json. El bloqueo de reinstalación descrito
+debajo es histórico y queda resuelto; D2/D8/P1/P2 se mantienen separados.
+`cargo xtask ci` Windows vuelve a pasar:360 tests, fmt/clippy/docs/deny completos,
+exit0 y CODEX_HOME temporal, sin modelos (.test-homes/reinstall-windows-ci.log).
+Recibo saneado evidence/reinstall-windows.json. Los targets regenerados se
+retiran tras el commit/check final; resultado efectivo en .test-homes/reinstall-cleanup.json.
+
 ## Cierre de correcciones y paquete (2026-11-09)
 
 Cinco bugs corregidos con TDD y commits separados; tres auditorías Luna high sin
