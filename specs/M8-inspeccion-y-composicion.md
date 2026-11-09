@@ -600,6 +600,18 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
   assets verificados. Probe MCP sin elicitation devuelve4 por workflow_wait;
   reabrir Codex para recargar conexiones y skills. Detalles en verificacion-final.md.
 
+## Corrección del ejemplo quality-scan-luna-v2 (2026-11-09)
+
+- [x] Reproducir con cuatro regresiones QuickJS y FakeBackend el fallo de args
+  null, la interpolación undefined con límites parciales y la falta de validación.
+- [x] Admitir argumentos omitidos/{}, dejar límites de inspección sin configurar
+  por defecto y validar enteros positivos seguros antes de iniciar el agente.
+- [x] Mantener el resultado incomplete cuando falla el backend; ejemplo en inglés
+  con respuesta solicitada en español, sin modificar los otros ejemplos ajenos.
+- [x] CI completo Windows364/WSL368, exit0; recibo quality-scan-args.json.
+  Primer fallo Windows de espera de PID de monitor conservado; repetición
+  focalizada y CI completo posterior verdes sin modificar ese test.
+
 ## Fuera de alcance
 
 - `ultra`, publicar comentarios en PR y `--fix`.

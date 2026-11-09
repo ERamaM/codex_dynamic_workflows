@@ -1,0 +1,48 @@
+{
+  "reviewRunId": "run-1794227013305-b1b837a5cb89420faf7c7239ba7df824",
+  "originalWorkflowVerdict": "PLAUSIBLE (unchanged)",
+  "parentReproduction": "Four QuickJS/FakeBackend regressions failed before the fix and passed afterward",
+  "regressionTests": 4,
+  "redLogSha256": "cbac8c6e3b5b91637cbbb6367904e6299f908cb6625448db28c57c9af9d9378b",
+  "greenLogSha256": "4dbe57a0836e7bbd5046a334a8a4f86b0c967f79c1c90c356a5f0e8cbbc8a52c",
+  "originalExampleSha256": "85f5dca7c5d09903e8c0a4705dec4530d1abed8ff95919252b11efc3017da28e",
+  "fixedExampleSha256": "b9232e4285d24b54a455c823d19cf781ccff069cdac9c34f317cc81df7aa2097",
+  "testSourceSha256": "7b18dad7cd8048f396a3604cb509f1b34202d01bd432fcc516f08685debbd4b6",
+  "semantics": {
+    "omittedOrNullArgs": "empty object",
+    "omittedInspectionLimits": "unset",
+    "explicitInspectionLimits": "positive safe integers; invalid values fail before backend invocation",
+    "tokenBudget": "unset",
+    "backendFailure": "incomplete result retained"
+  },
+  "ci": {
+    "windows": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 364,
+      "logSha256": "716b0506de39d716382e3f4925e0a40e1145ea07c412a3f505f47be7a2ca2a28",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    },
+    "linux": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 368,
+      "logSha256": "b39ca6d688cb4511960a9337b075c118019d2bc2d65fe2caf6ecbee64f550b74",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    }
+  },
+  "firstWindowsCi": "Failed waiting five seconds for monitor child PID. Unchanged focused test and subsequent complete CI passed; no cause asserted and no timeout relaxed.",
+  "preservedUnrelatedFiles": {
+    "examples/luna-dos-tres.js": "7212f32493ff1a6f5e39d51294a46b45d2bbf5e052766173ff093139b7287f77",
+    "examples/quality-scan-luna.js": "66b87e5cd1e0a7e025297e936b2a2e053a08be98165d0b42c03138b46cf2fe4c",
+    "dist/codex-wf-0.1.0.zip": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205"
+  },
+  "gitBranch": "main",
+  "realCodexConfigurationTouched": false,
+  "cleanupReceipts": [
+    ".test-homes/quality-scan-cleanup.json",
+    ".test-homes/quality-scan-cleanup-linux.json"
+  ]
+}

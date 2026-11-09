@@ -1,5 +1,31 @@
 # Verificación final
 
+## Corrección de argumentos del ejemplo quality-scan-luna-v2 (2026-11-09)
+
+Hallazgo original PLAUSIBLE del run run-1794227013305-b1b837a5cb89420faf7c7239ba7df824;
+su veredicto original no se modifica. El parent reproduce con cuatro tests de
+QuickJS/FakeBackend: args null lanza antes del agente, un límite omitido aparece
+como undefined y se aceptan entradas inválidas. Las cuatro regresiones fallan
+antes y pasan después; también se conserva incomplete al fallar el backend.
+
+El ejemplo usa args omitido/null como {}, valida la forma objeto y enteros
+positivos seguros para maxToolCalls/maxLinesPerTool si se proporcionan. No impone
+límites de inspección ni presupuesto de tokens por defecto. Se incorpora a Git
+el ejemplo corregido para que sus tests sean reproducibles; el original queda
+en .test-homes/quality-scan-fix/original.js. Texto de código/prompt en inglés,
+respuesta del informe en español conservada. Los otros ejemplos sin seguimiento
+y el ZIP se preservan. No se lanzan modelos ni workflows reales en estos tests;
+CODEX_HOME temporal. `cargo xtask ci` completo pasa en Windows364 y WSL368,
+exit0, con fmt/clippy, workspace, docs y deny. Recibo evidence/quality-scan-args.json.
+El primer CI Windows falló en cancel_kills_process_tree porque el PID del hijo
+no llegó en5 segundos; se conserva .test-homes/quality-scan-windows-ci.log.
+La repetición focalizada sin cambios y el CI completo posterior pasan. No se
+relajan timeouts ni se atribuye una causa no comprobada. El marcador Linux
+anterior era antiguo; se esperó a la salida nueva y al log completo de esta pasada.
+La limpieza posterior al commit/check conserva fuentes, ZIP, instalación y
+evidencias; resultados efectivos en .test-homes/quality-scan-cleanup.json y
+.test-homes/quality-scan-cleanup-linux.json. No recompilar después de retirarlos.
+
 ## Reinstalación real Windows (2026-11-09)
 
 Petición explícita posterior «reinstala»: actualización aplicada, no solo preparada.
