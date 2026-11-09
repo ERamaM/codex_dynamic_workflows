@@ -56,9 +56,11 @@ To update, close processes using the installation and run the new ZIP installer.
 `uninstall` preserves runs. `uninstall --purge` removes eligible runs while
 preserving worktrees, unreadable data and unrelated changes with a warning.
 
-The existing local ZIP predates the latest instruction changes. It is **not** a
-release of the current source tree; rebuild and validate a source-bound package
-before distributing it. Native acceptance still has documented open steps.
+The [release receipt](specs/evidence/bug-fixes-release.json) identifies the current
+local ZIP and its exact source commit. Packaging passes on both platforms and
+Windows smoke passes; Linux authenticated smoke and other native acceptance
+steps remain open. The local installed plugin can still be older when a live
+MCP process prevents replacement; package validation does not prove installation.
 
 ## Use from Codex
 

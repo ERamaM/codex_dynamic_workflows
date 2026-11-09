@@ -168,9 +168,25 @@ Complete native acceptance D2/D8/P1/P2 documented in the
 [final verification record](../specs/verificacion-final.md). The later reviews
 had no token budgets; the supported source defects have regression-backed fixes.
 
-The current ZIP comes from an earlier source and retains instructions from
-before the local workflow skill improvements. It was not regenerated as part of
-this documentation preparation. Produce a package tied to the final commit,
-verify hashes, and repeat only the applicable gates. Do not present the earlier
-ZIP as containing this task's changes. Final command results are recorded in
-the verification record and the source-bound publication evidence.
+The updated local ZIP is tied to source commit
+`475737cc00b3ce46b3d8a9759eff0f94ad45036f`; see the
+[release receipt](../specs/evidence/bug-fixes-release.json). Windows packaging
+and its native WSL package child passed with matching provenance and hashes.
+Windows smoke passed, including a real Luna agent. Linux smoke passed all
+package checks except its authenticated agent gate; no Windows credentials were
+transferred to Linux. Its overall result remains failed, with D2 still open.
+
+A packaged MCP process with no elicitation capability started directly and
+returned `{answer:4}` through `workflow_wait`, with zero agents and no budget.
+The two previously failed D8 native tests were retried once with Luna in a fresh
+temporary home: both still failed (`BLOCKED` / `incomplete`, zero tools), and
+temporary authentication was removed. The 29 successful tools in the actual
+audits do not turn these separate failed acceptance tests green.
+
+The real installation update returned Windows shared-file lock error 33 while
+four existing MCP callers used the installation. Configuration and binary
+hashes stayed unchanged; no callers were killed and no activity guard was
+removed. Close those Codex callers before updating from a separate terminal.
+The normal installer preserves modified skills. The local verification record
+also identifies a prepared updater for the two known, hash-verified preparation
+hotfixes; it preserves unknown edits and does not forge ownership metadata.

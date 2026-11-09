@@ -1,0 +1,219 @@
+{
+  "sourceCommit": "475737cc00b3ce46b3d8a9759eff0f94ad45036f",
+  "package": "dist/codex-wf-0.1.0.zip",
+  "packageSha256": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205",
+  "payloadSha256": {
+    "LEEME.md": "75e7e55e05ec84eedf4c83b508231631764d7109db1055d534584666236cd4eb",
+    "bin/linux-x86_64/codex-wf": "a20eafac3628a92f12813de403cfb56991cab83a315528108a56af95860ca24e",
+    "bin/windows-x86_64/codex-wf.exe": "a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af",
+    "install.cmd": "41fe99472c5a5de7b04484de881616f16f95d92a8e63ae0c337a37ebe68bdc7b",
+    "install.sh": "7b967a94bc8817cfd0286d407df8913e68273852613ba79752211b41bad3cc71"
+  },
+  "packageValidation": {
+    "windowsCommand": "cargo xtask package",
+    "windowsExitCode": 0,
+    "linuxCommand": "cargo xtask package --windows-binary <verified PE> --windows-provenance <matching record> --output <ZIP>",
+    "linuxExitCode": 0,
+    "linuxInvocation": "Native WSL child of Windows package command, both exits verified",
+    "logSha256": "8dc042edb39cb5f4e7c8d675e643ea8aafb949d27e6e7ea703bfcdcb6b5ee55b",
+    "sourceExport": "Committed main, private alternate index, no branches or remotes added; original untracked examples untouched"
+  },
+  "smoke": {
+    "windows": {
+      "checks": {
+        "agent": {
+          "id": "run-1794220423623-78b7ccf33d1545b1b6dfdb380494b185",
+          "status": "passed"
+        },
+        "doctor": {
+          "status": "passed"
+        },
+        "install": {
+          "status": "passed"
+        },
+        "path": {
+          "developmentTools": false,
+          "status": "passed"
+        },
+        "quickjs": {
+          "id": "run-1794220423540-47be35d2f5d5441a886ac5c97b743ee4",
+          "status": "passed"
+        },
+        "static": {
+          "imports": [
+            "kernel32.dll",
+            "api-ms-win-core-synch-l1-2-0.dll",
+            "ntdll.dll",
+            "advapi32.dll",
+            "oleaut32.dll",
+            "bcryptprimitives.dll",
+            "shell32.dll",
+            "KERNEL32.dll",
+            "USER32.dll",
+            "ADVAPI32.dll"
+          ],
+          "status": "passed"
+        },
+        "uninstall": {
+          "sourcePreserved": true,
+          "status": "passed"
+        }
+      },
+      "packageSha256": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205",
+      "passed": true,
+      "platform": "windows",
+      "sourceCommit": "475737cc00b3ce46b3d8a9759eff0f94ad45036f",
+      "temporaryAuthRemoved": true,
+      "version": "0.1.0"
+    },
+    "linux": {
+      "checks": {
+        "agent": {
+          "error": "real-agent gate requires --auth-file (read only source)"
+        },
+        "doctor": {
+          "status": "passed"
+        },
+        "install": {
+          "status": "passed"
+        },
+        "path": {
+          "developmentTools": false,
+          "status": "passed"
+        },
+        "quickjs": {
+          "id": "run-1794220506856-521a384dea07465f8f8f9322b4b367a6",
+          "status": "passed"
+        },
+        "static": {
+          "ldd": "\tstatically linked\n",
+          "status": "passed"
+        },
+        "uninstall": {
+          "sourcePreserved": true,
+          "status": "passed"
+        }
+      },
+      "packageSha256": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205",
+      "passed": false,
+      "platform": "linux",
+      "sourceCommit": "475737cc00b3ce46b3d8a9759eff0f94ad45036f",
+      "temporaryAuthRemoved": true,
+      "version": "0.1.0"
+    },
+    "linuxAuthentication": "No fresh native login; prior refresh failure D2 remains. Current smoke deliberately omits --auth-file rather than repeating known failed refresh or transferring Windows credentials. Other package checks executed; overall Linux smoke is NOT passed."
+  },
+  "directStartPackagedMcp": {
+    "binarySha256": "a05b3a6ffc1b315643a836e6eba4f7066773bdb1c2103d02f523e5c0e62656af",
+    "runId": "run-1794220634291-fe0eb036aa5b451fa13c8f4fb75253cd",
+    "status": "completed",
+    "result": {
+      "answer": 4
+    },
+    "agents": 0,
+    "models": 0,
+    "temporaryCodexHome": true,
+    "realConfigTouched": false,
+    "clientHasElicitationCapability": false,
+    "confirmationRequests": 0,
+    "tokenBudget": null,
+    "waitReturnedTerminalResult": true,
+    "panelOpened": false
+  },
+  "d8Retry": {
+    "testsFailed": 2,
+    "nativeCalls": 2,
+    "modelRequested": "gpt-6-luna",
+    "tokenBudget": null,
+    "cases": {
+      "panel": {
+        "nativeCalls": 1,
+        "nativeVersion": "codex-cli 0.167.0",
+        "status": {
+          "type": "completed"
+        },
+        "activityEvents": 1,
+        "toolEvents": 0,
+        "successfulTools": 0,
+        "timedOut": false,
+        "resultStatus": "BLOCKED"
+      },
+      "review": {
+        "nativeCalls": 1,
+        "nativeVersion": "codex-cli 0.167.0",
+        "status": {
+          "type": "completed"
+        },
+        "activityEvents": 2,
+        "toolEvents": 0,
+        "successfulTools": 0,
+        "timedOut": false,
+        "resultStatus": "incomplete"
+      }
+    },
+    "temporaryAuthRemoved": true,
+    "scope": "Only the two previously failed cases; no bypass, sandbox relaxation or success claim. Real audits separately recorded 29 completed tools."
+  },
+  "realInstallation": {
+    "updated": false,
+    "receipt": {
+      "binarySha256": "1A31B8BEB29E838FB6C34A35C3B3DA93FE7B31510F6E1B12EE059EA909B630D1",
+      "exitCode": 1,
+      "binaryUnchanged": true,
+      "configUnchanged": true
+    },
+    "reason": "Windows shared-file lock (os error 33); four existing MCP callers observed. No sessions killed or guard removed. Config and installed binary unchanged.",
+    "preparedUpdater": "spikes/m0/private/apply-bug-fixes-update.py",
+    "updaterExecution": "Syntax checked only; not claimed applied. Close calling Codex sessions, run from separate PowerShell, then reopen Codex."
+  },
+  "skills": {
+    "validated": 4,
+    "names": [
+      "workflow",
+      "code-review",
+      "monitor",
+      "loop"
+    ]
+  },
+  "remainingManual": [
+    "D2 native Linux login and authenticated smoke",
+    "D8 temporary-home tool policy and the two failed native cases",
+    "P1 Windows Terminal visual acceptance",
+    "P2 host-close acceptance",
+    "Close live MCP callers and apply prepared real installation update",
+    "Owner license/contact/destination and explicit publication authorization"
+  ],
+  "publication": {
+    "push": false,
+    "remotesAdded": false,
+    "historyRewritten": false
+  },
+  "secrets": {
+    "scanner": "Gitleaks 8.30.1",
+    "windowsPublishableFiles": 331,
+    "regressionsPassed": 3,
+    "reachableHistoryFindings": 0,
+    "workingTreeFindings": 0,
+    "scope": "Tracked plus nonignored untracked publication inputs; local state excluded"
+  },
+  "linuxCleanup": {
+    "whenUnix": 1794221146.2358696,
+    "removed": {
+      "~/.cache/codex-wf-target": 913023539,
+      "~/.cache/codex-wf-publication-target": 1898557111,
+      "~/.cache/codex-wf-publication-source": 2153081
+    },
+    "removedLogicalBytes": 2813733731,
+    "commands": [
+      "Removed 2807 files, 870.7MiB total",
+      "Removed 5843 files, 1.8GiB total"
+    ],
+    "sourceRepoPreserved": "~/code/dynamic_workflow",
+    "sourceRepoClean": true,
+    "noActiveOwnedProcesses": true,
+    "fixture": "Owned one-commit/no-remote fixture matched export manifest before removal",
+    "zipSha256": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205",
+    "toolchainsAndCodexPreserved": true,
+    "note": "Logical sizes; no claim of VHD physical compaction. Native user source repo and its Git history retained."
+  }
+}

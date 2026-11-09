@@ -1,5 +1,76 @@
 # Verificación final
 
+## Cierre de correcciones y paquete (2026-11-09)
+
+Cinco bugs corregidos con TDD y commits separados; tres auditorías Luna high sin
+presupuesto y nueve agentes completados. CI Windows360/WSL364 pasa completo,
+cuatro skills válidas; no se reutiliza un verde histórico para otro código.
+Los detalles y hashes están en evidence/bug-fixes-ci.json, luna-bug-audits.json
+y bug-fixes-release.json. Código de producto del paquete:475737cc00b3ce46b3d8a9759eff0f94ad45036f.
+Los commits posteriores solo documentan la verificación, no se atribuyen al binario.
+
+`cargo xtask package` Windows y su hijo nativo WSL `cargo xtask package
+--windows-binary ... --windows-provenance ... --output ...` pasan, exit0.
+Snapshot limpio de main con índice privado y puntero Git, sin crear ramas ni
+remotos y sin mover los tres ejemplos ajenos. ZIP actual:
+`$env:CODEX_WF_REPO\dist\codex-wf-0.1.0.zip`, SHA256
+`2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205`.
+Checksum externo, hashes de los cinco payloads y commit interno contrastados.
+PE crt-static solo DLLs del sistema; Linux musl statically linked.
+
+`cargo xtask smoke` Windows sobre ese ZIP pasa con agente real gpt-6-luna,
+home temporal privado y auth retirada; PATH sin herramientas de desarrollo.
+Linux ejecuta el mismo smoke: pasan estático, PATH, install, doctor, QuickJS y
+uninstall; falla el gate de agente por ausencia de --auth-file. Se omite esa
+copia deliberadamente porque D2 sigue sin login nuevo; no se repite refresh
+ya fallido ni se traslada auth Windows. **Smoke Linux NO está verde.**
+MCP nativo del ZIP, cliente sin elicitation, arranca directamente y devuelve
+{answer:4} mediante workflow_wait: cero agentes/modelos, presupuesto null,
+CODEX_HOME temporal y ningún diálogo de confirmación. No certifica push idle.
+
+**D8 revalidado:** los dos casos previamente fallidos M8 se repiten una vez,
+por la nueva evidencia de29 herramientas reales completadas en auditorías.
+Codex0.167.0, modelo pedido/configurado gpt-6-luna, dos llamadas nativas,
+home nuevo privado. Ambos fallan de nuevo: panel devuelve BLOCKED y review low
+incomplete/scope-error por política; cero herramientas y ningún timeout.
+Auth temporal retirada, composición previamente verde no se repite.
+No se debilita sandbox/política ni se marca aceptación nativa por inferencia.
+
+**Actualización real bloqueada:** primer intento no resolvió Codex dentro del
+sandbox; se repitió escalado con su ruta nativa. Devuelve Windows os error33
+(bloqueo compartido), con cuatro procesos MCP existentes observados. Config
+y binario reales mantienen sus hashes; instalado sigue el binario anterior
+`1a31b8beb29e838fb6c34a35c3b3da93fe7b31510f6e1b12ee059ea909b630d1`.
+No se mata ningún caller ni se elimina su guard. Updater concreto preparado y
+comprobado sintácticamente, **no aplicado**: tras cerrar las sesiones Codex,
+en una PowerShell separada ejecutar desde este repo:
+`python spikes/m0/private/apply-bug-fixes-update.py`.
+Solo migra nuestros dos hotfixes si coinciden con hashes del recibo y del
+manifest original, respalda su texto, preserva ediciones desconocidas y usa el
+instalador normal; no falsea ownership. Después reabrir Codex para cargar MCP.
+Extracción verificada retenida en .test-homes/bugs-release para ese paso.
+
+**NO GO para producción.** Quedan únicamente pasos externos/manuales: D2 login
+Linux y smoke autenticado; D8 política de herramientas en home temporal y sus
+dos casos fallidos; P1 inspección visual de WT; P2 cierre del host real; cerrar
+callers/aplicar actualización y elegir licencia/contacto/destino/autorización
+de publicación. No se hace push, no se añaden remotos ni se reescribe historia.
+La skill computer-use actual remite a su guidance, que prohíbe automatizar
+terminales; se verificó de nuevo esa restricción, no se reemplaza P1 con snapshots:
+`%USERPROFILE%/.codex/plugins/cache/openai-bundled/computer-use/26.1103.32239/skills/computer-use/SKILL.md`
+y `../../docs/guidance.md`: “Do not automate terminal applications such as Windows Terminal”.
+
+Limpieza periódica al cierre: después del último commit/check, retirar targets
+y duplicados propios solo tras comprobar procesos/rutas/propiedad; conservar
+ZIP/checksum, fuentes, ejemplos ajenos, evidencias, herramientas e instalación.
+El resultado efectivo se recoge en .test-homes/bugs-cleanup-receipt.json;
+no se da por realizada sin ese recibo. No recompilar inmediatamente después.
+Linux ya retiró2.813.733.731 bytes lógicos de sus dos targets y fixture CI propio,
+tras validar procesos, manifiesto y repo sintético de un commit/sin remotos;
+repo nativo y toolchains conservados. Recibo .test-homes/bugs-cleanup-linux.json.
+Escaneo Windows posterior de historial y331 archivos publicables:0 hallazgos
+sin justificar y tres regresiones pasan (.test-homes/bugs-final-secrets.log).
+
 ## Correcciones de auditoría (2026-11-09)
 
 Las tres revisiones persistentes concluyeron: nueve agentes gpt-6-luna high,

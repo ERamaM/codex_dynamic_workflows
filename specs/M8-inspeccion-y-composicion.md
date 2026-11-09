@@ -589,7 +589,15 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 - [ ] Completar verificaciones de revisión y aceptación nativa pendientes,
   generar paquete final y elegir licencia/destino antes de publicar/desplegar.
   **Justificado:** revisión y CI Windows360/WSL364 completadas; paquete actualizado
-  en preparación. D2/D8/P1/P2 y licencia/destino necesitan pasos externos al código.
+  generado desde475737c y smoke Windows verde; Linux falla solo gate autenticado
+  omitido por D2. Dos casos D8 repetidos una vez con Luna siguen bloqueados por
+  política, auth temporal retirada. P1/P2 y licencia/destino requieren pasos externos.
+- [x] Package Windows y WSL nativo del commit475737c, ZIP y checksum verificados,
+  MCP empaquetado sin elicitation devuelve4 por workflow_wait; recibo bug-fixes-release.json.
+- [ ] Actualizar instalación real al ZIP nuevo. **Justificado:** intento real con
+  escalación devolvió os error33 con cuatro callers MCP activos; hashes de config
+  y binario intactos. No se cierran sesiones ajenas. Updater preparado, pendiente
+  ejecutar tras cerrar Codex; detalles en verificacion-final.md.
 
 ## Fuera de alcance
 
