@@ -213,7 +213,11 @@ esa macro en Rust 1.99. `from_journal` devuelve Result para informar nothing to 
 JSON Schema usa 0.18.3 con drafts 2019/2020 y resolver sin I/O: las versiones recientes
 arrastraban MIT-0, fuera de deny.toml. No se relajó ninguna política.
 
-## Auditor?a posterior (2026-11-09)
+## Auditoría posterior (2026-11-09)
+
+- [x] Recuperar gasto conocido de agentes interrumpidos desde eventos, sin duplicar
+  totales de finales del journal; regresión RED->GREEN, 12 pruebas de reuso y
+  checks/workspace Windows pasan. Presupuestos siguen opcionales y desactivados por defecto.
 
 - [x] max_items inferior al techo4096 se aplica a parallel/pipeline antes de agentes;
-  regresi?n RED->GREEN y checks/workspace Windows pasan. CI final multiplataforma pendiente.
+  regresión RED->GREEN y checks/workspace Windows pasan. CI final multiplataforma pendiente.

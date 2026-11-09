@@ -113,7 +113,10 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
     }
     if resume {
         let entries = wf_store::read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
-        let policy = wf_engine::ReusePolicy::from_journal(&entries)?;
+        let policy = wf_engine::ReusePolicy::from_journal_and_events(
+            &entries,
+            &wf_store::read_events(dir).map_err(|e| e.to_string())?,
+        )?;
         writeln!(
             text,
             "Resume {}: at most {} cached agents",

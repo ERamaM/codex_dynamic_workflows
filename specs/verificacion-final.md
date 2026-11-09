@@ -2,6 +2,13 @@
 
 ## Correcciones de auditoría (2026-11-09)
 
+- Gasto interrumpido: RED recuperó3 de10 tokens conocidos. Reuso ahora reconcilia
+  eventos de agentes sin final y totales del journal para agentes terminados.
+  Dos reanudaciones mantienen10 y un límite explícito agotado impide otro backend;
+  no se inventa gasto desconocido ni se activa presupuesto por defecto.
+  Doce pruebas de reuso, cargo xtask check y workspace Windows pasan
+  (.test-homes/bugs-usage-tests.log; home temporal, cero modelos). CI/WSL pendientes.
+
 - Worktrees: regresión RED confirmó borrado de entregables ignorados por Git.
   finish conserva cualquier cambio, incluidos ignorados; snapshot incorpora su
   contenido para invalidar reutilización tras editarlo. Cuatro tests Git reales

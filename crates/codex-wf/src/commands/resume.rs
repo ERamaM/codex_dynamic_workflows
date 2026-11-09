@@ -16,7 +16,10 @@ pub fn validate_resume(dir: &RunDir, force: bool) -> Result<(), String> {
         return Err("nothing to resume".into());
     }
     let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
-    wf_engine::ReusePolicy::from_journal(&entries)?;
+    wf_engine::ReusePolicy::from_journal_and_events(
+        &entries,
+        &wf_store::read_events(dir).map_err(|e| e.to_string())?,
+    )?;
     Ok(())
 }
 /// # Errors

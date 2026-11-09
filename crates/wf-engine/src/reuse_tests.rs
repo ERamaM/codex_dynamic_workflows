@@ -259,6 +259,57 @@ fn budget_accumulates_across_resume() {
     assert_eq!(policy.spent(), 3);
 }
 
+#[tokio::test]
+async fn interrupted_usage_survives_multiple_resumes_without_double_counting() {
+    use wf_core::{EventSink, RunEvent};
+    let temp = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(temp.path(), "interrupted").unwrap();
+    let spec = AgentSpec::new("unfinished");
+    let mut entries = history(&[(AgentSpec::new("done"), true)], &[0]);
+    entries.push(JournalEntry::AgentStarted {
+        seq: 3,
+        agent_id: "agent-2".into(),
+        key: agent_key(&spec, 0),
+        sandbox: spec.sandbox,
+        isolated: false,
+    });
+    let mut journal = wf_store::Journal::open(dir.journal_path()).unwrap();
+    for entry in &entries {
+        journal.append(entry).unwrap();
+    }
+    drop(journal);
+    let sink = RunSink::acquire(dir.clone()).unwrap();
+    for id in ["agent-1", "agent-2"] {
+        sink.emit(&RunEvent::AgentUpdate {
+            id: id.into(),
+            event: AgentEvent::Tokens {
+                input: 5,
+                output: 2,
+            },
+        })
+        .unwrap();
+    }
+    drop(sink);
+    // The finished agent's journal total (3) is authoritative; only unfinished
+    // usage (7) must be recovered from events, on every subsequent resume.
+    for _ in 0..2 {
+        let _sink = RunSink::acquire(dir.clone()).unwrap();
+        let policy = ReusePolicy::from_journal_and_events(
+            &read_journal(dir.journal_path()).unwrap(),
+            &wf_store::read_events(&dir).unwrap(),
+        )
+        .unwrap();
+        assert_eq!(policy.spent(), 10);
+        let backend = Arc::new(FakeBackend::new(vec![]));
+        let scheduler = Scheduler::new(backend.clone(), Limits::default(), Some(10))
+            .unwrap()
+            .with_reuse(policy)
+            .unwrap();
+        assert!(scheduler.start_agent(spec.clone()).await.is_err());
+        assert_eq!(backend.requests().unwrap(), [] as [AgentSpec; 0]);
+    }
+}
+
 proptest::proptest! {
     #[test]
     fn reuse_respects_arbitrary_completion_orders_and_write_barriers(rows in proptest::collection::vec((proptest::bool::ANY,proptest::bool::ANY,proptest::bool::ANY,proptest::num::u8::ANY),1..20)){

@@ -106,6 +106,14 @@ impl WorktreeVerifier for GitVerifier {
     }
 }
 
+fn reuse_policy(dir: &RunDir, entries: &[JournalEntry]) -> Result<ReusePolicy, String> {
+    let events = wf_store::read_events(dir).map_err(|e| e.to_string())?;
+    Ok(
+        ReusePolicy::from_journal_and_events(entries, &events)?
+            .with_verifier(Arc::new(GitVerifier)),
+    )
+}
+
 /// Run a prepared workflow under an exclusive lease and local control listener.
 /// # Errors
 /// Reports invalid saved input, a competing runner or persistence/control errors.
@@ -135,9 +143,7 @@ pub async fn execute_with_notifier(
         .with_agent_types(agent_registry(&dir, &config.cwd)?, script.meta.sandbox)
         .with_workflows(child_source(&dir, &config.cwd)?);
     if !entries.is_empty() {
-        scheduler = scheduler.with_reuse(
-            ReusePolicy::from_journal(&entries)?.with_verifier(Arc::new(GitVerifier)),
-        )?;
+        scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries)?)?;
     }
     let scheduler = Arc::new(scheduler);
     let revisions = entries

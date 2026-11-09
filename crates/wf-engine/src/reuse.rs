@@ -4,7 +4,7 @@ use std::{
     fmt,
     sync::Arc,
 };
-use wf_core::{AgentKey, AgentOutcome, AgentSpec, SandboxMode, WorktreeInfo};
+use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, SandboxMode, WorktreeInfo};
 use wf_store::{JournalEntry, StoredOutcome};
 
 pub trait WorktreeVerifier: Send + Sync {
@@ -57,6 +57,17 @@ impl ReusePolicy {
     /// # Errors
     /// Reports an empty or inconsistent journal instead of inventing cached results.
     pub fn from_journal(entries: &[JournalEntry]) -> Result<Self, String> {
+        Self::from_journal_and_events(entries, &[])
+    }
+
+    /// Recover known usage from interrupted agents as well as durable outcomes.
+    /// Finished journal totals are authoritative, so their events are not counted twice.
+    /// # Errors
+    /// Reports inconsistent journals or token-counter overflow.
+    pub fn from_journal_and_events(
+        entries: &[JournalEntry],
+        events: &[RunEvent],
+    ) -> Result<Self, String> {
         if entries.is_empty() {
             return Err("nothing to resume".into());
         }
@@ -128,6 +139,19 @@ impl ReusePolicy {
                     }
                 }
                 JournalEntry::ScriptRevision { .. } => {}
+            }
+        }
+        for event in events {
+            if let RunEvent::AgentUpdate {
+                id,
+                event: AgentEvent::Tokens { input, output },
+            } = event
+                && active.contains_key(id)
+            {
+                spent = spent
+                    .checked_add(*input)
+                    .and_then(|total| total.checked_add(*output))
+                    .ok_or("interrupted token counter overflow")?;
             }
         }
         let writing_started = active

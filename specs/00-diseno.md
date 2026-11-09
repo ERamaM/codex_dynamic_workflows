@@ -283,6 +283,9 @@ codex exec --json --sandbox <modo> -C <cwd> [--output-schema <archivo>]
 ### Semántica
 - Cada `agent()` tiene como clave un hash de su prompt y sus opciones normalizadas, más su número de aparición entre llamadas con el mismo hash.
 - El journal registra el inicio y el final de cada agente. Se escribe con `fsync` al terminar un agente y tolera una última línea truncada.
+- Al reanudar, los finales del journal conservan su total de tokens; para inicios
+  sin final se suma el uso conocido de events.jsonl, sin contar dos veces finales.
+  Solo se recupera uso efectivamente registrado, nunca uso desconocido tras una muerte.
 - **Agentes `read-only`:** al reanudar, se reutiliza cualquier resultado correcto con la misma clave, sin importar el orden. Los fallidos, interrumpidos o sin coincidencia se ejecutan. Como los resultados previos forman parte de los prompts siguientes, un cambio se propaga solo a los agentes que dependen de él.
 - **Agentes `workspace-write` sin worktree:** comparten el árbol de trabajo, así que su resultado depende de lo ocurrido antes. Tras la primera ejecución real de uno de ellos, ningún agente de este tipo iniciado después reutiliza resultados.
 - **Agentes con worktree:** se reutilizan por clave si su worktree sigue existiendo y sin cambios desde el resultado guardado.
