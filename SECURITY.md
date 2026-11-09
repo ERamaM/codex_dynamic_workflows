@@ -9,8 +9,10 @@ There is no defined version support policy or repair SLA.
 An explicit execution request authorizes a workflow and its sandbox ceiling; it does not guarantee
 that its code or the reviewed repository is safe. Use trusted repositories,
 the least permission needed, and inspect project agent types or workflows that
-override bundled definitions. Worktree creation runs Git before Codex; Git hooks
-and other helpers run in the host environment.
+override bundled definitions. Worktree creation runs Git before Codex. Internal
+Git commands disable hooks using a private empty hooks directory, without changing
+Git configuration. Other configured Git helpers and filters can still run in the
+host environment; this does not sandbox Git itself.
 
 The token budget is not a hard spending cap. Active agents can exceed it;
 unknown usage and interruptions limit accounting accuracy.

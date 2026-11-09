@@ -94,8 +94,9 @@ that launch agents consume quota and require an explicit execution request.
 
 ## Security and cost
 
-Use trusted repositories. Worktree creation invokes Git on the host before
-Codex starts; repository hooks are outside the agent sandbox. Token budgets are
+Use trusted repositories and Git configuration. Worktree creation invokes Git
+on the host before Codex starts. Internal commands disable hooks, but other Git
+helpers and filters remain outside the agent sandbox. Token budgets are
 disabled by default and enabled only when explicitly requested. Optional budgets
 stop new starts at known usage thresholds, but active agents can exceed them.
 Gross input usage includes cached input and is not a monetary cost estimate.

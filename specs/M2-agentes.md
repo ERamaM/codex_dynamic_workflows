@@ -125,6 +125,10 @@ Ambos verdes en Windows con Codex 0.167.0 y home temporal. WSL ejecutados con Co
 
 ## Aceptación
 
+- [x] Auditoría 2026-11-09: operaciones Git internas usan hooksPath privado vacío,
+  sin modificar configuración Git; post-checkout inocuo RED->GREEN en repo temporal.
+  Cinco tests worktree y checks/workspace Windows pasan; CI multiplataforma pendiente.
+
 - [x] Auditoría 2026-11-09: conservar entregables ignorados por Git y detectar
   cambios en su contenido antes de reutilizar. Regresión RED->GREEN, cuatro tests
   worktree y checks/workspace Windows pasan; CI final multiplataforma pendiente.

@@ -2,6 +2,13 @@
 
 ## Correcciones de auditoría (2026-11-09)
 
+- Hooks Git: regresión nativa RED ejecutó post-checkout inocuo de un directorio
+  versionado .githooks mediante configuración local. git_output ahora fuerza un
+  directorio temporal privado vacío en cada comando; no usa hooksPath vacío ni
+  cambia configuración real. Cinco tests worktree, check y workspace Windows
+  pasan (.test-homes/bugs-hooks-tests.log). No se afirma aislamiento de otros
+  helpers/filtros Git de configuración confiada. CI y WSL pendientes.
+
 - Journal/log: RED con events.jsonl temporalmente sustituido por un directorio
   propio confirmó final durable sin observación. Reabrir RunSink bajo lease
   exclusiva recupera ese final exactamente una vez; no duplica al reabrir otra vez.

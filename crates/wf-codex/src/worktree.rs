@@ -1,7 +1,7 @@
 use process_wrap::std::{ChildWrapper, CommandWrap};
 use sha2::{Digest, Sha256};
 use std::{
-    ffi::OsStr,
+    ffi::{OsStr, OsString},
     fs,
     io::{Read, Seek},
     path::{Path, PathBuf},
@@ -29,8 +29,15 @@ impl Drop for GitChild {
 pub fn git_output(cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let mut out = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut err = tempfile::tempfile().map_err(|e| e.to_string())?;
+    // Checkout hooks run on the host before AgentBackend's sandbox. Use a private
+    // empty directory, not an empty hooksPath (which can resolve to the worktree).
+    let hooks = tempfile::tempdir().map_err(|e| e.to_string())?;
+    let mut hooks_config = OsString::from("core.hooksPath=");
+    hooks_config.push(hooks.path());
     let mut cmd = Command::new("git");
     cmd.current_dir(cwd)
+        .arg("-c")
+        .arg(hooks_config)
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())

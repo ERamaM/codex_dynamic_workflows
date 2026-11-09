@@ -320,6 +320,10 @@ del anfitrión puede interrumpirlo. No se promete supervivencia al cierre de ese
 El runner se reanuda desde el journal. Los worktrees propios usan HEAD separado, sin crear
 ramas; conservan también commits aunque el árbol quede limpio. Su reutilización compara
 HEAD, diferencias de índice/árbol y contenido de archivos no seguidos, con snapshot persistido.
+Incluye archivos ignorados y los conserva si son el único cambio. Las operaciones
+Git internas usan core.hooksPath apuntando a un directorio temporal privado vacío;
+no ejecutan hooks de checkout ni cambian configuración. Otros helpers/filtros de Git
+siguen siendo configuración confiada del host: esto no aísla Git en el sandbox Codex.
 
 ## 9. Integración con Codex
 

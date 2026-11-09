@@ -61,6 +61,30 @@ fn ignored_deliverables_survive_cleanup_and_invalidate_reuse_when_edited() {
 }
 
 #[test]
+fn worktree_creation_does_not_execute_repository_hooks() {
+    let root = repo();
+    let hooks = root.path().join(".githooks");
+    std::fs::create_dir(&hooks).unwrap();
+    let hook = hooks.join("post-checkout");
+    std::fs::write(&hook, b"#!/bin/sh\nprintf hook-ran > hook-marker.txt\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    git(root.path(), &["add", ".githooks"]);
+    git(root.path(), &["commit", "-m", "tracked harmless hook"]);
+    git(root.path(), &["config", "core.hooksPath", ".githooks"]);
+    let path = root.path().join("tree");
+    let worktree = Worktree::create(root.path(), &path).unwrap();
+    assert!(
+        !path.join("hook-marker.txt").exists(),
+        "host hook executed before the agent sandbox"
+    );
+    worktree.finish().unwrap();
+}
+
+#[test]
 fn unchanged_worktree_is_removed() {
     let root = repo();
     let path = root.path().join("tree");
