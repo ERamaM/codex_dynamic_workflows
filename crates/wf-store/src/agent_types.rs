@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
-use wf_core::{AgentTypeDef, AgentTypeRegistry};
+use wf_core::{AgentTypeDef, AgentTypeRegistry, SourceIdentity};
 
 const MAX_BYTES: usize = 256 * 1024;
 type Builtins = &'static [(&'static str, &'static str)];
@@ -21,6 +21,7 @@ pub struct AgentTypes {
     builtins: Builtins,
     run: Option<PathBuf>,
     persist_snapshots: bool,
+    expected: BTreeMap<String, SourceIdentity>,
     cache: Mutex<BTreeMap<String, AgentTypeDef>>,
 }
 impl AgentTypes {
@@ -32,6 +33,7 @@ impl AgentTypes {
             builtins,
             run: None,
             persist_snapshots: true,
+            expected: BTreeMap::new(),
             cache: Mutex::new(BTreeMap::new()),
         }
     }
@@ -46,6 +48,19 @@ impl AgentTypes {
         self.run = Some(run);
         self.persist_snapshots = false;
         self
+    }
+
+    #[must_use]
+    pub fn with_expectations(mut self, expected: BTreeMap<String, SourceIdentity>) -> Self {
+        self.expected = expected;
+        self
+    }
+
+    fn verify(&self, definition: AgentTypeDef) -> Result<AgentTypeDef, String> {
+        if let Some(expected) = self.expected.get(&definition.name) {
+            expected.verify(&definition.source, &definition.digest)?;
+        }
+        Ok(definition)
     }
 
     fn local(&self, name: &str) -> Result<(String, String), String> {
@@ -80,10 +95,10 @@ impl AgentTypes {
                 let origin = path.with_extension("origin");
                 // Fail closed on an interrupted snapshot rather than replacing its version.
                 let source = read(&origin)?;
-                return parse(name, &read(&path)?, source);
+                return self.verify(parse(name, &read(&path)?, source)?);
             }
             let (text, source) = self.local(name)?;
-            let definition = parse(name, &text, source.clone())?;
+            let definition = self.verify(parse(name, &text, source.clone())?)?;
             if !self.persist_snapshots {
                 return Ok(definition);
             }
@@ -95,7 +110,7 @@ impl AgentTypes {
             Ok(definition)
         } else {
             let (text, source) = self.local(name)?;
-            parse(name, &text, source)
+            self.verify(parse(name, &text, source)?)
         }
     }
 }

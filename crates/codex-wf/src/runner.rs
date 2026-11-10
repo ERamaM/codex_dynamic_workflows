@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use wf_core::{AgentBackend, EventSink, Limits, RunEvent, RunStatus};
+use wf_core::{AgentBackend, EventSink, Limits, RunEvent, RunStatus, SourceIdentity};
 use wf_engine::{
     ReusePolicy, RunInput, RunOutput, Scheduler, WorktreeVerifier, parse_script, run_workflow,
 };
@@ -25,6 +25,8 @@ pub struct RunConfig {
     #[serde(default)]
     pub notification_session: Option<wf_watch::SessionRef>,
     #[serde(default)]
+    pub(crate) prepared_references: PreparedReferences,
+    #[serde(default)]
     pub(crate) owner: Option<WorkflowOwner>,
 }
 
@@ -37,6 +39,11 @@ pub(crate) enum WorkflowOwner {
     },
 }
 
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) struct PreparedReferences {
+    pub agent_types: std::collections::BTreeMap<String, SourceIdentity>,
+    pub workflows: Vec<(wf_engine::WorkflowRef, SourceIdentity)>,
+}
 impl RunConfig {
     #[must_use]
     pub fn new(cwd: PathBuf, args: Value, budget: Option<u64>) -> Self {
@@ -48,6 +55,7 @@ impl RunConfig {
             source_origin: None,
             max_concurrent: None,
             notification_session: None,
+            prepared_references: PreparedReferences::default(),
             owner: None,
         }
     }
@@ -160,8 +168,8 @@ pub async fn execute_with_notifier(
     }
     let mut scheduler = Scheduler::new(backend, limits.clone(), config.budget)?
         .with_sink(sink.clone())
-        .with_agent_types(agent_registry(&dir, &config.cwd)?, script.meta.sandbox)
-        .with_workflows(child_source(&dir, &config.cwd)?);
+        .with_agent_types(agent_registry(&dir, &config)?, script.meta.sandbox)
+        .with_workflows(child_source(&dir, &config)?);
     if !entries.is_empty() {
         scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries)?)?;
     }
@@ -246,25 +254,35 @@ pub async fn execute_with_notifier(
     Ok(output)
 }
 
-fn agent_registry(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_store::AgentTypes>, String> {
+fn agent_registry(dir: &RunDir, config: &RunConfig) -> Result<Arc<wf_store::AgentTypes>, String> {
     let root = dir
         .path()
         .parent()
         .and_then(Path::parent)
         .ok_or("state root missing")?;
     Ok(Arc::new(
-        wf_store::AgentTypes::new(root.into(), cwd.into(), crate::embedded::AGENT_TYPES)
-            .with_run(dir.path().into()),
+        wf_store::AgentTypes::new(
+            root.into(),
+            config.cwd.clone(),
+            crate::embedded::AGENT_TYPES,
+        )
+        .with_run(dir.path().into())
+        .with_expectations(config.prepared_references.agent_types.clone()),
     ))
 }
-fn child_source(dir: &RunDir, cwd: &Path) -> Result<Arc<wf_engine::StoredWorkflows>, String> {
+fn child_source(
+    dir: &RunDir,
+    config: &RunConfig,
+) -> Result<Arc<wf_engine::StoredWorkflows>, String> {
     let root = dir
         .path()
         .parent()
         .and_then(Path::parent)
         .ok_or("state root missing")?;
     Ok(Arc::new(
-        wf_engine::StoredWorkflows::new(root.into(), cwd.into()).with_run(dir.path().into()),
+        wf_engine::StoredWorkflows::new(root.into(), config.cwd.clone())
+            .with_run(dir.path().into())
+            .with_expectations(config.prepared_references.workflows.clone()),
     ))
 }
 

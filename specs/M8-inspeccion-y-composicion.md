@@ -620,3 +620,8 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 - `--profile` de Codex: exige archivos en `CODEX_HOME`, y su efecto sobre el sandbox no está comprobado.
 - Sub-workflows de más de un nivel.
 - `detail` y `model` en `meta.phases`, por compatibilidad con scripts de Claude Code.
+
+## Integridad de referencias estáticas (2026-11-11)
+
+- [x] Vincular al arranque el origen y SHA-256 de los hijos y tipos estáticos mostrados en la vista previa. Rechazar cambios al arrancar y al resolverlos. El arranque CLI comparte el mecanismo.
+- [x] Mantener los snapshots previos al reanudar y resolver las referencias dinámicas en ejecución bajo el techo existente.

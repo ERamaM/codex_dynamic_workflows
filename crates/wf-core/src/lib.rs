@@ -20,7 +20,8 @@ pub use key::{AgentKey, agent_key};
 pub use limits::{Limits, default_concurrency};
 pub use types::{
     ActivityKind, AgentEvent, AgentOutcome, AgentSpec, AgentTypeDef, AgentTypeRegistry, Isolation,
-    ModelDefaults, ResolvedAgentType, SandboxMode, ToolDetail, ToolStatus, WorktreeInfo,
+    ModelDefaults, ResolvedAgentType, SandboxMode, SourceIdentity, ToolDetail, ToolStatus,
+    WorktreeInfo,
 };
 
 #[cfg(test)]

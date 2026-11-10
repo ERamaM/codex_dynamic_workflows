@@ -129,7 +129,10 @@ impl WorkflowService {
             })
         });
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
-        let mut preview = commands::preview_with_type_snapshots(&candidate, resume.as_ref())?;
+        let (mut preview, references) =
+            commands::preview_with_references(&candidate, resume.as_ref())?;
+        config.prepared_references = references;
+        crate::runner::write_json(&candidate.path().join("run.json"), &config)?;
         if let Some(session) = &config.notification_session {
             writeln!(
                 preview,

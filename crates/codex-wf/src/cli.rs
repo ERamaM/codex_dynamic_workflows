@@ -253,6 +253,13 @@ fn resume_cli(
         force,
     };
     let prepared = service.prepare(request)?;
+    launch_prepared_cli(&mut service, &prepared)
+}
+
+fn launch_prepared_cli(
+    service: &mut crate::mcp::WorkflowService,
+    prepared: &crate::mcp::PreparedWorkflow,
+) -> Result<(), String> {
     commands::show_preview(&prepared.preview)?;
     let pending = service.take(
         &prepared.token,
@@ -273,43 +280,29 @@ fn run_cli(
     budget: Option<u64>,
     _yes: bool,
 ) -> Result<(), String> {
-    let cwd = cwd
-        .unwrap_or(std::env::current_dir().map_err(|e| e.to_string())?)
-        .canonicalize()
-        .map_err(|e| e.to_string())?;
-    let (source, source_path, origin) = if let Some(script) = script {
-        let path = script.canonicalize().map_err(|e| e.to_string())?;
-        let source = wf_store::WorkflowSourceRef::File(path.clone())
-            .read_text()
-            .map_err(|e| e.to_string())?;
-        (source, Some(path), None)
-    } else if let Some(name) = name {
-        let saved = wf_store::Workflows::new(root.into())
-            .find(&cwd)
-            .map_err(|e| e.to_string())?
-            .into_iter()
-            .find(|saved| saved.name.eq_ignore_ascii_case(name))
-            .ok_or_else(|| format!("saved workflow not found: {name}"))?;
-        (
-            saved.source.read_text().map_err(|e| e.to_string())?,
-            saved.source.file_path().map(PathBuf::from),
-            Some(saved.origin()),
-        )
-    } else {
+    if script.is_none() && name.is_none() {
         return Err("provide a script or --name".into());
-    };
-    let mut cfg = RunConfig::new(
+    }
+    // Relative CLI script paths are relative to the caller, even with --cwd.
+    let script_path = script
+        .map(std::path::Path::canonicalize)
+        .transpose()
+        .map_err(|error| error.to_string())?;
+    let request = crate::mcp::PrepareRequest {
+        script: None,
+        script_path,
+        name: name.map(str::to_owned),
+        args: Some(
+            serde_json::from_str(args).map_err(|error| format!("invalid --args JSON: {error}"))?,
+        ),
         cwd,
-        serde_json::from_str(args).map_err(|e| format!("invalid --args JSON: {e}"))?,
         budget,
-    );
-    cfg.source_path = source_path;
-    cfg.source_origin = origin;
-    let dir = commands::prepare_run(root, &source, &cfg)?;
-    commands::show_preview(&commands::preview(&dir, false)?)?;
-    commands::launch_runner(&dir)?;
-    println!("{}", commands::run_id(&dir)?);
-    Ok(())
+        resume_from: None,
+        force: false,
+    };
+    let mut service = crate::mcp::WorkflowService::new(root.into());
+    let prepared = service.prepare(request)?;
+    launch_prepared_cli(&mut service, &prepared)
 }
 
 async fn session_cli(

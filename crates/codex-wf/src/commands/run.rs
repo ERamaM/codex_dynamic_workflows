@@ -1,4 +1,4 @@
-use crate::runner::{RunConfig, RunnerState, write_json};
+use crate::runner::{PreparedReferences, RunConfig, RunnerState, write_json};
 use std::fmt::Write as _;
 use std::{
     fs,
@@ -7,6 +7,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
+use wf_core::SourceIdentity;
 use wf_engine::parse_script;
 use wf_store::RunDir;
 
@@ -56,7 +57,7 @@ pub fn run_id(dir: &RunDir) -> Result<String, String> {
 /// # Errors
 /// Reports saved metadata/configuration errors.
 pub fn preview(dir: &RunDir, resume: bool) -> Result<String, String> {
-    preview_inner(dir, resume, resume.then_some(dir))
+    preview_inner(dir, resume, resume.then_some(dir)).map(|(preview, _)| preview)
 }
 /// # Errors
 /// Reports candidate input errors; existing role snapshots are only read.
@@ -64,9 +65,20 @@ pub fn preview_with_type_snapshots(
     dir: &RunDir,
     original: Option<&RunDir>,
 ) -> Result<String, String> {
+    preview_with_references(dir, original).map(|(preview, _)| preview)
+}
+
+pub(crate) fn preview_with_references(
+    dir: &RunDir,
+    original: Option<&RunDir>,
+) -> Result<(String, PreparedReferences), String> {
     preview_inner(dir, false, original)
 }
-fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Result<String, String> {
+fn preview_inner(
+    dir: &RunDir,
+    resume: bool,
+    original: Option<&RunDir>,
+) -> Result<(String, PreparedReferences), String> {
     let meta: wf_engine::WorkflowMeta = crate::runner::read_json(&dir.path().join("meta.json"))?;
     let cfg = RunConfig::load(dir)?;
     let mut text = format!(
@@ -107,7 +119,8 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
         )
         .map_err(|e| e.to_string())?;
     }
-    text.push_str(&reference_preview(dir, &cfg, original)?);
+    let (references, identities) = reference_preview(dir, &cfg, original)?;
+    text.push_str(&references);
     if cfg.budget.is_some() {
         text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");
     }
@@ -128,7 +141,7 @@ fn preview_inner(dir: &RunDir, resume: bool, original: Option<&RunDir>) -> Resul
             writeln!(text, "WARNING: {warning}").map_err(|e| e.to_string())?;
         }
     }
-    Ok(text)
+    Ok((text, identities))
 }
 fn is_builtin_origin(origin: &str) -> bool {
     // "incluido" is the legacy origin stored in existing run metadata.
@@ -138,7 +151,7 @@ fn reference_preview(
     dir: &RunDir,
     cfg: &RunConfig,
     original: Option<&RunDir>,
-) -> Result<String, String> {
+) -> Result<(String, PreparedReferences), String> {
     use wf_core::AgentTypeRegistry;
     let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
     let refs = wf_engine::scan_refs(&source);
@@ -154,12 +167,17 @@ fn reference_preview(
         registry = registry.preview_snapshots(original.path().into());
         text.push_str("Resume: previously used agent types keep their saved run snapshots.\n");
     }
-    text.push_str(&child_preview(root, cfg, &refs, original)?);
+    let mut identities = PreparedReferences::default();
+    text.push_str(&child_preview(root, cfg, &refs, original, &mut identities)?);
     for name in refs.agent_types {
-        match registry.resolve(&name) {
+        let identity = match registry.resolve(&name) {
             Ok(def) => {
-                writeln!(text, "Agent types: {} ({})", def.name, def.source)
-                    .map_err(|e| e.to_string())?;
+                writeln!(
+                    text,
+                    "Agent types: {} ({}) SHA-256: {}",
+                    def.name, def.source, def.digest
+                )
+                .map_err(|e| e.to_string())?;
                 if !is_builtin_origin(&def.source)
                     && crate::embedded::AGENT_TYPES
                         .iter()
@@ -167,22 +185,29 @@ fn reference_preview(
                 {
                     writeln!(text,"WARNING: {} overrides the builtin type; actual origin: {}; type sandbox: {:?}",def.name,def.source,def.sandbox).map_err(|e|e.to_string())?;
                 }
+                SourceIdentity::Resolved {
+                    origin: def.source,
+                    digest: def.digest,
+                }
             }
             Err(error) => {
-                writeln!(text, "WARNING: tipo {name}: {error}").map_err(|e| e.to_string())?;
+                writeln!(text, "WARNING: agent type {name}: {error}").map_err(|e| e.to_string())?;
+                SourceIdentity::Unavailable
             }
-        }
+        };
+        identities.agent_types.insert(name.to_lowercase(), identity);
     }
     if refs.dynamic {
         text.push_str("WARNING: dynamic references are resolved at runtime, always within the sandbox ceiling.\n");
     }
-    Ok(text)
+    Ok((text, identities))
 }
 fn child_preview(
     root: &Path,
     cfg: &RunConfig,
     refs: &wf_engine::ScriptRefs,
     original: Option<&RunDir>,
+    identities: &mut PreparedReferences,
 ) -> Result<String, String> {
     use wf_engine::{WorkflowRef, WorkflowSource};
     let mut source = wf_engine::StoredWorkflows::new(root.into(), cfg.cwd.clone());
@@ -200,20 +225,26 @@ fn child_preview(
         .map(WorkflowRef::Name)
         .chain(refs.workflow_paths.iter().cloned().map(WorkflowRef::Path));
     for reference in references {
-        match source.load(&reference) {
+        let identity = match source.load(&reference) {
             Ok(child) => {
                 writeln!(
                     text,
-                    "Children: {} ({}; sandbox {:?})",
-                    child.parsed.meta.name, child.source, child.parsed.meta.sandbox
+                    "Children: {} ({}; sandbox {:?}) SHA-256: {}",
+                    child.parsed.meta.name, child.source, child.parsed.meta.sandbox, child.digest
                 )
                 .map_err(|e| e.to_string())?;
+                SourceIdentity::Resolved {
+                    origin: child.source,
+                    digest: child.digest,
+                }
             }
             Err(error) => {
                 writeln!(text, "WARNING: child {reference:?}: {error}")
                     .map_err(|e| e.to_string())?;
+                SourceIdentity::Unavailable
             }
-        }
+        };
+        identities.workflows.push((reference, identity));
     }
     Ok(text)
 }

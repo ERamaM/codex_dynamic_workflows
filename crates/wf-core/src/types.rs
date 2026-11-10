@@ -134,6 +134,27 @@ pub trait AgentTypeRegistry: Send + Sync {
     fn resolve(&self, name: &str) -> Result<AgentTypeDef, String>;
 }
 
+/// Identity of a static reference at MCP preparation time.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub enum SourceIdentity {
+    Resolved { origin: String, digest: String },
+    Unavailable,
+}
+
+impl SourceIdentity {
+    /// # Errors
+    /// Rejects a definition that differs from the source shown at preparation.
+    pub fn verify(&self, origin: &str, digest: &str) -> Result<(), String> {
+        match self {
+            Self::Resolved {
+                origin: expected_origin,
+                digest: expected_digest,
+            } if expected_origin == origin && expected_digest == digest => Ok(()),
+            _ => Err("static reference changed since workflow preparation".into()),
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentEvent {

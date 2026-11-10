@@ -71,10 +71,17 @@ impl PendingStart {
         launch: impl FnOnce(&RunDir) -> Result<u32, String>,
     ) -> Result<String, String> {
         self.verify(Instant::now())?;
+        let config = RunConfig::load(&self.candidate)?;
+        let (_, current_references) =
+            commands::preview_with_references(&self.candidate, self.resume.as_ref())?;
+        if current_references != config.prepared_references {
+            return Err(
+                "static references changed since workflow preparation; prepare again".into(),
+            );
+        }
         let target = if let Some(original) = &self.resume {
             let _lease = wf_store::RunLock::acquire(original).map_err(|e| e.to_string())?;
             self.verify(Instant::now())?;
-            let config = RunConfig::load(&self.candidate)?;
             let source = std::fs::read(self.candidate.script_path()).map_err(|e| e.to_string())?;
             let meta: serde_json::Value =
                 crate::runner::read_json(&self.candidate.path().join("meta.json"))?;

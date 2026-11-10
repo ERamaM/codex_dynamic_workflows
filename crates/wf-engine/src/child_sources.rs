@@ -10,6 +10,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Mutex,
 };
+use wf_core::SourceIdentity;
 
 const MAX_BYTES: u64 = 64 * 1024 * 1024;
 
@@ -28,6 +29,7 @@ pub struct StoredWorkflows {
     cwd: PathBuf,
     run: Option<PathBuf>,
     persist_snapshots: bool,
+    expected: Vec<(WorkflowRef, SourceIdentity)>,
     cache: Mutex<BTreeMap<String, LoadedChild>>,
 }
 impl StoredWorkflows {
@@ -38,6 +40,7 @@ impl StoredWorkflows {
             cwd,
             run: None,
             persist_snapshots: true,
+            expected: Vec::new(),
             cache: Mutex::new(BTreeMap::new()),
         }
     }
@@ -51,6 +54,19 @@ impl StoredWorkflows {
         self.run = Some(run);
         self.persist_snapshots = false;
         self
+    }
+
+    #[must_use]
+    pub fn with_expectations(mut self, expected: Vec<(WorkflowRef, SourceIdentity)>) -> Self {
+        self.expected = expected;
+        self
+    }
+
+    fn verify(&self, reference: &WorkflowRef, origin: &str, digest: &str) -> Result<(), String> {
+        if let Some((_, expected)) = self.expected.iter().find(|(key, _)| key == reference) {
+            expected.verify(origin, digest)?;
+        }
+        Ok(())
     }
     fn current(&self, reference: &WorkflowRef) -> Result<(String, String), String> {
         let (path, source) = match reference {
@@ -99,6 +115,7 @@ impl StoredWorkflows {
             if digest(&text) != record.digest {
                 return Err("child snapshot digest mismatch".into());
             }
+            self.verify(reference, &record.source, &record.digest)?;
             return Ok(LoadedChild {
                 parsed: parse_script(&text).map_err(|e| e.to_string())?,
                 source: record.source.clone(),
@@ -108,6 +125,7 @@ impl StoredWorkflows {
         let (text, source) = self.current(reference)?;
         let parsed = parse_script(&text).map_err(|e| e.to_string())?;
         let digest = digest(&text);
+        self.verify(reference, &source, &digest)?;
         if let Some(run) = &self.run
             && self.persist_snapshots
         {

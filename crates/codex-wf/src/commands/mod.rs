@@ -14,6 +14,7 @@ pub mod session;
 pub mod watch;
 pub mod watcher;
 pub use resume::{resume_warning, validate_resume};
+pub(crate) use run::preview_with_references;
 pub use run::{
     launch_runner, launch_with_program, prepare_run, preview, preview_with_type_snapshots, run_id,
     show_preview,
