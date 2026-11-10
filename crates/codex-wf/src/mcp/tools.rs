@@ -1,5 +1,8 @@
 use super::{PrepareRequest, WorkflowService, result_envelope};
-use crate::{commands, control};
+use crate::{
+    commands, control,
+    runner::{RunConfig, WorkflowOwner},
+};
 use rmcp::{
     RoleServer, ServerHandler, ServiceExt,
     handler::server::{router::tool::ToolRouter, wrapper::Parameters},
@@ -76,6 +79,7 @@ pub struct McpServer {
     service: Arc<Mutex<WorkflowService>>,
     root: PathBuf,
     watches: Arc<Mutex<super::watch::WatchService>>,
+    connection: String,
 }
 fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
     match value {
@@ -99,6 +103,7 @@ impl McpServer {
             tool_router: Self::tool_router(),
             service: Arc::new(Mutex::new(WorkflowService::new(root.clone()))),
             watches: Arc::new(Mutex::new(super::watch::WatchService::new(root.clone()))),
+            connection: uuid::Uuid::new_v4().to_string(),
             root,
         }
     }
@@ -227,17 +232,27 @@ impl McpServer {
                 .service
                 .lock()
                 .map_err(|_| "approval store lock poisoned")?
-                .prepare_in_session(request, super::caller::current(&self.root, context.meta)?)?;
+                .prepare_owned(request, Some(self.workflow_caller(context.meta)?))?;
             serde_json::to_value(prepared).map_err(|e| e.to_string())
         })())
     }
     #[tool(
-        description = "Save a run's script as a named project or personal workflow. Never overwrites an existing workflow; rename meta.name to save a new version. Reuse validates through workflow_prepare(name) and starts directly on the user's request."
+        description = "Save a workflow this caller already started, on the user's request. Never overwrites an existing workflow; rename meta.name to save a new version. Reuse validates through workflow_prepare(name) and starts directly on the user's request."
     )]
-    fn workflow_save(&self, Parameters(request): Parameters<SaveRequest>) -> CallToolResult {
+    fn workflow_save(
+        &self,
+        Parameters(request): Parameters<SaveRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         reply((|| {
-            let dir = commands::select_run(&self.root, Some(&request.run_id))?;
-            let cwd = crate::runner::RunConfig::load(&dir)?.cwd;
+            let dir = self.owned_run(&request.run_id, context.meta)?;
+            if !matches!(
+                crate::runner::status(&dir)?.status.as_str(),
+                "running" | "paused" | "completed" | "failed" | "stopped" | "interrupted"
+            ) {
+                return Err("start the workflow before saving it".into());
+            }
+            let cwd = RunConfig::load(&dir)?.cwd;
             let scope = match request.scope {
                 SaveScope::Project => wf_store::Scope::Project,
                 SaveScope::Personal => wf_store::Scope::Personal,
@@ -261,16 +276,27 @@ impl McpServer {
     #[tool(
         description = "Read the current workflow state and result envelope, including limits, failures, retained worktrees, usage and durable paths."
     )]
-    fn workflow_result(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+    fn workflow_result(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         reply(
-            commands::select_run(&self.root, Some(&request.run_id))
+            self.owned_run(&request.run_id, context.meta)
                 .and_then(|dir| result_envelope(&dir)),
         )
     }
     #[tool(
         description = "Wait up to 45 seconds by default (maximum 50) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_start to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
     )]
-    async fn workflow_wait(&self, Parameters(request): Parameters<WaitRequest>) -> CallToolResult {
+    async fn workflow_wait(
+        &self,
+        Parameters(request): Parameters<WaitRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        if let Err(error) = self.owned_run(&request.run_id, context.meta) {
+            return reply(Err(error));
+        }
         reply(
             super::wait_for_result(
                 &self.root,
@@ -281,20 +307,38 @@ impl McpServer {
         )
     }
     #[tool(description = "Read the workflow status without launching or resuming agents.")]
-    fn workflow_status(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+    fn workflow_status(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
         reply(
-            commands::select_run(&self.root, Some(&request.run_id))
+            self.owned_run(&request.run_id, context.meta)
                 .and_then(|dir| crate::runner::status(&dir))
                 .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
         )
     }
     #[tool(description = "Stop the selected workflow and its active agents.")]
-    async fn workflow_stop(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
-        reply(self.control(&request.run_id, ControlCommand::Stop).await)
+    async fn workflow_stop(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(
+            self.control(&request.run_id, ControlCommand::Stop, context.meta)
+                .await,
+        )
     }
     #[tool(description = "Pause scheduling of new agents; active agents continue.")]
-    async fn workflow_pause(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
-        reply(self.control(&request.run_id, ControlCommand::Pause).await)
+    async fn workflow_pause(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply(
+            self.control(&request.run_id, ControlCommand::Pause, context.meta)
+                .await,
+        )
     }
     #[tool(
         description = "Remove a live workflow's pause. Does not resume a journal or ask for confirmation."
@@ -302,32 +346,73 @@ impl McpServer {
     async fn workflow_continue(
         &self,
         Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         reply(
-            self.control(&request.run_id, ControlCommand::Continue)
+            self.control(&request.run_id, ControlCommand::Continue, context.meta)
                 .await,
         )
     }
-    #[tool(description = "List saved run identifiers and their current state.")]
-    fn workflow_list(&self) -> CallToolResult {
+    #[tool(description = "List runs owned by this MCP caller and their current state.")]
+    fn workflow_list(&self, context: RequestContext<RoleServer>) -> CallToolResult {
         reply((|| {
-            let runs = commands::list_runs(&self.root)?.iter().map(|dir|Ok(json!({"runId":commands::run_id(dir)?,"status":crate::runner::status(dir)?.status}))).collect::<Result<Vec<_>,String>>()?;
+            let caller = self.workflow_caller(context.meta)?;
+            let mut runs = Vec::new();
+            for dir in commands::list_runs(&self.root)? {
+                if RunConfig::load(&dir).is_ok_and(|config| config.is_owned_by(&caller)) {
+                    runs.push(json!({"runId":commands::run_id(&dir)?,"status":crate::runner::status(&dir)?.status}));
+                }
+            }
             Ok(json!({"runs":runs}))
         })())
     }
     #[tool(
         description = "Open the workflow panel next to the session when a supported terminal is available; otherwise return a manual command. Never starts or resumes agents."
     )]
-    async fn workflow_open(&self, Parameters(request): Parameters<RunRequest>) -> CallToolResult {
+    async fn workflow_open(
+        &self,
+        Parameters(request): Parameters<RunRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        if let Err(error) = self.owned_run(&request.run_id, context.meta) {
+            return reply(Err(error));
+        }
         reply(self.open_panel(request.run_id).await)
     }
 }
 impl McpServer {
+    fn workflow_caller(
+        &self,
+        meta: rmcp::model::RequestMetaObject,
+    ) -> Result<WorkflowOwner, String> {
+        let thread = super::caller::thread_id(meta)?;
+        if let Some(session) = super::caller::hosted(&self.root, thread.as_deref())? {
+            return Ok(WorkflowOwner::Hosted(session));
+        }
+        Ok(WorkflowOwner::Direct {
+            connection: self.connection.clone(),
+            thread,
+        })
+    }
+
+    fn owned_run(
+        &self,
+        id: &str,
+        meta: rmcp::model::RequestMetaObject,
+    ) -> Result<wf_store::RunDir, String> {
+        let caller = self.workflow_caller(meta)?;
+        let dir = commands::select_run(&self.root, Some(id))?;
+        if !RunConfig::load(&dir)?.is_owned_by(&caller) {
+            return Err("workflow is not owned by this MCP caller".into());
+        }
+        Ok(dir)
+    }
     fn watch_caller(
         &self,
         meta: rmcp::model::RequestMetaObject,
     ) -> Result<wf_watch::SessionRef, String> {
-        super::caller::current(&self.root,meta)?.ok_or_else(||"This tool requires a hosted frontend: close this session and launch codex-wf session with the installed MCP. Ordinary workflow tools still work here.".into())
+        let thread = super::caller::thread_id(meta)?;
+        super::caller::hosted(&self.root, thread.as_deref())?.ok_or_else(||"This tool requires a hosted frontend: close this session and launch codex-wf session with the installed MCP. Ordinary workflow tools still work here.".into())
     }
     async fn start_watch(
         &self,
@@ -368,8 +453,9 @@ impl McpServer {
         &self,
         id: &str,
         command: ControlCommand,
+        meta: rmcp::model::RequestMetaObject,
     ) -> Result<serde_json::Value, String> {
-        let dir = commands::select_run(&self.root, Some(id))?;
+        let dir = self.owned_run(id, meta)?;
         let status = control::send(&dir, &command).await?;
         Ok(json!({"runId":id,"status":status}))
     }
@@ -383,8 +469,7 @@ impl McpServer {
             .lock()
             .map_err(|_| "approval store lock poisoned")?
             .take(&request.token, &request.preview, Instant::now())?;
-        pending
-            .verify_caller(super::caller::current(&self.root, context.meta.clone())?.as_ref())?;
+        pending.verify_owner(&self.workflow_caller(context.meta)?)?;
         let id = tokio::task::spawn_blocking(move || pending.launch(commands::launch_runner))
             .await
             .map_err(|e| e.to_string())??;

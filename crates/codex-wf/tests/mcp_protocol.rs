@@ -22,6 +22,51 @@ async fn read(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Value {
 }
 
 #[tokio::test]
+async fn direct_mcp_threads_cannot_read_or_list_each_others_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let server = codex_wf::mcp::McpServer::new(root.path().into());
+    let (server_io, client_io) = tokio::io::duplex(128 * 1024);
+    let task = tokio::spawn(async move {
+        server
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap()
+    });
+    let (reader, mut writer) = tokio::io::split(client_io);
+    let mut reader = BufReader::new(reader);
+    write(&mut writer,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}})).await;
+    assert!(read(&mut reader).await.get("error").is_none());
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"threadId":"owner"},"name":"workflow_prepare","arguments":{"script":"export const meta={name:'private',description:'test'};return 1;","cwd":root.path()}}})).await;
+    let prepared = read(&mut reader).await;
+    let run_id = prepared["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap();
+    write(&mut writer,json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"_meta":{"threadId":"other"},"name":"workflow_result","arguments":{"runId":run_id}}})).await;
+    assert_eq!(read(&mut reader).await["result"]["isError"], true);
+    write(&mut writer,json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"_meta":{"threadId":"other"},"name":"workflow_list"}})).await;
+    assert_eq!(
+        read(&mut reader).await["result"]["structuredContent"]["runs"],
+        json!([])
+    );
+    write(&mut writer,json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"_meta":{"threadId":"owner"},"name":"workflow_status","arguments":{"runId":run_id}}})).await;
+    assert_eq!(
+        read(&mut reader).await["result"]["structuredContent"]["status"],
+        "prepared"
+    );
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
+}
+
+#[tokio::test]
 async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() {
     let root = tempfile::tempdir().unwrap();
     let server = codex_wf::mcp::McpServer::new(root.path().into());
@@ -84,10 +129,23 @@ async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() 
     assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "prepared");
     assert!(!dir.events_path().exists());
     check_wait_contract(&mut writer, &mut reader, prepared).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":30,"method":"tools/call","params":{"name":"workflow_save","arguments":{"runId":prepared["runId"],"scope":"personal"}}})).await;
+    assert_eq!(read(&mut reader).await["result"]["isError"], true);
+    assert!(!root.path().join("workflows/protocol.js").exists());
+    codex_wf::runner::execute(
+        dir,
+        std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![])),
+    )
+    .await
+    .unwrap();
     check_saved_workflow(&mut writer, &mut reader, prepared, root.path()).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"workflow_prepare","arguments":{"script":"export const meta={name:'continue',description:'live fake'}; return await agent('wait');","cwd":root.path()}}})).await;
+    let live_run = read(&mut reader).await;
+    let id = live_run["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap();
     tokio::task::LocalSet::new().run_until(async {
-        let dir=codex_wf::commands::prepare_run(root.path(),"export const meta={name:'continue',description:'live fake'}; return await agent('wait');",&codex_wf::runner::RunConfig::new(root.path().into(),Value::Null,None)).unwrap();
-        let id=codex_wf::commands::run_id(&dir).unwrap();
+        let dir=codex_wf::commands::select_run(root.path(),Some(id)).unwrap();
         let runner_dir=dir.clone();
         let backend=std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![wf_core::fake::FakePlan {delay:std::time::Duration::from_secs(60),events:vec![],outcome:wf_core::AgentOutcome::Stopped}]));
         let task=tokio::task::spawn_local(async move {codex_wf::runner::execute(runner_dir,backend).await});

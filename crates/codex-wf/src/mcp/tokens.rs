@@ -1,4 +1,7 @@
-use crate::{commands, runner::RunConfig};
+use crate::{
+    commands,
+    runner::{RunConfig, WorkflowOwner},
+};
 use std::{
     collections::HashMap,
     path::PathBuf,
@@ -21,6 +24,12 @@ impl PendingStart {
     pub fn verify_caller(&self, caller: Option<&wf_watch::SessionRef>) -> Result<(), String> {
         let config = RunConfig::load(&self.candidate)?;
         if config.notification_session.as_ref() != caller {
+            return Err("workflow caller changed since prepare".into());
+        }
+        Ok(())
+    }
+    pub(super) fn verify_owner(&self, caller: &WorkflowOwner) -> Result<(), String> {
+        if !RunConfig::load(&self.candidate)?.is_owned_by(caller) {
             return Err("workflow caller changed since prepare".into());
         }
         Ok(())

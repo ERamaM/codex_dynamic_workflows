@@ -278,7 +278,7 @@ fn e2e_mcp_prepare_start_result() {
 #[ignore = "consumes Codex quota; authorized M5 gate and temporary CODEX_HOME only"]
 fn e2e_saved_workflow_after_mcp_restart_with_args_and_budget() {
     use serde_json::json;
-    let source = "export const meta={name:'saved-e2e',description:'M5 saved workflow with args and budget',sandbox:'read-only'}; const response=await agent('Return exactly JSON {\"answer\":'+args.answer+'}. No tools, files or commands.',{schema:{type:'object',properties:{answer:{const:42}},required:['answer'],additionalProperties:false}}); return {response,total:budget.total};";
+    let source = "export const meta={name:'saved-e2e',description:'M5 saved workflow with args and budget',sandbox:'read-only'}; if (args === null) return null; const response=await agent('Return exactly JSON {\"answer\":'+args.answer+'}. No tools, files or commands.',{schema:{type:'object',properties:{answer:{const:42}},required:['answer'],additionalProperties:false}}); return {response,total:budget.total};";
     let session = Session::new_for("m5", source);
     let mut client = mcp_client::McpClient::open(&session.root, &session.home);
     let prepared = client.call(
@@ -287,6 +287,19 @@ fn e2e_saved_workflow_after_mcp_restart_with_args_and_budget() {
         None,
     );
     assert_ne!(prepared["isError"], true, "{prepared}");
+    let preview = &prepared["structuredContent"];
+    let started = client.call(
+        "workflow_start",
+        &json!({"token":preview["token"],"preview":preview["preview"]}),
+        None,
+    );
+    assert_ne!(started["isError"], true, "{started}");
+    let original = RunDir::open(
+        session.root.join("state"),
+        started["structuredContent"]["runId"].as_str().unwrap(),
+    )
+    .unwrap();
+    assert_eq!(wait(&original, 0).status, "completed");
     let saved = client.call(
         "workflow_save",
         &json!({"runId":prepared["structuredContent"]["runId"],"scope":"personal"}),

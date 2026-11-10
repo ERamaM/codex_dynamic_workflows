@@ -1,5 +1,8 @@
 use super::{PendingStart, WorkflowService};
-use crate::{commands, runner::RunConfig};
+use crate::{
+    commands,
+    runner::{RunConfig, WorkflowOwner},
+};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -52,8 +55,16 @@ impl WorkflowService {
     /// As prepare, additionally binding completion delivery and approval to the caller.
     pub fn prepare_in_session(
         &mut self,
-        mut request: PrepareRequest,
+        request: PrepareRequest,
         session: Option<wf_watch::SessionRef>,
+    ) -> Result<PreparedWorkflow, String> {
+        self.prepare_owned(request, session.map(WorkflowOwner::Hosted))
+    }
+
+    pub(super) fn prepare_owned(
+        &mut self,
+        mut request: PrepareRequest,
+        owner: Option<WorkflowOwner>,
     ) -> Result<PreparedWorkflow, String> {
         let now = Instant::now();
         self.tokens
@@ -61,14 +72,7 @@ impl WorkflowService {
         if self.tokens.len() >= 256 {
             return Err("too many pending starts (256); finish or wait for expiration".into());
         }
-        let resume = request
-            .resume_from
-            .as_deref()
-            .map(|id| commands::select_run(&self.root, Some(id)))
-            .transpose()?;
-        if let Some(dir) = &resume {
-            commands::validate_resume(dir, request.force)?;
-        }
+        let resume = resolve_resume(&self.root, &request, owner.as_ref())?;
         let previous = resume.as_ref().map(RunConfig::load).transpose()?;
         let selectors = usize::from(request.script.is_some())
             + usize::from(request.script_path.is_some())
@@ -112,7 +116,18 @@ impl WorkflowService {
         );
         config.source_path = source_path;
         config.source_origin = origin;
-        config.notification_session = session;
+        if let Some(WorkflowOwner::Hosted(session)) = &owner {
+            config.notification_session = Some(session.clone());
+        }
+        config.owner = owner.or_else(|| {
+            let previous = previous.as_ref()?;
+            previous.owner.clone().or_else(|| {
+                previous
+                    .notification_session
+                    .clone()
+                    .map(WorkflowOwner::Hosted)
+            })
+        });
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
         let mut preview = commands::preview_with_type_snapshots(&candidate, resume.as_ref())?;
         if let Some(session) = &config.notification_session {
@@ -139,6 +154,24 @@ impl WorkflowService {
             expires_in_seconds: 900,
         })
     }
+}
+
+fn resolve_resume(
+    root: &std::path::Path,
+    request: &PrepareRequest,
+    owner: Option<&WorkflowOwner>,
+) -> Result<Option<wf_store::RunDir>, String> {
+    let Some(id) = request.resume_from.as_deref() else {
+        return Ok(None);
+    };
+    let dir = commands::select_run(root, Some(id))?;
+    if let Some(caller) = owner
+        && !RunConfig::load(&dir)?.is_owned_by(caller)
+    {
+        return Err("workflow is not owned by this MCP caller".into());
+    }
+    commands::validate_resume(&dir, request.force)?;
+    Ok(Some(dir))
 }
 
 #[derive(Debug)]

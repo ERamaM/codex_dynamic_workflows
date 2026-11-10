@@ -1,33 +1,11 @@
 use std::path::Path;
 use wf_watch::{SessionHost, SessionRef};
-pub(super) fn current(
-    root: &Path,
-    meta: rmcp::model::RequestMetaObject,
-) -> Result<Option<SessionRef>, String> {
+pub(super) fn hosted(root: &Path, thread: Option<&str>) -> Result<Option<SessionRef>, String> {
     let Some(host) = std::env::var_os("CODEX_WF_SESSION_HOST") else {
         return Ok(None);
     };
     let host = host.into_string().map_err(|_| "invalid host id")?;
-    let value = serde_json::to_value(meta).map_err(|e| e.to_string())?;
-    let thread = value
-        .get("threadId")
-        .and_then(serde_json::Value::as_str)
-        .ok_or("Codex did not supply trusted _meta.threadId")?;
-    if value
-        .get("sessionId")
-        .and_then(serde_json::Value::as_str)
-        .is_some_and(|id| id != thread)
-    {
-        return Err("Codex caller metadata disagrees".into());
-    }
-    if thread.is_empty()
-        || thread.len() > 128
-        || !thread
-            .bytes()
-            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-    {
-        return Err("invalid calling thread id".into());
-    }
+    let thread = thread.ok_or("Codex did not supply trusted _meta.threadId")?;
     let session = SessionRef {
         thread_id: thread.into(),
         host_id: host,
@@ -46,4 +24,27 @@ pub(super) fn current(
         return Err("host belongs to a different Codex home".into());
     }
     Ok(Some(session))
+}
+
+pub(super) fn thread_id(meta: rmcp::model::RequestMetaObject) -> Result<Option<String>, String> {
+    let value = serde_json::to_value(meta).map_err(|e| e.to_string())?;
+    let Some(thread) = value.get("threadId") else {
+        return Ok(None);
+    };
+    let thread = thread.as_str().ok_or("invalid calling thread id")?;
+    if value
+        .get("sessionId")
+        .is_some_and(|id| id.as_str() != Some(thread))
+    {
+        return Err("Codex caller metadata disagrees".into());
+    }
+    if thread.is_empty()
+        || thread.len() > 128
+        || !thread
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+    {
+        return Err("invalid calling thread id".into());
+    }
+    Ok(Some(thread.into()))
 }

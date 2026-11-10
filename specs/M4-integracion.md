@@ -169,3 +169,8 @@ Prueba manual en PowerShell y en WSL, con Windows Terminal:
 - [x] Sobre con límites/fallos consultable por workflow_result; entrega automática aplazada a M6 y explícita en el sobre.
 - [x] Rechazar aprobación no lanza nada (protocolo y TUI real Windows).
 - [x] `cargo xtask ci` pasa en ambos entornos.
+
+## Propiedad de ejecuciones MCP (2026-11-11)
+
+- [x] Restringir lectura, espera, listado, panel, control, guardado y reanudación al llamador. Las sesiones alojadas se vinculan a host e hilo. Las conexiones directas añaden su identidad de conexión y el hilo si el cliente lo aporta.
+- [x] Guardar solo ejecuciones propias ya arrancadas y mantener el guardado sin sobrescritura. La CLI local mantiene el acceso a ejecuciones anteriores.

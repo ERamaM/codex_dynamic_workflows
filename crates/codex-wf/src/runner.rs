@@ -24,7 +24,19 @@ pub struct RunConfig {
     pub max_concurrent: Option<usize>,
     #[serde(default)]
     pub notification_session: Option<wf_watch::SessionRef>,
+    #[serde(default)]
+    pub(crate) owner: Option<WorkflowOwner>,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub(crate) enum WorkflowOwner {
+    Hosted(wf_watch::SessionRef),
+    Direct {
+        connection: String,
+        thread: Option<String>,
+    },
+}
+
 impl RunConfig {
     #[must_use]
     pub fn new(cwd: PathBuf, args: Value, budget: Option<u64>) -> Self {
@@ -36,12 +48,20 @@ impl RunConfig {
             source_origin: None,
             max_concurrent: None,
             notification_session: None,
+            owner: None,
         }
     }
     /// # Errors
     /// Reports missing or invalid saved configuration.
     pub fn load(dir: &RunDir) -> Result<Self, String> {
         read_json(&dir.path().join("run.json"))
+    }
+
+    pub(crate) fn is_owned_by(&self, caller: &WorkflowOwner) -> bool {
+        if let Some(owner) = &self.owner {
+            return owner == caller;
+        }
+        matches!(caller, WorkflowOwner::Hosted(session) if self.notification_session.as_ref() == Some(session))
     }
 }
 
