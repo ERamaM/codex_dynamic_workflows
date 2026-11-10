@@ -4,6 +4,85 @@ use std::time::{Duration, Instant, SystemTime};
 use wf_watch::{SessionHost, SessionRef};
 
 #[test]
+fn monitor_approval_records_canonical_working_directory() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    std::fs::create_dir(&home).unwrap();
+    let _host = SessionHost::claim(root.path(), "host", &home, &root.path().join("sock")).unwrap();
+    let caller = SessionRef {
+        thread_id: "thread".into(),
+        host_id: "host".into(),
+    };
+    let mut service = WatchService::new(root.path().into());
+    let prepared = service
+        .monitor_prepare(
+            MonitorRequest {
+                command: "echo hello".into(),
+                description: "working directory".into(),
+                cwd: home.join("..").join("home"),
+                timeout_seconds: 300,
+                outside_sandbox: false,
+            },
+            caller,
+        )
+        .unwrap();
+    let canonical = home.canonicalize().unwrap();
+    assert!(
+        prepared
+            .preview
+            .contains(&format!("Cwd: {}\n", canonical.display()))
+    );
+    let paths = codex_wf::commands::watcher::WatchPaths::open(root.path(), &prepared.id).unwrap();
+    let codex_wf::commands::watcher::WatchDefinition::Monitor(spec) = paths.definition().unwrap()
+    else {
+        panic!("expected a monitor");
+    };
+    assert_eq!(spec.cwd, canonical);
+}
+
+#[cfg(unix)]
+#[test]
+fn monitor_rejects_linked_working_directory_before_and_after_approval() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("home");
+    let work = root.path().join("work");
+    std::fs::create_dir(&home).unwrap();
+    std::os::unix::fs::symlink(&home, &work).unwrap();
+    let _host = SessionHost::claim(root.path(), "host", &home, &root.path().join("sock")).unwrap();
+    let caller = SessionRef {
+        thread_id: "thread".into(),
+        host_id: "host".into(),
+    };
+    let request = || MonitorRequest {
+        command: "echo hello".into(),
+        description: "working directory".into(),
+        cwd: work.clone(),
+        timeout_seconds: 300,
+        outside_sandbox: true,
+    };
+    let mut service = WatchService::new(root.path().into());
+    assert!(service.monitor_prepare(request(), caller.clone()).is_err());
+    std::fs::remove_file(&work).unwrap();
+    std::fs::create_dir(&work).unwrap();
+    let prepared = service.monitor_prepare(request(), caller.clone()).unwrap();
+    let pending = service
+        .take(&prepared.token, &prepared.preview, &caller, Instant::now())
+        .unwrap();
+    std::fs::remove_dir(&work).unwrap();
+    std::os::unix::fs::symlink(&home, &work).unwrap();
+    let launched = std::cell::Cell::new(false);
+    assert!(
+        pending
+            .launch(true, |_| {
+                launched.set(true);
+                Ok(42)
+            })
+            .is_err()
+    );
+    assert!(!launched.get());
+}
+
+#[test]
 fn monitor_and_loop_require_valid_token_and_own_session() {
     let root = tempfile::tempdir().unwrap();
     let home = root.path().join("home");

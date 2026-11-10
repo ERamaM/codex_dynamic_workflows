@@ -73,6 +73,8 @@ impl MonitorSpec {
         {
             return Err("monitor requires absolute cwd, Codex home and trace path".into());
         }
+        crate::session::refuse_links(&self.cwd)
+            .map_err(|error| format!("unsafe monitor working directory: {error}"))?;
         crate::session::refuse_links(&self.stderr_path)?;
         Ok(())
     }

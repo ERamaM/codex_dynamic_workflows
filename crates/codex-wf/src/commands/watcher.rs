@@ -75,6 +75,10 @@ pub fn prepare_monitor(root: &Path, mut spec: MonitorSpec) -> Result<WatchPaths,
     spec.codex_home = SessionHost::endpoint(root, &spec.session)?.home;
     spec.stderr_path = paths.stderr();
     spec.validate()?;
+    spec.cwd = spec
+        .cwd
+        .canonicalize()
+        .map_err(|error| format!("cannot canonicalize monitor working directory: {error}"))?;
     paths.create()?;
     paths.save_definition(&WatchDefinition::Monitor(spec))?;
     WatcherState {

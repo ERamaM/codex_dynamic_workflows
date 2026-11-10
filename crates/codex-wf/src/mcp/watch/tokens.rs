@@ -1,7 +1,7 @@
 use crate::{
     commands::{
         digest,
-        watcher::{self, WatchPaths, WatcherState},
+        watcher::{self, WatchDefinition, WatchPaths, WatcherState},
     },
     runner::read_json,
 };
@@ -54,6 +54,9 @@ impl PendingWatch {
         }
         if !SessionHost::is_alive(self.paths.root(), caller)? {
             return Err("calling session closed".into());
+        }
+        if let WatchDefinition::Monitor(spec) = self.paths.definition()? {
+            spec.validate()?;
         }
         Ok(())
     }

@@ -218,3 +218,7 @@ modelos/TUI Linux siguen bloqueados por login D2 y CLI instalado 0.166.
 - [x] `$loop 1m` dispara, y `watch_stop` lo detiene.
 - [ ] Cerrar la sesión detiene sus monitores y tareas, sin reabrirla ni dejar procesos vivos. **Justificado:** gate nativo Windows verde (e2e_host_close_stops_quiet_monitor_and_job); Linux autenticado pendiente D2, leases/procesos probados por CI.
 - [x] Si algo solo puede comprobarlo una persona, consta en `verificacion-final.md`.
+
+## Directorio aprobado de monitores (2026-11-11)
+
+- [x] Guardar y mostrar el directorio canónico y rechazar enlaces en la preparación, comprobación de lanzamiento y worker. Se conserva la elicitación de monitores y loops.
