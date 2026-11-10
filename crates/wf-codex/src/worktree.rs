@@ -27,6 +27,10 @@ impl Drop for GitChild {
 /// # Errors
 /// Reports launch, repository, output-limit and timeout errors.
 pub fn git_output(cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
+    git_output_at(cwd, None, args)
+}
+
+fn git_output_at(cwd: &Path, git_dir: Option<&Path>, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let mut out = tempfile::tempfile().map_err(|e| e.to_string())?;
     let mut err = tempfile::tempfile().map_err(|e| e.to_string())?;
     // Checkout hooks run on the host before AgentBackend's sandbox. Use a private
@@ -35,9 +39,16 @@ pub fn git_output(cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     let mut hooks_config = OsString::from("core.hooksPath=");
     hooks_config.push(hooks.path());
     let mut cmd = Command::new("git");
-    cmd.current_dir(cwd)
-        .arg("-c")
+    cmd.current_dir(cwd);
+    if let Some(git_dir) = git_dir {
+        cmd.arg("--git-dir")
+            .arg(git_path(git_dir).as_ref())
+            .arg("--work-tree")
+            .arg(git_path(cwd).as_ref());
+    }
+    cmd.arg("-c")
         .arg(hooks_config)
+        .args(["-c", "core.fsmonitor=false"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -88,24 +99,63 @@ pub fn git_output(cwd: &Path, args: &[&OsStr]) -> Result<Vec<u8>, String> {
     }
     Ok(bytes)
 }
-fn git(cwd: &Path, args: &[&str]) -> Result<Vec<u8>, String> {
-    git_output(cwd, &args.iter().map(OsStr::new).collect::<Vec<_>>())
+#[cfg(windows)]
+fn git_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    use std::path::{Component, Prefix};
+
+    let mut components = path.components();
+    let Some(Component::Prefix(prefix)) = components.next() else {
+        return std::borrow::Cow::Borrowed(path);
+    };
+    // Git for Windows does not accept the verbatim prefixes returned by canonicalize.
+    let mut normal = match prefix.kind() {
+        Prefix::VerbatimDisk(letter) => PathBuf::from(format!("{}:\\", char::from(letter))),
+        Prefix::VerbatimUNC(server, share) => {
+            let mut normal = OsString::from(r"\\");
+            normal.push(server);
+            normal.push("\\");
+            normal.push(share);
+            normal.push("\\");
+            PathBuf::from(normal)
+        }
+        _ => return std::borrow::Cow::Borrowed(path),
+    };
+    if components.next() != Some(Component::RootDir) {
+        return std::borrow::Cow::Borrowed(path);
+    }
+    normal.push(components.as_path());
+    std::borrow::Cow::Owned(normal)
 }
-fn head(path: &Path) -> Result<String, String> {
-    String::from_utf8(git(path, &["rev-parse", "HEAD"])?)
+
+#[cfg(not(windows))]
+fn git_path(path: &Path) -> std::borrow::Cow<'_, Path> {
+    std::borrow::Cow::Borrowed(path)
+}
+
+fn git(cwd: &Path, git_dir: Option<&Path>, args: &[&str]) -> Result<Vec<u8>, String> {
+    git_output_at(
+        cwd,
+        git_dir,
+        &args.iter().map(OsStr::new).collect::<Vec<_>>(),
+    )
+}
+fn head(path: &Path, git_dir: Option<&Path>) -> Result<String, String> {
+    String::from_utf8(git(path, git_dir, &["rev-parse", "HEAD"])?)
         .map(|s| s.trim().into())
         .map_err(|e| e.to_string())
 }
-fn snapshot(path: &Path) -> Result<String, String> {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
+fn snapshot(path: &Path, metadata: &LinkedMetadata) -> Result<String, String> {
     let mut hash = Sha256::new();
-    hash.update(head(path)?.as_bytes());
+    let git_dir = Some(metadata.git_dir.as_path());
+    hash.update(head(path, git_dir)?.as_bytes());
     hash.update(git(
         path,
+        git_dir,
         &["diff", "--no-ext-diff", "--no-textconv", "--binary", "HEAD"],
     )?);
     hash.update(git(
         path,
+        git_dir,
         &[
             "diff",
             "--no-ext-diff",
@@ -115,7 +165,7 @@ fn snapshot(path: &Path) -> Result<String, String> {
         ],
     )?);
     // Ignored outputs may be valuable deliverables too; include their content in reuse.
-    let untracked = git(path, &["ls-files", "--others", "-z"])?;
+    let untracked = git(path, git_dir, &["ls-files", "--others", "-z"])?;
     for name in untracked.split(|b| *b == 0).filter(|s| !s.is_empty()) {
         hash.update(name.len().to_le_bytes());
         hash.update(name);
@@ -145,12 +195,69 @@ fn snapshot(path: &Path) -> Result<String, String> {
             return Err("unsupported untracked file type in worktree".into());
         }
     }
+    Ok(format!(
+        "gitfile-v1:{}:{}",
+        metadata.identity,
+        hex_digest(hash)
+    ))
+}
+
+fn hex_digest(hash: Sha256) -> String {
+    const HEX: &[u8; 16] = b"0123456789abcdef";
     let mut encoded = String::with_capacity(64);
     for byte in hash.finalize() {
         encoded.push(char::from(HEX[usize::from(byte >> 4)]));
         encoded.push(char::from(HEX[usize::from(byte & 15)]));
     }
-    Ok(encoded)
+    encoded
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct LinkedMetadata {
+    git_dir: PathBuf,
+    identity: String,
+}
+
+impl LinkedMetadata {
+    fn read(worktree: &Path) -> Result<Self, String> {
+        let gitfile = worktree.join(".git");
+        let metadata = fs::symlink_metadata(&gitfile).map_err(|error| error.to_string())?;
+        let regular = metadata.is_file() && !metadata.file_type().is_symlink();
+        #[cfg(windows)]
+        let regular = {
+            use std::os::windows::fs::MetadataExt;
+            regular && metadata.file_attributes() & 0x400 == 0
+        };
+        if !regular || metadata.len() > 64 * 1024 {
+            return Err("expected a regular linked Git metadata file".into());
+        }
+        let mut bytes = Vec::new();
+        fs::File::open(&gitfile)
+            .map_err(|error| error.to_string())?
+            .take(64 * 1024 + 1)
+            .read_to_end(&mut bytes)
+            .map_err(|error| error.to_string())?;
+        if bytes.len() > 64 * 1024 {
+            return Err("linked Git metadata file exceeds 64 KiB".into());
+        }
+        let name = std::str::from_utf8(&bytes)
+            .map_err(|error| error.to_string())?
+            .strip_prefix("gitdir: ")
+            .map(|value| value.trim_end_matches(['\r', '\n']))
+            .filter(|value| !value.is_empty() && !value.contains(['\r', '\n', '\0']))
+            .ok_or("invalid linked Git metadata file")?;
+        let git_dir = worktree
+            .join(name)
+            .canonicalize()
+            .map_err(|error| error.to_string())?;
+        let mut hash = Sha256::new();
+        hash.update(&bytes);
+        hash.update(git_dir.as_os_str().as_encoded_bytes());
+        Ok(Self {
+            git_dir,
+            identity: hex_digest(hash),
+        })
+    }
 }
 
 #[derive(Debug)]
@@ -158,13 +265,14 @@ pub struct Worktree {
     repo: PathBuf,
     path: PathBuf,
     original_head: String,
+    metadata: LinkedMetadata,
     finished: bool,
 }
 impl Worktree {
     /// # Errors
     /// Reports a missing Git repository or unsuccessful worktree creation.
     pub fn create(repo: &Path, path: &Path) -> Result<Self, String> {
-        let original_head = head(repo)
+        let original_head = head(repo, None)
             .map_err(|e| format!("worktree requires a Git repository with a commit: {e}"))?;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| e.to_string())?;
@@ -179,10 +287,17 @@ impl Worktree {
                 OsStr::new("HEAD"),
             ],
         )?;
+        let metadata = LinkedMetadata::read(path).map_err(|error| {
+            format!(
+                "worktree preserved at {} after metadata error: {error}",
+                path.display()
+            )
+        })?;
         Ok(Self {
             repo: repo.into(),
             path: path.into(),
             original_head,
+            metadata,
             finished: false,
         })
     }
@@ -191,9 +306,14 @@ impl Worktree {
         &self.path
     }
     fn finish_inner(&mut self) -> Result<WorktreeInfo, String> {
-        let changed = head(&self.path)? != self.original_head
+        if !LinkedMetadata::read(&self.path).is_ok_and(|current| current == self.metadata) {
+            return Err("linked Git metadata changed after worktree creation".into());
+        }
+        let git_dir = Some(self.metadata.git_dir.as_path());
+        let changed = head(&self.path, git_dir)? != self.original_head
             || !git(
                 &self.path,
+                git_dir,
                 &[
                     "status",
                     "--porcelain=v1",
@@ -206,7 +326,7 @@ impl Worktree {
             path: self.path.clone(),
             branch: "(detached)".into(),
             changed,
-            snapshot: Some(snapshot(&self.path)?),
+            snapshot: Some(snapshot(&self.path, &self.metadata)?),
         };
         if !changed {
             git_output(
@@ -235,9 +355,19 @@ impl Worktree {
     }
     #[must_use]
     pub fn unchanged(info: &WorktreeInfo) -> bool {
-        info.snapshot
-            .as_ref()
-            .is_some_and(|expected| snapshot(&info.path).is_ok_and(|actual| actual == *expected))
+        let Some(expected) = &info.snapshot else {
+            return false;
+        };
+        let Some((identity, _)) = expected
+            .strip_prefix("gitfile-v1:")
+            .and_then(|value| value.split_once(':'))
+        else {
+            return false;
+        };
+        LinkedMetadata::read(&info.path).is_ok_and(|metadata| {
+            metadata.identity == identity
+                && snapshot(&info.path, &metadata).is_ok_and(|actual| actual == *expected)
+        })
     }
 }
 impl Drop for Worktree {

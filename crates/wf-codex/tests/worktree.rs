@@ -97,6 +97,25 @@ fn unchanged_worktree_is_removed() {
 }
 
 #[test]
+fn worktree_inspection_refuses_a_different_linked_repository() {
+    let root = repo();
+    let path = root.path().join("tree");
+    let other_path = root.path().join("other");
+    let worktree = Worktree::create(root.path(), &path).unwrap();
+    let other = Worktree::create(root.path(), &other_path).unwrap();
+    let deliverable = path.join("result.txt");
+    std::fs::write(&deliverable, "keep this file").unwrap();
+    std::fs::copy(other_path.join(".git"), path.join(".git")).unwrap();
+    let error = worktree.finish().unwrap_err();
+    assert!(error.contains("Git metadata changed"), "{error}");
+    assert_eq!(
+        std::fs::read_to_string(deliverable).unwrap(),
+        "keep this file"
+    );
+    other.finish().unwrap();
+}
+
+#[test]
 fn changed_worktree_is_kept_and_reuse_detects_content_and_head_changes() {
     let root = repo();
     let path = root.path().join("tree");

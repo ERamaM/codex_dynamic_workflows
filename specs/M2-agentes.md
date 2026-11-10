@@ -146,3 +146,8 @@ Linux M7 de SIGKILL/resume confirmó interrupted, reuso de agent-1 y stop; es un
 fixture nativo sin Codex/modelos. Detectó un auxiliar superviviente al SIGKILL,
 que se terminó tras verificar exe/cwd. Esta muerte forzada externa tiene el
 límite v1 documentado en §8 y la guía; no equivale a la orden normal stop.
+
+## Endurecimiento de worktrees (2026-11-11)
+
+- [x] Vincular la inspección y la reutilización al gitdir registrado al crear el worktree. Si cambia el gitfile, se conserva el árbol y se rechaza la inspección. La regresión de Windows usa dos worktrees temporales y verifica el entregable.
+- [x] Desactivar fsmonitor en las llamadas internas. La configuración confiada de Git sigue siendo parte de la frontera del host.
