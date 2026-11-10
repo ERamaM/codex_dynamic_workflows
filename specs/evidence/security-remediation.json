@@ -1,0 +1,76 @@
+{
+  "originalReview": {
+    "sessionId": "be308603-1896-4f9e-979f-7d4ea935d6b9",
+    "source": "d7745b21f7744e0fb166045f7509f02b3d351144"
+  },
+  "cursorConsults": {
+    "git": {
+      "sessionId": "2eaade1e-3c31-43c8-91e1-1a8d89c9108d",
+      "model": "Grok 4.7 256K High Fast",
+      "status": "success",
+      "traceSha256": "e65bd8c024147f0d42144d5b36a3b66dbd76a97bd0ae660e2554a02e67080bdb",
+      "proposalSha256": "dc2f9ae4455779ca2362686155e69c6b836dfbd902bfc37c4588ad26476e51c6"
+    },
+    "mcp": {
+      "sessionId": "8ce90261-0b1c-4f09-95dd-cba0fff3629b",
+      "model": "Grok 4.7 256K High Fast",
+      "status": "success",
+      "traceSha256": "62a9b7ffb08bcf73738f5f9c2b414361c5b16fd78244f2d2af09e07962614584",
+      "proposalSha256": "2aa009c3f07cf59f88b364c67d33ba5da41385fd640ab7eed24037fecbadc714"
+    },
+    "preview": {
+      "sessionId": "d573da1a-a687-46f9-9656-c4d28c11555d",
+      "model": "Grok 4.7 256K High Fast",
+      "status": "success",
+      "traceSha256": "d1a6be06345a1c428b606bba6934f7dd6f4e56d223e76113d190c79ebc474adb",
+      "proposalSha256": "4fdcf6575bdb6680bce51e7a31d915884da0208f04399bc744833ae9efd329d2"
+    },
+    "monitor": {
+      "sessionId": "ae3afec1-d21a-48e0-890e-4e6963dde16c",
+      "model": "Grok 4.7 256K High Fast",
+      "status": "success",
+      "traceSha256": "bee93f19bd8498debae60ecebd86530982ae6768a2fc59f05273839e62a80ed8",
+      "proposalSha256": "fe561a6016d285063f40337b98232634e94474d4b55a0b00ecbcebc80641e1b4"
+    }
+  },
+  "sourceCommit": "29408a4823a9ad2ed3adb0e9c6f542035adc97a3",
+  "taskCommits": [
+    "0ece2875a972ca2b0421c4637850b2db48878955",
+    "ad2ac641ffe9c72fdfbff8f38a51c7ef7c06cf8b",
+    "97ad0429a22fc2a803b0239da0b4760091d8c62e",
+    "29408a4823a9ad2ed3adb0e9c6f542035adc97a3"
+  ],
+  "wslSourceManifestSha256": "ec69c79f04022e37c53b9f53c8d14ec80e07d33fac2e4f3bfe005a78fcf49148",
+  "ci": {
+    "windows": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 369,
+      "ignoredTests": 11,
+      "logSha256": "5c604d76c6efc6e6bcbfc1f6f874d09a6e362364e4a14fd2db81c02fc672e3a6",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    },
+    "wsl": {
+      "command": "cargo xtask ci",
+      "exitCode": 0,
+      "passedTests": 375,
+      "ignoredTests": 11,
+      "logSha256": "65d77a67c4a33e24fbcc3307fc2882ea68773cb26d8e98522482bb318a543891",
+      "temporaryCodexHome": true,
+      "modelCalls": 0
+    }
+  },
+  "redEvidence": {
+    "monitor-red.log": "488ebf1e05f3df686bf1382d1077246b87d3faee509b0fc801d5d1f0656db68b",
+    "worktree-red.log": "4eecc2fd006af4d4f18773fcd674448299d3423bea483a42839fb4b7c68e21b0",
+    "mcp-preview-red.log": "18f93d276abf3134fe8303a49af5812fc23327a017de1f7a17507a152d0d3b4b"
+  },
+  "gitleaks": {
+    "historyFindings": 0,
+    "workingTreeFindings": 0,
+    "logSha256": "feeeddf510f04f6e7a84e469cf1e848c9222712bf5c2113815273fecd118e66b"
+  },
+  "preservedArchiveSha256": "2da15a81ab44d8ac800ffc3a07b8712f32751950931d26705fc60576e8173205",
+  "nativeAcceptanceRerun": false
+}

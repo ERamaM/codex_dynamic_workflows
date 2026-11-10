@@ -321,9 +321,10 @@ El runner se reanuda desde el journal. Los worktrees propios usan HEAD separado,
 ramas; conservan también commits aunque el árbol quede limpio. Su reutilización compara
 HEAD, diferencias de índice/árbol y contenido de archivos no seguidos, con snapshot persistido.
 Incluye archivos ignorados y los conserva si son el único cambio. Las operaciones
-Git internas usan core.hooksPath apuntando a un directorio temporal privado vacío;
-no ejecutan hooks de checkout ni cambian configuración. Otros helpers/filtros de Git
-siguen siendo configuración confiada del host: esto no aísla Git en el sandbox Codex.
+Git internas usan un directorio privado vacío para core.hooksPath y desactivan
+core.fsmonitor. La inspección posterior usa el gitdir registrado al crear el worktree
+y conserva el árbol si cambia su gitfile. Los demás helpers y filtros configurados
+siguen siendo parte de la configuración confiada del host.
 
 ## 9. Integración con Codex
 
@@ -348,6 +349,12 @@ huella exacta. No se usa elicitation para workflows, ni se modifican políticas
 reales de Codex. La CLI y resume funcionan igualmente sin entrada estándar.
 Los presupuestos de tokens están desactivados por defecto; solo se añaden ante
 un límite explícito del usuario. Los formularios de monitor/loop son independientes.
+
+Las operaciones MCP por id y el listado comprueban la propiedad de la ejecución.
+En sesión alojada se usa el host y el hilo verificados. En modo directo se usa
+la conexión más el hilo cuando el cliente lo proporciona. Guardar requiere una
+ejecución propia ya arrancada. La CLI local permite acceder al estado persistido
+después de que cierre una conexión MCP directa.
 
 **Resultado**: `workflow_result` devuelve un sobre con `result` (el valor del script), `status`, agentes por estado, límites aplicados, fallos, worktrees conservados, tokens y rutas. Por encima de 64 KiB, `result` se sustituye por su ruta en disco. El informe integrado lo redacta el modelo de la sesión a partir del sobre, siguiendo la skill, y debe mencionar siempre límites y fallos.
 
@@ -552,7 +559,9 @@ Un hijo se ejecuta en su propio runtime de QuickJS, en el mismo hilo, y solo cru
 - El techo efectivo de un agente del hijo es el menor entre padre e hijo.
 - Lo que el padre haga con el resultado sigue siendo cosa suya: ese texto puede influir en sus prompts, como el de cualquier agente.
 - `scriptPath` debe quedar dentro del `cwd`.
-- La vista previa anuncia los hijos e indica el origen. Como las referencias pueden ser dinámicas, esa lista es orientativa; **el techo de sandbox aprobado es la garantía**.
+- La vista previa anuncia los hijos y tipos estáticos con origen y SHA-256. El
+  arranque y la primera resolución rechazan cambios en esas referencias. Las
+  referencias dinámicas se resuelven al ejecutar con el techo de sandbox aprobado.
 - Esto no contradice "ningún workflow arranca sin aprobación": el hijo forma parte del workflow aprobado, y la vista previa advierte de que puede lanzar otros.
 
 ### `code-review`

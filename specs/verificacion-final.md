@@ -1,5 +1,39 @@
 # Verificación final
 
+## Endurecimiento tras la revisión de seguridad (2026-11-11)
+
+Se comprobó el informe de Cursor sobre `d7745b2` y se coordinaron cuatro
+consultas con Grok 4.7 High Fast. Las propuestas se contrastaron con el
+código y con regresiones en directorios temporales antes de integrar los cambios.
+
+- `0ece287` fija el gitdir usado al inspeccionar y reutilizar un worktree.
+  Si cambia el gitfile se conserva el árbol y se rechaza la inspección.
+  Las llamadas internas desactivan fsmonitor. Git ignora los alias que
+  ocultan los comandos incorporados usados aquí. La prueba valida el vínculo
+  de Git sin intentar un escape del sandbox.
+- `ad2ac64` registra la ruta canónica del monitor, rechaza enlaces al preparar
+  y vuelve a validar al arrancar y al ejecutar. La prueba Linux sustituye
+  un directorio por un enlace después de la aprobación.
+- `97ad042` restringe las operaciones MCP al propietario y exige un arranque
+  previo para guardar. La CLI local sigue siendo la vía de acceso a ejecuciones
+  antiguas y a las de conexiones directas cerradas.
+- `29408a4` comprueba origen y SHA-256 de referencias estáticas en el arranque
+  y en la primera carga, también desde `codex-wf run`. Las referencias
+  dinámicas conservan la resolución en ejecución dentro del techo previsto.
+
+`cargo xtask ci` pasó en Windows con 369 tests y en WSL con 375, con 11
+omitidos en cada entorno. Se ejecutaron formato, Clippy, tests, documentación
+y las cuatro comprobaciones de `cargo-deny`. WSL verificó el manifiesto SHA-256
+de la copia nativa. Un intento Windows en sandbox registró una denegación de
+desacoplamiento y un runner que salió antes de arrancar. La repetición escalada
+pasó con la misma prueba. Se usó un `CODEX_HOME` temporal en ambas CI.
+Gitleaks completó sus tres regresiones y reportó cero hallazgos en el historial
+y el árbol. No se ejecutaron las pruebas nativas que consumen cuota.
+
+El [recibo](evidence/security-remediation.json) vincula los commits, las
+consultas y los logs. El ZIP existente corresponde a la compilación anterior.
+Los requisitos de aceptación nativa de esa publicación se documentan debajo.
+
 ## Corrección de argumentos del ejemplo quality-scan-luna-v2 (2026-11-09)
 
 Hallazgo original PLAUSIBLE del run run-1794227013305-b1b837a5cb89420faf7c7239ba7df824;

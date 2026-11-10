@@ -76,6 +76,8 @@ The preview records agent roles, permissions and any explicitly requested budget
 Execution starts directly on the user's request, without a confirmation form.
 Prepared inputs are bound to a single-use token and the calling session. On a
 lost response, check the existing run before retrying so it is not duplicated.
+The preview includes the origin and SHA-256 of resolved static references.
+If a reference changes before start, prepare the workflow again.
 `$code-review high` runs the included review workflow. Without an explicit target,
 it reviews working-tree changes against HEAD, including untracked files. That
 is not a whole-repository audit. It supports `low`, `medium`, `high`, `xhigh`
@@ -86,6 +88,8 @@ origin and sandbox in the preview. Preview origin values are `builtin`,
 
 In direct Codex sessions the skill receives results through `workflow_wait` in
 the current turn. Idle-session notifications require `codex-wf session`.
+MCP actions are scoped to the run's originating caller. The local CLI can access
+saved runs from closed direct MCP connections and earlier runs without an owner.
 If the panel cannot open, the tool returns a manual command. Closing the panel
 with `q` leaves the runner active. Windows can deny process breakaway, in which
 case closing the host may interrupt the runner.
@@ -98,8 +102,8 @@ that launch agents consume quota and require an explicit execution request.
 ## Security and cost
 
 Use trusted repositories and Git configuration. Worktree creation invokes Git
-on the host before Codex starts. Internal commands disable hooks, but other Git
-helpers and filters remain outside the agent sandbox. Token budgets are
+on the host before Codex starts. Internal commands disable hooks and fsmonitor.
+Other configured Git helpers and filters run outside the agent sandbox. Token budgets are
 disabled by default and enabled only when explicitly requested. Optional budgets
 stop new starts at known usage thresholds, but active agents can exceed them.
 Gross input usage includes cached input and is not a monetary cost estimate.

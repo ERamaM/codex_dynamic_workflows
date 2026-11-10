@@ -11,9 +11,22 @@ An explicit execution request authorizes a workflow and its sandbox ceiling; it 
 that its code or the reviewed repository is safe. Use trusted repositories,
 the least permission needed, and inspect project agent types or workflows that
 override bundled definitions. Worktree creation runs Git before Codex. Internal
-Git commands disable hooks using a private empty hooks directory, without changing
-Git configuration. Other configured Git helpers and filters can still run in the
-host environment; this does not sandbox Git itself.
+Git commands disable hooks and fsmonitor without changing Git configuration.
+Post-run inspection uses the recorded Git directory and refuses changed worktree
+metadata. Other configured Git helpers and filters can still run on the host.
+
+MCP checks run ownership for reads, controls, saves, and resumes. Hosted runs
+belong to their verified host and thread. Direct runs belong to the originating
+connection and its client-supplied thread identifier when present. Local CLI
+commands can access saved runs after a direct MCP connection closes. Saving via
+MCP requires an owned run that has started. Static references in a prepared
+preview are checked by origin and digest at start and at runtime. Dynamic
+references are resolved at runtime within the declared sandbox ceiling.
+
+Monitor approvals record the canonical working directory and reject directory
+links during preparation and launch checks. The filesystem and subprocess APIs
+perform those checks separately from starting a command, so protect the working
+directory from concurrent changes by other local processes.
 
 The token budget is not a hard spending cap. Active agents can exceed it;
 unknown usage and interruptions limit accounting accuracy.

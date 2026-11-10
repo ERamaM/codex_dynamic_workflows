@@ -56,8 +56,8 @@ authorized scope. Pass args as actual JSON values (object/array/number,
 etc.), not encoded inside a string. Check the Args (JSON) line: `[4,5]` and
 `"[4,5]"` are different types.
 
-If the user wants to reuse it, `workflow_save` saves the script from a `runId`
-with `scope: "project"` or `"personal"`. The panel's `s` key also offers 1 for
+If the user wants to reuse it, `workflow_save` saves the script from a run this
+caller has started, with `scope: "project"` or `"personal"`. The panel's `s` key offers 1 for
 project or 2 for personal. The name comes from `meta.name`: letters, numbers,
 hyphens, or underscores, with no paths or periods. Names are never overwritten;
 choose a different one for a new version. `workflow_prepare` with `name`, `cwd`,
