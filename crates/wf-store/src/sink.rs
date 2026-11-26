@@ -101,15 +101,19 @@ impl RunSink {
 // commits. Repair that missing observation under the exclusive lease, exactly once.
 fn recover_outcomes(dir: &RunDir, entries: &[JournalEntry]) -> Result<(), StoreError> {
     let events = read_events(dir)?;
-    let outcomes: BTreeMap<_, _> = events
-        .iter()
-        .filter_map(|event| match event {
-            RunEvent::AgentFinished { id, outcome } | RunEvent::AgentReused { id, outcome, .. } => {
-                Some((id, outcome))
-            }
-            _ => None,
-        })
-        .collect();
+    let mut outcomes = BTreeMap::new();
+    for (index, event) in events.iter().enumerate() {
+        if let RunEvent::AgentFinished { id, outcome } | RunEvent::AgentReused { id, outcome, .. } =
+            event
+            && let Some(previous) = outcomes.insert(id, outcome)
+            && previous != outcome
+        {
+            return Err(StoreError::Corrupt {
+                line: index + 1,
+                message: format!("conflicting outcomes for {id}"),
+            });
+        }
+    }
     for entry in entries {
         if let JournalEntry::AgentFinished {
             agent_id, outcome, ..

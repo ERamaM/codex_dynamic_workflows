@@ -44,6 +44,7 @@ pub struct Scheduler {
     events: Mutex<Vec<RunEvent>>,
     sink: Option<Arc<dyn EventSink>>,
     failure: Mutex<Option<String>>,
+    pause_changes: Mutex<()>,
     reuse: Mutex<Option<ReusePolicy>>,
     controls: Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
 }
@@ -57,6 +58,18 @@ enum AgentDirective {
 enum Attempt {
     Outcome(AgentOutcome),
     Restart,
+}
+enum Reservation {
+    Stopped,
+    Reused {
+        id: String,
+        key: AgentKey,
+        outcome: AgentOutcome,
+    },
+    Started {
+        id: String,
+        key: AgentKey,
+    },
 }
 struct ControlLease<'a> {
     id: &'a str,
@@ -140,6 +153,23 @@ impl jsonschema::SchemaResolver for NoExternalSchemas {
             "external schema retrieval is unavailable: {uri}"
         )))
     }
+}
+
+fn validate_output(
+    validator: &jsonschema::JSONSchema,
+    text: &str,
+    value: Option<Value>,
+) -> Result<Value, String> {
+    let value = value.map_or_else(
+        || serde_json::from_str(text).map_err(|error| error.to_string()),
+        Ok,
+    )?;
+    if let Err(mut errors) = validator.validate(&value) {
+        return Err(errors
+            .next()
+            .map_or_else(|| "validation failed".into(), |error| error.to_string()));
+    }
+    Ok(value)
 }
 
 impl Scheduler {
@@ -232,6 +262,7 @@ impl Scheduler {
             events: Mutex::new(vec![]),
             sink: None,
             failure: Mutex::new(None),
+            pause_changes: Mutex::new(()),
             reuse: Mutex::new(None),
             controls: Mutex::new(BTreeMap::new()),
         })
@@ -256,15 +287,18 @@ impl Scheduler {
     }
 
     pub fn pause(&self) {
-        self.paused.send_replace(true);
-        if let Err(error) = self.record(RunEvent::Paused { paused: true }) {
-            self.fail(error);
-        }
+        self.set_paused(true);
     }
     pub fn continue_run(&self) {
-        self.paused.send_replace(false);
-        if let Err(error) = self.record(RunEvent::Paused { paused: false }) {
-            self.fail(error);
+        self.set_paused(false);
+    }
+    fn set_paused(&self, paused: bool) {
+        let Ok(_change) = self.pause_changes.lock() else {
+            self.fail("pause lock poisoned".into());
+            return;
+        };
+        if self.record(RunEvent::Paused { paused }).is_ok() {
+            self.paused.send_replace(paused);
         }
     }
     #[must_use]
@@ -310,6 +344,11 @@ impl Scheduler {
     }
 
     fn record(&self, event: RunEvent) -> Result<(), String> {
+        self.record_inner(event)
+            .inspect_err(|message| self.fail(message.clone()))
+    }
+
+    fn record_inner(&self, event: RunEvent) -> Result<(), String> {
         if let Some(sink) = &self.sink {
             return sink.emit(&event);
         }
@@ -323,7 +362,7 @@ impl Scheduler {
 
     fn fail(&self, message: String) {
         if let Ok(mut failure) = self.failure.lock() {
-            *failure = Some(message);
+            failure.get_or_insert(message);
         }
         self.cancel.cancel();
     }
@@ -381,22 +420,22 @@ impl Scheduler {
         let timeout = tokio::time::sleep(stall);
         tokio::pin!(timeout);
         let mut receiving = true;
-        loop {
+        let interrupted = loop {
             tokio::select! {
                 biased;
-                ()=self.cancel.cancelled()=>return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
+                ()=self.cancel.cancelled()=>break Ok(Attempt::Outcome(AgentOutcome::Stopped)),
                 changed=directive.changed()=>{
-                    changed.map_err(|_|"agent control closed")?;
+                    if changed.is_err() { break Err("agent control closed".into()); }
                     match *directive.borrow_and_update() {
-                        AgentDirective::Stop=>return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
-                        AgentDirective::Restart=>return Ok(Attempt::Restart),
+                        AgentDirective::Stop=>break Ok(Attempt::Outcome(AgentOutcome::Stopped)),
+                        AgentDirective::Restart=>break Ok(Attempt::Restart),
                         AgentDirective::None=>{},
                     }
                 },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{
-                        self.observe(id,event)?;
-                        let deadline = tokio::time::Instant::now().checked_add(stall).ok_or("stall deadline exceeds the clock range")?;
+                        if let Err(error) = self.observe(id,event) { break Err(error); }
+                        let Some(deadline) = tokio::time::Instant::now().checked_add(stall) else { break Err("stall deadline exceeds the clock range".into()); };
                         timeout.as_mut().reset(deadline);
                     },
                     None=>receiving=false,
@@ -405,21 +444,77 @@ impl Scheduler {
                     while let Ok(event)=rx.try_recv(){self.observe(id,event)?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
-                ()=&mut timeout=>return Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true})),
+                ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true})),
+            }
+        };
+        cancel.cancel();
+        let mut persist_error = None;
+        let cleanup = async {
+            loop {
+                tokio::select! {
+                    event = rx.recv(), if receiving => match event {
+                        Some(event) => if let Err(error) = self.observe(id, event) { persist_error.get_or_insert(error); },
+                        None => receiving = false,
+                    },
+                    _ = &mut future => break,
+                }
+            }
+        };
+        let cleaned = tokio::time::timeout(Duration::from_secs(5), cleanup)
+            .await
+            .is_ok();
+        rx.close();
+        while let Ok(event) = rx.try_recv() {
+            if let Err(error) = self.observe(id, event) {
+                persist_error.get_or_insert(error);
             }
         }
+        if let Some(error) = persist_error {
+            return Err(error);
+        }
+        let status = interrupted?;
+        if !cleaned {
+            self.record(RunEvent::Limit {
+                message: format!("{id}: backend cleanup exceeded five seconds"),
+            })?;
+            return Ok(Attempt::Outcome(AgentOutcome::Failed {
+                reason: "backend did not finish cleanup before the deadline".into(),
+                retryable: false,
+            }));
+        }
+        Ok(status)
     }
 
-    fn reserve(&self, spec: &mut AgentSpec) -> Result<(String, AgentKey), String> {
+    fn reserve(&self, spec: &AgentSpec) -> Result<Reservation, String> {
         let mut state = self.state.lock().map_err(|_| "scheduler lock poisoned")?;
+        if self.cancel.is_cancelled() {
+            return Ok(Reservation::Stopped);
+        }
         if state.count >= self.limits.max_agents {
             self.record(RunEvent::Limit {
                 message: format!("agent limit {} reached", self.limits.max_agents),
             })?;
             return Err("agent limit reached".into());
         }
-        state.count += 1;
-        if state.count == self.limits.large_warning.saturating_add(1) {
+        let base = agent_key(spec, 0);
+        let occurrence = state.occurrences.get(&base).copied().unwrap_or_default();
+        let key = agent_key(spec, occurrence);
+        let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
+        let cached = reuse
+            .as_ref()
+            .map_or(ReuseDecision::Run, |policy| policy.reusable(&key, spec));
+        if cached == ReuseDecision::Run && self.budget_exhausted() {
+            self.record(RunEvent::Limit {
+                message: "token budget exhausted".into(),
+            })?;
+            return Err("token budget exhausted".into());
+        }
+        let next_id = state
+            .next_id
+            .checked_add(1)
+            .ok_or("agent id counter exhausted")?;
+        let count = state.count + 1;
+        if count == self.limits.large_warning.saturating_add(1) {
             self.record(RunEvent::Limit {
                 message: format!(
                     "large workflow: more than {} agents",
@@ -427,17 +522,23 @@ impl Scheduler {
                 ),
             })?;
         }
-        if spec.phase.is_none() {
-            spec.phase.clone_from(&state.phase);
+        state.count = count;
+        state.occurrences.insert(base, occurrence + 1);
+        state.next_id = next_id;
+        if let Some(policy) = reuse.as_mut() {
+            if let ReuseDecision::Reuse(outcome) = cached {
+                return Ok(Reservation::Reused {
+                    id: policy.source_id(&key).ok_or("cache origin missing")?,
+                    key,
+                    outcome,
+                });
+            }
+            policy.mark_started(spec);
         }
-        let occurrence = state.occurrences.entry(agent_key(spec, 0)).or_default();
-        let key = agent_key(spec, *occurrence);
-        *occurrence += 1;
-        state.next_id = state
-            .next_id
-            .checked_add(1)
-            .ok_or("agent id counter exhausted")?;
-        Ok((format!("agent-{}", state.next_id), key))
+        Ok(Reservation::Started {
+            id: format!("agent-{next_id}"),
+            key,
+        })
     }
 
     async fn run_attempts(
@@ -459,19 +560,26 @@ impl Scheduler {
         let mut retryable_failures = 0_u32;
         let mut schema_failures = 0_u32;
         let mut attempt = 1;
+        let mut retry_reason = None;
         Ok(loop {
-            if !self.unpaused().await {
+            if !self.unpaused().await || *directive.borrow() == AgentDirective::Stop {
                 break AgentOutcome::Stopped;
+            }
+            if let Some(outcome) = self.exhausted_attempt()? {
+                break outcome;
+            }
+            if let Some(reason) = retry_reason.take() {
+                attempt += 1;
+                self.record(RunEvent::Retry {
+                    id: id.into(),
+                    attempt,
+                    reason,
+                })?;
             }
             let outcome = match self.attempt(id, spec.clone(), &mut directive).await? {
                 Attempt::Outcome(outcome) => outcome,
                 Attempt::Restart => {
-                    attempt += 1;
-                    self.record(RunEvent::Retry {
-                        id: id.into(),
-                        attempt,
-                        reason: "restart requested by user".into(),
-                    })?;
+                    retry_reason = Some("restart requested by user".into());
                     continue;
                 }
             };
@@ -481,49 +589,31 @@ impl Scheduler {
                     value,
                     worktree,
                 } => {
-                    if let Some(validator) = validator {
-                        let parsed = value.map_or_else(
-                            || serde_json::from_str(&text).map_err(|error| error.to_string()),
-                            Ok,
-                        );
-                        match parsed.and_then(|value| {
-                            validator.validate(&value).map(|()| value.clone()).map_err(
-                                |mut errors| {
-                                    errors.next().map_or_else(
-                                        || "validation failed".into(),
-                                        |error| error.to_string(),
-                                    )
-                                },
-                            )
-                        }) {
-                            Ok(value) => {
-                                break AgentOutcome::Completed {
-                                    text,
-                                    value: Some(value),
-                                    worktree,
+                    match validator
+                        .map(|validator| validate_output(validator, &text, value))
+                        .transpose()
+                    {
+                        Ok(value) => {
+                            break AgentOutcome::Completed {
+                                text,
+                                value,
+                                worktree,
+                            };
+                        }
+                        Err(error) => {
+                            let reason = format!("JSON validation failed: {error}");
+                            if schema_failures >= 3 {
+                                break AgentOutcome::Failed {
+                                    reason,
+                                    retryable: false,
                                 };
                             }
-                            Err(error) => {
-                                let reason = format!("JSON validation failed: {error}");
-                                if schema_failures >= 3 {
-                                    break AgentOutcome::Failed {
-                                        reason,
-                                        retryable: false,
-                                    };
-                                }
-                                schema_failures += 1;
-                                spec.prompt = format!(
-                                    "{original_prompt}\n{reason}\nReturn a JSON result matching the requested schema."
-                                );
-                                reason
-                            }
+                            schema_failures += 1;
+                            spec.prompt = format!(
+                                "{original_prompt}\n{reason}\nReturn a JSON result matching the requested schema."
+                            );
+                            reason
                         }
-                    } else {
-                        break AgentOutcome::Completed {
-                            text,
-                            value: None,
-                            worktree,
-                        };
                     }
                 }
                 AgentOutcome::Failed {
@@ -531,18 +621,59 @@ impl Scheduler {
                     retryable: true,
                 } if retryable_failures < 2 => {
                     retryable_failures += 1;
-                    tokio::select! {()=self.cancel.cancelled()=>break AgentOutcome::Stopped,()=tokio::time::sleep(Duration::from_secs(1 << (retryable_failures-1)))=>{}}
-                    reason
+                    if self.budget_exhausted() {
+                        reason
+                    } else {
+                        match self
+                            .retry_delay(
+                                &mut directive,
+                                Duration::from_secs(1 << (retryable_failures - 1)),
+                            )
+                            .await?
+                        {
+                            AgentDirective::None => reason,
+                            AgentDirective::Stop => break AgentOutcome::Stopped,
+                            AgentDirective::Restart => "restart requested by user".into(),
+                        }
+                    }
                 }
                 other => break other,
             };
-            attempt += 1;
-            self.record(RunEvent::Retry {
-                id: id.to_owned(),
-                attempt,
-                reason,
-            })?;
+            retry_reason = Some(reason);
         })
+    }
+
+    fn budget_exhausted(&self) -> bool {
+        self.budget.is_some_and(|total| self.spent() >= total)
+    }
+
+    fn exhausted_attempt(&self) -> Result<Option<AgentOutcome>, String> {
+        if !self.budget_exhausted() {
+            return Ok(None);
+        }
+        self.record(RunEvent::Limit {
+            message: "token budget exhausted before agent attempt".into(),
+        })?;
+        Ok(Some(AgentOutcome::Failed {
+            reason: "token budget exhausted".into(),
+            retryable: false,
+        }))
+    }
+
+    async fn retry_delay(
+        &self,
+        directive: &mut watch::Receiver<AgentDirective>,
+        delay: Duration,
+    ) -> Result<AgentDirective, String> {
+        tokio::select! {
+            biased;
+            () = self.cancel.cancelled() => Ok(AgentDirective::Stop),
+            changed = directive.changed() => {
+                changed.map_err(|_| "agent control closed")?;
+                Ok(*directive.borrow_and_update())
+            }
+            () = tokio::time::sleep(delay) => Ok(AgentDirective::None),
+        }
     }
 
     fn outcome_value(outcome: &AgentOutcome) -> Value {
@@ -585,38 +716,15 @@ impl Scheduler {
                     .map_err(|error| format!("invalid schema: {error}"))
             })
             .transpose()?;
-        let (id, key) = self.reserve(&mut spec)?;
-        spec.agent_id = Some(id.clone());
-        let reused = {
-            let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
-            if let Some(policy) = reuse.as_mut() {
-                match policy.decide(&key, &spec) {
-                    ReuseDecision::Reuse(outcome) => Some((
-                        policy.source_id(&key).ok_or("cache origin missing")?,
-                        outcome,
-                    )),
-                    ReuseDecision::Run => None,
-                }
-            } else {
-                None
-            }
-        };
-        if let Some((source_id, outcome)) = reused {
-            let value = Self::outcome_value(&outcome);
-            self.record(RunEvent::AgentReused {
-                id: source_id,
-                key,
-                outcome,
-            })?;
-            return Ok(value);
+        if spec.phase.is_none() {
+            spec.phase.clone_from(
+                &self
+                    .state
+                    .lock()
+                    .map_err(|_| "scheduler lock poisoned")?
+                    .phase,
+            );
         }
-        if self.budget.is_some_and(|total| self.spent() >= total) {
-            self.record(RunEvent::Limit {
-                message: "token budget exhausted".into(),
-            })?;
-            return Err("token budget exhausted".into());
-        }
-
         let permit = loop {
             if !self.unpaused().await {
                 return Ok(Value::Null);
@@ -627,12 +735,16 @@ impl Scheduler {
             }
         };
         let _permit = permit;
-        if self.budget.is_some_and(|total| self.spent() >= total) {
-            self.record(RunEvent::Limit {
-                message: "token budget exhausted".into(),
-            })?;
-            return Err("token budget exhausted".into());
-        }
+        let (id, key) = match self.reserve(&spec)? {
+            Reservation::Stopped => return Ok(Value::Null),
+            Reservation::Reused { id, key, outcome } => {
+                let value = Self::outcome_value(&outcome);
+                self.record(RunEvent::AgentReused { id, key, outcome })?;
+                return Ok(value);
+            }
+            Reservation::Started { id, key } => (id, key),
+        };
+        spec.agent_id = Some(id.clone());
         self.record(RunEvent::AgentStarted {
             id: id.clone(),
             key,
@@ -669,6 +781,12 @@ impl EngineHost for Scheduler {
             self.agent(spec).await
         })
     }
+    fn start_resolved_agent(
+        &self,
+        spec: AgentSpec,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
+        Box::pin(self.agent(spec))
+    }
     fn phase(&self, title: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.phase = Some(title.into());
@@ -676,25 +794,19 @@ impl EngineHost for Scheduler {
             self.fail("scheduler lock poisoned".into());
             return;
         }
-        if let Err(error) = self.record(RunEvent::Phase {
+        let _ = self.record(RunEvent::Phase {
             title: title.into(),
-        }) {
-            self.fail(error);
-        }
+        });
     }
     fn log(&self, message: &str) {
-        if let Err(error) = self.record(RunEvent::Log {
+        let _ = self.record(RunEvent::Log {
             message: message.into(),
-        }) {
-            self.fail(error);
-        }
+        });
     }
     fn limit(&self, message: &str) {
-        if let Err(error) = self.record(RunEvent::Limit {
+        let _ = self.record(RunEvent::Limit {
             message: message.into(),
-        }) {
-            self.fail(error);
-        }
+        });
     }
     fn spent(&self) -> u64 {
         self.spent.load(Ordering::SeqCst)

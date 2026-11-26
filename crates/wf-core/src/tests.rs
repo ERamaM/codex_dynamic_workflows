@@ -2,7 +2,7 @@ use crate::{AgentSpec, SandboxMode, agent_key, default_concurrency};
 use serde_json::json;
 
 #[test]
-fn key_without_type_is_unchanged() {
+fn agent_key_uses_u64_length_prefix_preserving_existing_digest() {
     assert_eq!(
         agent_key(&AgentSpec::new("review"), 0).0,
         "28a15e53586c75caf694c4c5d9f333a9f790c4c6f1bdd1a5aeba3cf035eda7ed"

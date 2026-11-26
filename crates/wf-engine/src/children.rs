@@ -104,7 +104,11 @@ impl EngineHost for ChildHost {
         &self,
         request: AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
-        Box::pin(async move { self.parent.start_agent(self.prepare(request)?.into()).await })
+        Box::pin(async move {
+            self.parent
+                .start_resolved_agent(self.prepare(request)?)
+                .await
+        })
     }
     fn phase(&self, title: &str) {
         if let Ok(mut phase) = self.phase.lock() {

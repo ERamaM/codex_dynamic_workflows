@@ -199,7 +199,7 @@ fn select_source(
                 .find(cwd)
                 .map_err(|e| e.to_string())?
                 .into_iter()
-                .find(|w| w.name.eq_ignore_ascii_case(&name))
+                .find(|w| w.name.to_lowercase() == name.to_lowercase())
                 .ok_or_else(|| format!("saved workflow not found: {name}"))
         })
         .transpose()?;

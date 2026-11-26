@@ -132,6 +132,22 @@ fn resume_uses_snapshot_after_definition_edit() {
 }
 
 #[test]
+fn orphaned_agent_type_origin_does_not_brick_resume() {
+    let temp = tempfile::tempdir().unwrap();
+    let run = temp.path().join("run");
+    let snapshots = run.join("agent-types");
+    fs::create_dir_all(&snapshots).unwrap();
+    fs::write(snapshots.join("explore.origin"), "interrupted snapshot").unwrap();
+    let lookup = || {
+        AgentTypes::new(temp.path().join("state"), temp.path().into(), BUILTINS)
+            .with_run(run.clone())
+    };
+    let first = lookup().resolve("explore").unwrap();
+    assert_eq!(first.source, "builtin");
+    assert_eq!(lookup().resolve("explore").unwrap(), first);
+}
+
+#[test]
 fn oversized_definition_is_rejected_before_parsing() {
     let temp = tempfile::tempdir().unwrap();
     write(

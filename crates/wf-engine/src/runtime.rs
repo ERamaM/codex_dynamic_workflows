@@ -45,6 +45,13 @@ pub trait EngineHost: Send + Sync {
         &self,
         request: AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>>;
+    /// Dispatch a spec previously resolved by this host and checked against the child ceiling.
+    fn start_resolved_agent(
+        &self,
+        spec: AgentSpec,
+    ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
+        self.start_agent(spec.into())
+    }
     fn phase(&self, title: &str);
     fn log(&self, message: &str);
     fn spent(&self) -> u64;

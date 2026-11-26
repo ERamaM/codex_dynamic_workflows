@@ -39,6 +39,7 @@ impl RunDir {
     pub fn open(root: impl AsRef<Path>, run_id: &str) -> Result<Self, StoreError> {
         if run_id.is_empty()
             || run_id.len() > 128
+            || crate::workflows::is_device_name(run_id)
             || !run_id
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-' || byte == b'_')
@@ -54,19 +55,7 @@ impl RunDir {
     /// Returns validation or filesystem errors; refuses linked run directories.
     pub fn create(root: impl AsRef<Path>, run_id: &str) -> Result<Self, StoreError> {
         let dir = Self::open(root, run_id)?;
-        if let Ok(metadata) = fs::symlink_metadata(&dir.path) {
-            let linked = metadata.file_type().is_symlink();
-            #[cfg(windows)]
-            let linked = {
-                use std::os::windows::fs::MetadataExt;
-                linked || metadata.file_attributes() & 0x400 != 0
-            };
-            if linked {
-                return Err(StoreError::InvalidPath(
-                    "run directory cannot be a link".into(),
-                ));
-            }
-        }
+        crate::refuse_links(&dir.agents_dir())?;
         let mut builder = fs::DirBuilder::new();
         builder.recursive(true);
         #[cfg(unix)]

@@ -44,6 +44,39 @@ fn reopening_repairs_tail_before_append() {
 }
 
 #[test]
+fn journal_repairs_nul_byte_crash_tail() {
+    let temp = tempdir().unwrap();
+    let path = temp.path().join("journal.jsonl");
+    for tail in [b"\0\0".as_slice(), b"{\"type\":\0\0".as_slice()] {
+        let mut journal = Journal::open(&path).unwrap();
+        journal.append(&entry()).unwrap();
+        drop(journal);
+        fs::OpenOptions::new()
+            .append(true)
+            .open(&path)
+            .unwrap()
+            .write_all(tail)
+            .unwrap();
+        let mut repaired = Journal::open(&path).unwrap();
+        repaired.append(&entry()).unwrap();
+        assert_eq!(repaired.read_all().unwrap(), [entry(), entry()]);
+        drop(repaired);
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn run_ids_reject_windows_device_names_on_every_platform() {
+    let temp = tempdir().unwrap();
+    for id in ["CON", "nul", "com1", "LPT9"] {
+        assert!(matches!(
+            RunDir::open(temp.path(), id),
+            Err(StoreError::InvalidRunId(_))
+        ));
+    }
+}
+
+#[test]
 fn corruption_before_last_line_is_an_error() {
     let temp = tempdir().unwrap();
     let path = temp.path().join("journal.jsonl");

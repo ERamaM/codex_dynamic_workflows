@@ -32,7 +32,7 @@ fn canonical(value: &Value, hash: &mut Sha256) {
         }
         other => {
             let text = other.to_string();
-            hash.update(text.len().to_le_bytes());
+            hash.update((text.len() as u64).to_le_bytes());
             hash.update(text.as_bytes());
         }
     }

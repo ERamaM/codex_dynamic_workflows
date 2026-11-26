@@ -2,8 +2,8 @@
 use crate::{StoreError, error::io_error};
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::{
-    fs::{self, File, OpenOptions},
-    io::{Seek, SeekFrom, Write},
+    fs::{File, OpenOptions},
+    io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
 use wf_core::{AgentKey, AgentOutcome, SandboxMode};
@@ -42,12 +42,16 @@ pub(crate) fn decode_lines<T: DeserializeOwned>(
         let line = if complete {
             &chunk[..chunk.len() - 1]
         } else {
-            chunk
+            let len = chunk
+                .iter()
+                .rposition(|byte| *byte != 0)
+                .map_or(0, |index| index + 1);
+            &chunk[..len]
         };
         match serde_json::from_slice(line) {
             Ok(entry) => {
                 entries.push(entry);
-                valid += chunk.len();
+                valid += line.len() + usize::from(complete);
             }
             Err(error) if !complete && error.is_eof() => break,
             Err(error) => {
@@ -65,7 +69,11 @@ pub(crate) fn decode_lines<T: DeserializeOwned>(
 /// Reports I/O errors and corruption in complete records; ignores an incomplete tail.
 pub fn read_journal(path: impl AsRef<Path>) -> Result<Vec<JournalEntry>, StoreError> {
     let path = path.as_ref();
-    let bytes = fs::read(path).map_err(|error| io_error(path, error))?;
+    let mut file = File::open(path).map_err(|error| io_error(path, error))?;
+    file.lock_shared().map_err(|error| io_error(path, error))?;
+    let mut bytes = vec![];
+    file.read_to_end(&mut bytes)
+        .map_err(|error| io_error(path, error))?;
     decode_lines(&bytes).map(|(entries, _)| entries)
 }
 
@@ -93,12 +101,26 @@ impl Journal {
             file,
             known_len: 0,
         };
-        journal.repair_tail()?;
+        journal.with_lock(File::lock, Self::repair_tail)?;
         Ok(journal)
     }
 
+    fn with_lock<T>(
+        &mut self,
+        lock: fn(&File) -> std::io::Result<()>,
+        f: impl FnOnce(&mut Self) -> Result<T, StoreError>,
+    ) -> Result<T, StoreError> {
+        lock(&self.file).map_err(|error| io_error(&self.path, error))?;
+        let result = f(self);
+        let unlock = self
+            .file
+            .unlock()
+            .map_err(|error| io_error(&self.path, error));
+        result.and_then(|value| unlock.map(|()| value))
+    }
+
     fn repair_tail(&mut self) -> Result<(), StoreError> {
-        let bytes = fs::read(&self.path).map_err(|error| io_error(&self.path, error))?;
+        let bytes = self.read_bytes()?;
         let (_, valid) = decode_lines::<JournalEntry>(&bytes)?;
         if valid < bytes.len() {
             self.file
@@ -126,6 +148,10 @@ impl Journal {
     /// # Errors
     /// Fails on corruption or an unsuccessful append/fsync; never acknowledges lost records.
     pub fn append(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {
+        self.with_lock(File::lock, |journal| journal.append_locked(entry))
+    }
+
+    fn append_locked(&mut self, entry: &JournalEntry) -> Result<(), StoreError> {
         if self
             .file
             .metadata()
@@ -159,5 +185,14 @@ impl Journal {
     /// Reports I/O errors and corruption of complete records.
     pub fn read_all(&self) -> Result<Vec<JournalEntry>, StoreError> {
         read_journal(&self.path)
+    }
+
+    fn read_bytes(&mut self) -> Result<Vec<u8>, StoreError> {
+        let mut bytes = vec![];
+        self.file
+            .seek(SeekFrom::Start(0))
+            .and_then(|_| self.file.read_to_end(&mut bytes))
+            .map_err(|error| io_error(&self.path, error))?;
+        Ok(bytes)
     }
 }

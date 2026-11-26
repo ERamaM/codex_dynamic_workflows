@@ -77,6 +77,7 @@ impl ReusePolicy {
         let mut spent = 0_u64;
         let mut next_id = 0;
         let mut previous_seq = 0;
+        let mut writing_started = false;
         for entry in entries {
             let seq = match entry {
                 JournalEntry::AgentStarted { seq, .. }
@@ -136,6 +137,8 @@ impl ReusePolicy {
                                 outcome: outcome.clone(),
                             },
                         );
+                    } else if started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated {
+                        writing_started = true;
                     }
                 }
                 JournalEntry::ScriptRevision { .. } => {}
@@ -154,7 +157,7 @@ impl ReusePolicy {
                     .ok_or("interrupted token counter overflow")?;
             }
         }
-        let writing_started = active
+        writing_started |= active
             .values()
             .any(|started| started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated);
         Ok(Self {
@@ -187,6 +190,19 @@ impl ReusePolicy {
     }
 
     pub fn decide(&mut self, key: &AgentKey, spec: &AgentSpec) -> ReuseDecision {
+        let decision = self.reusable(key, spec);
+        if decision == ReuseDecision::Run {
+            self.mark_started(spec);
+        }
+        decision
+    }
+
+    pub(crate) fn mark_started(&mut self, spec: &AgentSpec) {
+        self.writing_started |=
+            spec.sandbox == SandboxMode::WorkspaceWrite && spec.isolation.is_none();
+    }
+
+    pub(crate) fn reusable(&self, key: &AgentKey, spec: &AgentSpec) -> ReuseDecision {
         let cached = self.completed.get(key).filter(|entry| {
             entry.started.sandbox == spec.sandbox
                 && entry.started.isolated == spec.isolation.is_some()
@@ -209,7 +225,6 @@ impl ReusePolicy {
             {
                 return ReuseDecision::Reuse(cached.outcome.clone());
             }
-            self.writing_started = true;
             return ReuseDecision::Run;
         }
         cached.map_or(ReuseDecision::Run, |cached| {

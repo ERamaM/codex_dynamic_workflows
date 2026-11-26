@@ -1,4 +1,4 @@
-use crate::{EngineHost, Scheduler};
+use crate::{EngineHost, RunInput, Scheduler, parse_script, run_workflow};
 use serde_json::{Value, json};
 use std::{sync::Arc, time::Duration};
 use wf_core::{
@@ -15,6 +15,136 @@ fn completed(text: &str) -> FakePlan {
             value: None,
             worktree: None,
         },
+    }
+}
+
+#[tokio::test]
+async fn sink_failure_cannot_be_caught_by_script_or_parallel() {
+    struct Failure;
+    impl crate::EventSink for Failure {
+        fn emit(&self, event: &RunEvent) -> Result<(), String> {
+            if matches!(event, RunEvent::AgentFinished { .. }) {
+                return Err("injected storage failure".into());
+            }
+            Ok(())
+        }
+    }
+    for script in [
+        "try { await agent('one'); } catch {} return 42;",
+        "await parallel([() => agent('one')]); return 42;",
+    ] {
+        let backend = Arc::new(FakeBackend::new(vec![completed("done")]));
+        let scheduler = Scheduler::new(backend, Limits::default(), None)
+            .unwrap()
+            .with_sink(Arc::new(Failure));
+        let output = run_workflow(
+            RunInput {
+                script: parse_script(&format!(
+                    "export const meta={{name:'fault',description:'test'}}; {script}"
+                ))
+                .unwrap(),
+                args: Value::Null,
+                budget_total: None,
+                limits: Limits::default(),
+            },
+            Arc::new(scheduler),
+        )
+        .await;
+        assert!(
+            matches!(output.status, crate::RunStatus::Failed { message } if message == "injected storage failure")
+        );
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn schema_and_retryable_retries_respect_exhausted_budget() {
+    for (schema, outcome) in [
+        (
+            Some(json!({"type":"object"})),
+            completed("not JSON").outcome,
+        ),
+        (
+            None,
+            AgentOutcome::Failed {
+                reason: "retry".into(),
+                retryable: true,
+            },
+        ),
+    ] {
+        let mut plan = completed("unused");
+        plan.outcome = outcome;
+        plan.events.push(AgentEvent::Tokens {
+            input: 5,
+            output: 1,
+        });
+        let (scheduler, backend) = setup(
+            vec![plan, completed("unexpected retry")],
+            Limits::default(),
+            Some(5),
+        );
+        let mut spec = AgentSpec::new("one attempt only");
+        spec.schema = schema;
+        assert_eq!(scheduler.start_agent(spec).await.unwrap(), Value::Null);
+        assert_eq!(backend.requests().unwrap().len(), 1);
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn attempt_drains_tokens_and_waits_for_backend_cleanup_on_restart_and_timeout() {
+    use std::sync::atomic::{AtomicBool, Ordering};
+    #[derive(Default)]
+    struct CleanupBackend {
+        started: tokio::sync::Notify,
+        first: AtomicBool,
+        cleaned: AtomicBool,
+    }
+    impl wf_core::AgentBackend for CleanupBackend {
+        fn run(
+            &self,
+            _: AgentSpec,
+            events: tokio::sync::mpsc::Sender<AgentEvent>,
+            cancel: tokio_util::sync::CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AgentOutcome> + Send + '_>>
+        {
+            Box::pin(async move {
+                if self.first.swap(true, Ordering::SeqCst) {
+                    assert!(self.cleaned.load(Ordering::SeqCst));
+                    return completed("retry completed").outcome;
+                }
+                self.started.notify_one();
+                cancel.cancelled().await;
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                for _ in 0..70 {
+                    events
+                        .send(AgentEvent::Tokens {
+                            input: 1,
+                            output: 1,
+                        })
+                        .await
+                        .unwrap();
+                }
+                self.cleaned.store(true, Ordering::SeqCst);
+                AgentOutcome::Stopped
+            })
+        }
+    }
+    for restart in [true, false] {
+        let backend = Arc::new(CleanupBackend::default());
+        let scheduler = Arc::new(Scheduler::new(backend.clone(), Limits::default(), None).unwrap());
+        let task = tokio::spawn({
+            let scheduler = scheduler.clone();
+            async move {
+                let mut spec = AgentSpec::new("cleanup");
+                spec.stall_ms = Some(1_000);
+                scheduler.start_agent(spec).await.unwrap()
+            }
+        });
+        backend.started.notified().await;
+        if restart {
+            scheduler.restart_agent("agent-1").unwrap();
+        }
+        assert_eq!(task.await.unwrap(), json!("retry completed"));
+        assert_eq!(scheduler.spent(), 140);
     }
 }
 

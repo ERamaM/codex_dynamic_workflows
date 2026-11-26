@@ -10,7 +10,7 @@
 
 ## Tarea 1: Sandbox QuickJS, watchdog y cota de `stallMs`
 
-**Progreso:** correcciones implementadas. La primera ejecución de las regresiones del motor dio siete fallos esperados. El watchdog acumula el tiempo de trabajo de cada VM y excluye la ejecución de la VM hija, que tiene su propio reloj. El padre y sus hijos comparten el tope de mensajes.
+**Progreso:** correcciones implementadas en `a629ded`. La primera ejecución de las regresiones del motor dio siete fallos esperados. Pasaron `cargo xtask check` y `cargo test --workspace --locked` en Windows. El watchdog acumula el tiempo de trabajo de cada VM y excluye la ejecución de la VM hija, que tiene su propio reloj. El padre y sus hijos comparten el tope de mensajes.
 
 **Bugs cubiertos:** C1 (`Reflect.construct`), C2 (bypass de watchdog + spam), C3 (panic por `stallMs`), H1 (mutación de `JSON.stringify`/prototipos), H7 (`scan_refs` alias/spread), M1 (strict vs sloppy mode), M9 (logs/fases sin cota).
 
@@ -48,6 +48,8 @@
 ---
 
 ## Tarea 2: Integridad fail-closed del Scheduler, Store y Snapshots
+
+**Progreso:** las siete primeras regresiones dieron los fallos esperados. Pasaron `cargo xtask check` y `cargo test --workspace --locked --quiet` en Windows. El scheduler cancela y drena el intento anterior antes de volver a usar su identificador, con una gracia de cinco segundos. Los snapshots nuevos de roles se escriben en un solo archivo y se siguen leyendo los pares legados completos. Se conserva la reutilización de lecturas de v1 hasta definir su invalidación en M11.
 
 **Bugs cubiertos:** C4 (errores de `EventSink` capturables por JS), C5 (`SourceIdentity` mixed-case), C6 (snapshot `agentType` en 2 archivos), H2 (`WorkflowRef::Path` sin normalizar), H3 (`Workflows::find` symlinks), H4 (eventos `Tokens` perdidos y drop abrupto en `attempt`), H5 (retries/restart saltan `budget`), H6 (fallos en `WorkspaceWrite` sin barrera), M2 (`refuse_links` Windows `0x400` y rutas relativas), M3 (Unicode case y orden de `Workflows::scan`), M4 (NUL-byte crash tail), M5 (`Journal` locking y FD en `repair_tail`), M6 (`reserve` antes de budget/cancel), M7 (reuso `ReadOnly` tras mutación compartida), M8 (`AgentKey` portable 32/64-bit), L1/L2/L4/L5/L6/L7.
 

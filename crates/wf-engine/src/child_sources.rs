@@ -7,7 +7,7 @@ use std::{
     fmt::Write as _,
     fs,
     io::{Read, Write},
-    path::{Path, PathBuf},
+    path::{Component, Path, PathBuf},
     sync::Mutex,
 };
 use wf_core::SourceIdentity;
@@ -58,12 +58,58 @@ impl StoredWorkflows {
 
     #[must_use]
     pub fn with_expectations(mut self, expected: Vec<(WorkflowRef, SourceIdentity)>) -> Self {
-        self.expected = expected;
+        self.expected = expected
+            .into_iter()
+            .map(|(reference, identity)| {
+                (self.normalized(&reference).unwrap_or(reference), identity)
+            })
+            .collect();
         self
     }
 
+    fn normalized(&self, reference: &WorkflowRef) -> Result<WorkflowRef, String> {
+        match reference {
+            WorkflowRef::Name(name) => Ok(WorkflowRef::Name(name.to_lowercase())),
+            WorkflowRef::Path(path) => {
+                let path = Path::new(path);
+                let relative = if path.is_absolute() {
+                    path.strip_prefix(&self.cwd)
+                        .map_err(|_| "child scriptPath must remain inside cwd")?
+                } else {
+                    path
+                };
+                let mut parts = Vec::new();
+                for component in relative.components() {
+                    match component {
+                        Component::Normal(part) => {
+                            let part = part.to_str().ok_or("child scriptPath must be UTF-8")?;
+                            if part.contains([':', '\\']) {
+                                return Err("child scriptPath must use portable components".into());
+                            }
+                            parts.push(part);
+                        }
+                        Component::CurDir => {}
+                        Component::ParentDir => {
+                            // Inspect the original spelling before dropping path components.
+                            wf_store::refuse_links(&self.cwd.join(path))
+                                .map_err(|e| e.to_string())?;
+                            parts
+                                .pop()
+                                .ok_or("child scriptPath must remain inside cwd")?;
+                        }
+                        _ => return Err("child scriptPath must remain inside cwd".into()),
+                    }
+                }
+                if parts.is_empty() {
+                    return Err("child scriptPath must name a file".into());
+                }
+                Ok(WorkflowRef::Path(parts.join("/")))
+            }
+        }
+    }
+
     fn verify(&self, reference: &WorkflowRef, origin: &str, digest: &str) -> Result<(), String> {
-        if let Some((_, expected)) = self.expected.iter().find(|(key, _)| key == reference) {
+        for (_, expected) in self.expected.iter().filter(|(key, _)| key == reference) {
             expected.verify(origin, digest)?;
         }
         Ok(())
@@ -75,7 +121,7 @@ impl StoredWorkflows {
                     .find(&self.cwd)
                     .map_err(|e| e.to_string())?
                     .into_iter()
-                    .find(|saved| saved.name.eq_ignore_ascii_case(name))
+                    .find(|saved| saved.name.to_lowercase() == *name)
                     .ok_or_else(|| format!("saved child workflow not found: {name}"))?;
                 return Ok((
                     saved.source.read_text().map_err(|e| e.to_string())?,
@@ -103,10 +149,18 @@ impl StoredWorkflows {
             .map(|run| child_records(run))
             .transpose()?
             .unwrap_or_default();
-        if let Some(record) = records
+        for record in &mut records {
+            if let Some(old) = &record.reference {
+                record.reference = Some(self.normalized(old)?);
+            }
+        }
+        let mut matches = records
             .iter()
-            .find(|record| record.reference.as_ref() == Some(reference))
-        {
+            .filter(|record| record.reference.as_ref() == Some(reference));
+        if let Some(record) = matches.next() {
+            if matches.any(|other| other.source != record.source || other.digest != record.digest) {
+                return Err("conflicting child snapshots for the same reference".into());
+            }
             let run = self.run.as_ref().ok_or("snapshot run missing")?;
             if record.digest.len() != 64 || !record.digest.bytes().all(|b| b.is_ascii_hexdigit()) {
                 return Err("invalid child snapshot digest".into());
@@ -162,10 +216,7 @@ impl StoredWorkflows {
 }
 impl WorkflowSource for StoredWorkflows {
     fn load(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
-        let mut reference = reference.clone();
-        if let WorkflowRef::Name(name) = &mut reference {
-            *name = name.to_lowercase();
-        }
+        let reference = self.normalized(reference)?;
         let key = serde_json::to_string(&reference).map_err(|e| e.to_string())?;
         let mut cache = self
             .cache
@@ -191,6 +242,12 @@ pub fn child_records(run: &Path) -> Result<Vec<ChildRecord>, String> {
 }
 fn read(path: &Path) -> Result<String, String> {
     wf_store::refuse_links(path).map_err(|e| e.to_string())?;
+    if !path.is_file() {
+        return Err(format!(
+            "child source must be a regular file: {}",
+            path.display()
+        ));
+    }
     let mut bytes = vec![];
     fs::File::open(path)
         .map_err(|e| e.to_string())?

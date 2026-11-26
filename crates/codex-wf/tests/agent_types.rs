@@ -124,7 +124,7 @@ async fn runner_checks_static_references_again_after_start() {
         .unwrap();
     assert_eq!(output.result, serde_json::json!([null, null]));
     assert_eq!(backend.requests().unwrap().len(), 0);
-    assert!(!dir.path().join("agent-types/check.toml").exists());
+    assert!(!dir.path().join("agent-types").exists());
     assert!(!dir.path().join("workflows/manifest.json").exists());
 }
 
@@ -180,7 +180,11 @@ async fn runner_resolves_types_and_resumes_from_snapshot() {
         .await
         .unwrap();
     assert_eq!(first.result, serde_json::json!("OK"));
-    assert!(dir.path().join("agent-types/explore.toml").is_file());
+    assert!(
+        dir.path()
+            .join("agent-types/explore.snapshot.json")
+            .is_file()
+    );
     let agents = temp.path().join("repo/.codex-wf/agents");
     std::fs::create_dir_all(&agents).unwrap();
     std::fs::write(

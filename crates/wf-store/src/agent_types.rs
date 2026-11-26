@@ -1,5 +1,6 @@
 //! Scoped role discovery and immutable per-run source snapshots.
 use crate::workflows::{refuse_links, validate_name};
+use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::fmt::Write as _;
 use std::{
@@ -12,7 +13,14 @@ use std::{
 use wf_core::{AgentTypeDef, AgentTypeRegistry, SourceIdentity};
 
 const MAX_BYTES: usize = 256 * 1024;
+const MAX_SNAPSHOT_BYTES: usize = 7 * MAX_BYTES;
 type Builtins = &'static [(&'static str, &'static str)];
+
+#[derive(Serialize, Deserialize)]
+struct Snapshot {
+    origin: String,
+    toml: String,
+}
 
 #[derive(Debug)]
 pub struct AgentTypes {
@@ -52,7 +60,10 @@ impl AgentTypes {
 
     #[must_use]
     pub fn with_expectations(mut self, expected: BTreeMap<String, SourceIdentity>) -> Self {
-        self.expected = expected;
+        self.expected = expected
+            .into_iter()
+            .map(|(name, identity)| (name.to_lowercase(), identity))
+            .collect();
         self
     }
 
@@ -89,30 +100,52 @@ impl AgentTypes {
     }
     fn load(&self, name: &str) -> Result<AgentTypeDef, String> {
         if let Some(run) = &self.run {
-            let path = run.join("agent-types").join(format!("{name}.toml"));
-            refuse_links(&path).map_err(|e| e.to_string())?;
-            if path.exists() {
-                let origin = path.with_extension("origin");
-                // Fail closed on an interrupted snapshot rather than replacing its version.
-                let source = read(&origin)?;
-                return self.verify(parse(name, &read(&path)?, source)?);
+            let dir = run.join("agent-types");
+            let snapshot = dir.join(format!("{name}.snapshot.json"));
+            if exists(&snapshot)? {
+                let saved: Snapshot =
+                    serde_json::from_str(&read_bounded(&snapshot, MAX_SNAPSHOT_BYTES)?)
+                        .map_err(|e| e.to_string())?;
+                return self.verify(parse(name, &saved.toml, saved.origin)?);
+            }
+            let legacy = dir.join(format!("{name}.toml"));
+            if exists(&legacy)? {
+                return self.verify(parse(
+                    name,
+                    &read(&legacy)?,
+                    read(&legacy.with_extension("origin"))?,
+                )?);
             }
             let (text, source) = self.local(name)?;
             let definition = self.verify(parse(name, &text, source.clone())?)?;
             if !self.persist_snapshots {
                 return Ok(definition);
             }
-            let parent = path.parent().ok_or("snapshot parent missing")?;
-            fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-            refuse_links(&path).map_err(|e| e.to_string())?;
-            persist(&path.with_extension("origin"), source.as_bytes())?;
-            persist(&path, text.as_bytes())?;
+            let mut builder = fs::DirBuilder::new();
+            builder.recursive(true);
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::DirBuilderExt;
+                builder.mode(0o700);
+            }
+            builder.create(dir).map_err(|e| e.to_string())?;
+            let bytes = serde_json::to_vec(&Snapshot {
+                origin: source,
+                toml: text,
+            })
+            .map_err(|e| e.to_string())?;
+            persist(&snapshot, &bytes)?;
             Ok(definition)
         } else {
             let (text, source) = self.local(name)?;
             self.verify(parse(name, &text, source)?)
         }
     }
+}
+
+fn exists(path: &Path) -> Result<bool, String> {
+    refuse_links(path).map_err(|e| e.to_string())?;
+    path.try_exists().map_err(|e| e.to_string())
 }
 impl AgentTypeRegistry for AgentTypes {
     fn resolve(&self, name: &str) -> Result<AgentTypeDef, String> {
@@ -162,14 +195,24 @@ fn candidate(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     Ok(found)
 }
 fn read(path: &Path) -> Result<String, String> {
+    read_bounded(path, MAX_BYTES)
+}
+
+fn read_bounded(path: &Path, max: usize) -> Result<String, String> {
     refuse_links(path).map_err(|e| e.to_string())?;
+    if !path.is_file() {
+        return Err(format!(
+            "agent type must be a regular file: {}",
+            path.display()
+        ));
+    }
     let file = fs::File::open(path).map_err(|e| e.to_string())?;
     let mut bytes = vec![];
-    file.take((MAX_BYTES + 1) as u64)
+    file.take((max + 1) as u64)
         .read_to_end(&mut bytes)
         .map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_BYTES {
-        return Err("agent type exceeds 256 KiB".into());
+    if bytes.len() > max {
+        return Err(format!("agent type file exceeds {} KiB", max / 1024));
     }
     String::from_utf8(bytes).map_err(|e| e.to_string())
 }

@@ -110,6 +110,20 @@ fn write_agent_real_run_disables_later_write_reuse() {
 }
 
 #[test]
+fn failed_shared_write_agent_trips_reuse_write_barrier() {
+    let mut failed = AgentSpec::new("failed writer");
+    failed.sandbox = SandboxMode::WorkspaceWrite;
+    let mut cached = AgentSpec::new("previous writer");
+    cached.sandbox = SandboxMode::WorkspaceWrite;
+    let entries = history(&[(cached.clone(), true), (failed, false)], &[0, 1]);
+    let mut policy = ReusePolicy::from_journal(&entries).unwrap();
+    assert_eq!(
+        policy.decide(&agent_key(&cached, 0), &cached),
+        ReuseDecision::Run
+    );
+}
+
+#[test]
 fn missing_worktree_is_not_reused() {
     let mut spec = AgentSpec::new("tree");
     spec.isolation = Some(Isolation::Worktree);
@@ -316,7 +330,7 @@ proptest::proptest! {
         let specs:Vec<_>=rows.iter().enumerate().map(|(i,(write,success,_,_))|{let mut spec=AgentSpec::new(format!("task-{i}"));if *write{spec.sandbox=SandboxMode::WorkspaceWrite;}(spec,*success)}).collect();
         let mut order:Vec<_>=(0..rows.len()).collect();order.sort_by_key(|i|rows[*i].3);
         let mut policy=ReusePolicy::from_journal(&history(&specs,&order)).unwrap();
-        let mut writing_started=false;
+        let mut writing_started=rows.iter().any(|(write,success,_,_)| *write && !*success);
         for &i in order.iter().rev(){
             let (write,success,changed,_)=rows[i];let mut spec=specs[i].0.clone();if write&&changed{spec.prompt.push_str(" changed");}
             let reused=matches!(policy.decide(&agent_key(&spec,0),&spec),ReuseDecision::Reuse(_));

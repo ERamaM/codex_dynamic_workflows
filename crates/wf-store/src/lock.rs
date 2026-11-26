@@ -13,6 +13,7 @@ impl RunLock {
     pub fn acquire(dir: &RunDir) -> Result<Self, StoreError> {
         refuse_cleanup(dir)?;
         let path = dir.path().join("runner.lock");
+        crate::refuse_links(&path)?;
         let file = OpenOptions::new()
             .read(true)
             .write(true)

@@ -2,7 +2,7 @@
 use crate::{RunDir, StoreError, error::io_error};
 use serde::{Deserialize, Serialize};
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, BTreeSet},
     fs,
     io::Write,
     path::{Path, PathBuf},
@@ -49,6 +49,12 @@ impl WorkflowSourceRef {
             Self::File(path) => {
                 use std::io::Read;
                 refuse_links(path)?;
+                if !path.is_file() {
+                    return Err(StoreError::InvalidPath(format!(
+                        "workflow source must be a regular file: {}",
+                        path.display()
+                    )));
+                }
                 let mut bytes = vec![];
                 fs::File::open(path)
                     .map_err(|e| io_error(path, e))?
@@ -95,13 +101,24 @@ pub struct Workflows {
     root: PathBuf,
 }
 
-pub(crate) fn validate_name(name: &str) -> Result<(), StoreError> {
+pub(crate) fn is_device_name(name: &str) -> bool {
     let upper = name.to_ascii_uppercase();
-    let reserved = ["CON", "PRN", "AUX", "NUL"].contains(&upper.as_str())
-        || (1..=9).any(|i| upper == format!("COM{i}") || upper == format!("LPT{i}"));
+    matches!(upper.as_str(), "CON" | "PRN" | "AUX" | "NUL")
+        || upper
+            .strip_prefix("COM")
+            .or_else(|| upper.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                )
+            })
+}
+
+pub(crate) fn validate_name(name: &str) -> Result<(), StoreError> {
     if name.is_empty()
         || name.len() > 120
-        || reserved
+        || is_device_name(name)
         || name.contains("..")
         || !name
             .chars()
@@ -112,18 +129,21 @@ pub(crate) fn validate_name(name: &str) -> Result<(), StoreError> {
     Ok(())
 }
 /// # Errors
-/// Rejects symbolic links and Windows reparse points in any path component.
+/// Rejects symbolic links and junctions in any path component.
 pub fn refuse_links(path: &Path) -> Result<(), StoreError> {
+    let absolute;
+    let path = if path.is_absolute() {
+        path
+    } else {
+        absolute = std::env::current_dir()
+            .map_err(|e| io_error(Path::new("."), e))?
+            .join(path);
+        &absolute
+    };
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) => {
-                let linked = metadata.file_type().is_symlink();
-                #[cfg(windows)]
-                let linked = {
-                    use std::os::windows::fs::MetadataExt;
-                    linked || metadata.file_attributes() & 0x400 != 0
-                };
-                if linked {
+                if metadata.file_type().is_symlink() {
                     return Err(StoreError::InvalidPath(format!(
                         "workflow path cannot contain links: {}",
                         ancestor.display()
@@ -144,6 +164,7 @@ impl Workflows {
     /// # Errors
     /// Reports invalid cwd or unreadable directories; linked candidates are refused.
     pub fn find(&self, cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
+        refuse_links(cwd)?;
         let cwd = cwd.canonicalize().map_err(|e| io_error(cwd, e))?;
         let boundary = cwd
             .ancestors()
@@ -177,10 +198,14 @@ impl Workflows {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
             Err(e) => return Err(io_error(dir, e)),
         };
+        let mut local_names = BTreeSet::new();
         for entry in entries {
             let entry = entry.map_err(|e| io_error(dir, e))?;
             let path = entry.path();
-            if path.extension().is_none_or(|s| s != "js") {
+            if path
+                .extension()
+                .is_none_or(|s| !s.eq_ignore_ascii_case("js"))
+            {
                 continue;
             }
             refuse_links(&path)?;
@@ -192,13 +217,18 @@ impl Workflows {
             {
                 continue;
             }
-            found
-                .entry(name.to_ascii_lowercase())
-                .or_insert_with(|| SavedWorkflow {
-                    name: name.into(),
-                    source: WorkflowSourceRef::File(path.clone()),
-                    scope,
-                });
+            let key = name.to_lowercase();
+            if !local_names.insert(key.clone()) {
+                return Err(StoreError::InvalidPath(format!(
+                    "ambiguous workflow {key} in {}",
+                    dir.display()
+                )));
+            }
+            found.entry(key).or_insert_with(|| SavedWorkflow {
+                name: name.into(),
+                source: WorkflowSourceRef::File(path.clone()),
+                scope,
+            });
         }
         Ok(())
     }

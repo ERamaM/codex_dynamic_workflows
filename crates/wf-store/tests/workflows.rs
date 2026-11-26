@@ -63,6 +63,47 @@ fn closest_project_directory_wins() {
         "closest"
     );
 }
+
+#[test]
+fn discovery_accepts_uppercase_js_extensions() {
+    let root = project();
+    let workflow_dir = root.path().join(".codex-wf/workflows");
+    fs::create_dir_all(&workflow_dir).unwrap();
+    fs::write(workflow_dir.join("Review.JS"), "return 1;").unwrap();
+    assert!(
+        Workflows::new(root.path().join("state"))
+            .find(root.path())
+            .unwrap()
+            .iter()
+            .any(|workflow| workflow.name == "Review")
+    );
+}
+
+#[cfg(unix)]
+#[test]
+fn workflows_find_rejects_symlinked_cwd_and_case_collision() {
+    let root = project();
+    let aliases = tempfile::tempdir().unwrap();
+    let linked = aliases.path().join("cwd");
+    std::os::unix::fs::symlink(root.path(), &linked).unwrap();
+    let workflows = Workflows::new(aliases.path().join("state"));
+    assert!(
+        workflows
+            .find(&linked)
+            .unwrap_err()
+            .to_string()
+            .contains("links")
+    );
+    saved(root.path(), "Review", "return 1;");
+    saved(root.path(), "review", "return 2;");
+    assert!(
+        workflows
+            .find(root.path())
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous workflow")
+    );
+}
 #[test]
 fn save_rejects_path_traversal_in_name() {
     for name in [

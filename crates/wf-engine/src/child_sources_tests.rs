@@ -59,6 +59,69 @@ fn script_path_inside_cwd_loads_and_preview_does_not_snapshot() {
     assert!(!temp.path().join("workflows").exists());
 }
 
+#[test]
+fn relative_child_path_spellings_reuse_same_snapshot() {
+    let temp = tempfile::tempdir().unwrap();
+    let path = temp.path().join("child.js");
+    let run = temp.path().join("run");
+    let loader = || {
+        StoredWorkflows::new(temp.path().join("state"), temp.path().into()).with_run(run.clone())
+    };
+    fs::write(&path, source("return 'first';")).unwrap();
+    let original = loader()
+        .load(&WorkflowRef::Path("child.js".into()))
+        .unwrap();
+    fs::write(&path, source("return 'second';")).unwrap();
+    let resumed = loader()
+        .load(&WorkflowRef::Path("./child.js".into()))
+        .unwrap();
+    assert_eq!(resumed.digest, original.digest);
+}
+
+#[test]
+fn mixed_case_and_relative_child_refs_enforce_source_identity() {
+    use wf_core::SourceIdentity;
+    let temp = tempfile::tempdir().unwrap();
+    let named = temp.path().join(".codex-wf/workflows");
+    fs::create_dir_all(&named).unwrap();
+    let path = named.join("Child.js");
+    fs::write(&path, source("return 'approved';")).unwrap();
+    let loader = || StoredWorkflows::new(temp.path().join("state"), temp.path().into());
+    let spellings = [
+        (
+            WorkflowRef::Name("CHILD".into()),
+            WorkflowRef::Name("child".into()),
+        ),
+        (
+            WorkflowRef::Path("./.codex-wf/workflows/Child.js".into()),
+            WorkflowRef::Path(".codex-wf/workflows/Child.js".into()),
+        ),
+    ];
+    let expected = spellings
+        .iter()
+        .map(|(previewed, _)| {
+            let approved = loader().load(previewed).unwrap();
+            (
+                previewed.clone(),
+                SourceIdentity::Resolved {
+                    origin: approved.source,
+                    digest: approved.digest,
+                },
+            )
+        })
+        .collect::<Vec<_>>();
+    fs::write(path, source("return 'edited';")).unwrap();
+    let checked = loader().with_expectations(expected);
+    for (_, resolved) in spellings {
+        assert!(
+            checked
+                .load(&resolved)
+                .unwrap_err()
+                .contains("static reference changed")
+        );
+    }
+}
+
 #[cfg(unix)]
 #[test]
 fn linked_script_path_is_rejected() {
