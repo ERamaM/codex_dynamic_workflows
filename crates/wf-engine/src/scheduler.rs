@@ -394,7 +394,11 @@ impl Scheduler {
                     }
                 },
                 event=rx.recv(),if receiving=>match event {
-                    Some(event)=>{self.observe(id,event)?;timeout.as_mut().reset(tokio::time::Instant::now()+stall);},
+                    Some(event)=>{
+                        self.observe(id,event)?;
+                        let deadline = tokio::time::Instant::now().checked_add(stall).ok_or("stall deadline exceeds the clock range")?;
+                        timeout.as_mut().reset(deadline);
+                    },
                     None=>receiving=false,
                 },
                 outcome=&mut future=>{
@@ -566,6 +570,7 @@ impl Scheduler {
     }
 
     async fn agent(&self, mut spec: AgentSpec) -> Result<Value, String> {
+        crate::runtime::validate_stall_ms(spec.stall_ms)?;
         if self.cancel.is_cancelled() {
             return Ok(Value::Null);
         }

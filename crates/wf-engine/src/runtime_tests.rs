@@ -12,9 +12,16 @@ use wf_core::Limits;
 struct Host {
     calls: Mutex<Vec<String>>,
     logs: Mutex<Vec<String>>,
+    phases: Mutex<Vec<String>>,
+    failures: Mutex<usize>,
 }
 
 impl EngineHost for Host {
+    fn load_workflow(&self, _: &crate::WorkflowRef) -> Result<crate::LoadedChild, String> {
+        *self.failures.lock().unwrap() += 1;
+        Err("workflow not found".into())
+    }
+
     fn start_agent(
         &self,
         request: crate::AgentRequest,
@@ -42,7 +49,9 @@ impl EngineHost for Host {
             Ok(json!(spec.prompt))
         })
     }
-    fn phase(&self, _: &str) {}
+    fn phase(&self, title: &str) {
+        self.phases.lock().unwrap().push(title.into());
+    }
     fn log(&self, message: &str) {
         self.logs.lock().unwrap().push(message.into());
     }
@@ -52,6 +61,10 @@ impl EngineHost for Host {
 }
 
 async fn run(body: &str) -> crate::RunOutput {
+    run_with_host(body, Arc::new(Host::default())).await
+}
+
+async fn run_with_host(body: &str, host: Arc<Host>) -> crate::RunOutput {
     let script = parse_script(&format!(
         "export const meta={{name:'test',description:'Test'}}; {body}"
     ))
@@ -67,7 +80,7 @@ async fn run(body: &str) -> crate::RunOutput {
             budget_total: Some(20),
             limits,
         },
-        Arc::new(Host::default()),
+        host,
     )
     .await
 }
@@ -209,7 +222,7 @@ async fn blocks_date_now_random_and_argless_date() {
 }
 
 #[tokio::test]
-async fn no_ambient_capabilities_and_dynamic_import_fails() {
+async fn no_ambient_capabilities() {
     let out=run("return [typeof require,typeof process,typeof fetch,typeof setTimeout,typeof std,typeof os];").await;
     assert_eq!(
         out.result,
@@ -222,10 +235,62 @@ async fn no_ambient_capabilities_and_dynamic_import_fails() {
             "undefined"
         ])
     );
-    assert!(matches!(
-        run("return await import('fs');").await.status,
-        RunStatus::Failed { .. }
-    ));
+}
+
+#[tokio::test]
+async fn script_runs_in_strict_mode_matching_parse_script() {
+    let out = run("return typeof this;").await;
+    assert_eq!(out.result, json!("undefined"));
+}
+
+#[tokio::test]
+async fn workflow_result_rejects_non_json_values() {
+    let out = run("return { invalid: Infinity };").await;
+    assert!(matches!(out.status, RunStatus::Failed { .. }));
+}
+
+#[tokio::test]
+async fn workflow_result_uses_host_serializer() {
+    let out =
+        run("JSON.stringify = () => { throw Error('custom serializer'); }; return {answer: 4};")
+            .await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert_eq!(out.result, json!({"answer": 4}));
+}
+
+#[tokio::test]
+async fn oversized_log_and_phase_are_bounded() {
+    let host = Arc::new(Host::default());
+    let out = run_with_host(
+        "log('あ'.repeat(3200)); phase('あ'.repeat(100));",
+        host.clone(),
+    )
+    .await;
+    assert_eq!(out.status, RunStatus::Completed);
+    let logs = host.logs.lock().unwrap();
+    assert!(logs[0].len() <= 8192 && logs[0].ends_with("[truncated]"));
+    let phases = host.phases.lock().unwrap();
+    assert!(phases[0].len() <= 256 && phases[0].ends_with("[truncated]"));
+}
+
+#[tokio::test]
+async fn many_consecutive_host_errors_fail_the_run() {
+    let host = Arc::new(Host::default());
+    let out = run_with_host(
+        "for (let i = 0; i < 300; i++) { try { await workflow('absent'); } catch {} }",
+        host.clone(),
+    )
+    .await;
+    assert!(matches!(out.status, RunStatus::Failed { .. }));
+    assert!(*host.failures.lock().unwrap() <= 256);
+}
+
+#[tokio::test]
+async fn out_of_range_stall_ms_is_rejected_before_backend() {
+    let host = Arc::new(Host::default());
+    let out = run_with_host("return await agent('short', {stallMs: 999});", host.clone()).await;
+    assert!(matches!(out.status, RunStatus::Failed { message } if message.contains("stallMs")));
+    assert!(host.calls.lock().unwrap().is_empty());
 }
 
 #[tokio::test]

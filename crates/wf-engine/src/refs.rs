@@ -1,6 +1,8 @@
 //! Advisory static references; discovery never evaluates script code.
 use oxc_allocator::Allocator;
-use oxc_ast::ast::{Argument, CallExpression, Expression, ObjectProperty, PropertyKey};
+use oxc_ast::ast::{
+    Argument, CallExpression, Expression, IdentifierReference, ObjectProperty, PropertyKey,
+};
 use oxc_ast_visit::{Visit, walk};
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::SourceType;
@@ -14,6 +16,10 @@ pub struct ScriptRefs {
 }
 
 impl<'a> Visit<'a> for ScriptRefs {
+    fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
+        self.dynamic |= matches!(identifier.name.as_str(), "agent" | "workflow");
+    }
+
     fn visit_object_property(&mut self, property: &ObjectProperty<'a>) {
         let key = match &property.key {
             PropertyKey::StaticIdentifier(id) => Some(id.name.as_str()),
@@ -36,6 +42,10 @@ impl<'a> Visit<'a> for ScriptRefs {
         walk::walk_object_property(self, property);
     }
     fn visit_call_expression(&mut self, call: &CallExpression<'a>) {
+        self.dynamic |= call
+            .arguments
+            .iter()
+            .any(|arg| matches!(arg, Argument::SpreadElement(_)));
         if let Expression::Identifier(id) = &call.callee {
             if id.name == "workflow" {
                 match call.arguments.first() {
@@ -87,8 +97,11 @@ impl<'a> Visit<'a> for ScriptRefs {
                     self.dynamic = true;
                 }
             }
+            // A direct call is resolved above. Visit argument references separately.
+            self.visit_arguments(&call.arguments);
+        } else {
+            walk::walk_call_expression(self, call);
         }
-        walk::walk_call_expression(self, call);
     }
 }
 
@@ -115,6 +128,12 @@ pub fn scan_refs(source: &str) -> ScriptRefs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scan_refs_marks_dynamic_on_aliased_or_spread_calls() {
+        assert!(super::scan_refs("const launch = agent; launch('review');").dynamic);
+        assert!(super::scan_refs("workflow('child', ...params);").dynamic);
+    }
+
     #[test]
     fn scan_refs_finds_literals_and_flags_dynamic() {
         let refs = super::scan_refs(

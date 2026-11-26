@@ -5,10 +5,13 @@ use rquickjs::{AsyncContext, AsyncRuntime, CaughtError, Function, Promise, prelu
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::{
-    future::Future,
-    pin::Pin,
-    sync::{Arc, Mutex},
-    time::Instant,
+    future::{Future, poll_fn},
+    pin::{Pin, pin},
+    sync::{
+        Arc, Mutex,
+        atomic::{AtomicUsize, Ordering},
+    },
+    time::{Duration, Instant},
 };
 use wf_core::{AgentSpec, Limits, RunStatus, SandboxMode};
 
@@ -74,10 +77,95 @@ fn host_error(error: impl Into<String>) -> rquickjs::Error {
     rquickjs::Error::new_from_js_message("workflow", "host", error.into())
 }
 
-fn mark_progress(progress: &Mutex<Instant>) {
-    if let Ok(mut clock) = progress.lock() {
-        *clock = Instant::now();
+const HOST_ERROR_LIMIT: usize = 256;
+const HOST_ERROR_MESSAGE: &str = "script exceeded 256 consecutive host errors";
+
+#[derive(Default)]
+struct ScriptClock {
+    active: Option<Instant>,
+    elapsed: Duration,
+}
+
+impl ScriptClock {
+    fn start(&mut self) {
+        self.active = Some(Instant::now());
     }
+
+    fn pause(&mut self) {
+        if let Some(started) = self.active.take() {
+            self.elapsed += started.elapsed();
+        }
+    }
+
+    fn expired(&self, limit: Duration) -> bool {
+        self.elapsed
+            + self
+                .active
+                .map_or(Duration::ZERO, |started| started.elapsed())
+            > limit
+    }
+}
+
+async fn metered<F: Future>(clock: &Mutex<ScriptClock>, future: F, active: bool) -> F::Output {
+    let mut future = pin!(future);
+    poll_fn(|cx| {
+        if let Ok(mut clock) = clock.lock() {
+            if active {
+                clock.start();
+            } else {
+                clock.pause();
+            }
+        }
+        let result = future.as_mut().poll(cx);
+        if let Ok(mut clock) = clock.lock() {
+            if active {
+                clock.pause();
+            } else {
+                clock.start();
+            }
+        }
+        result
+    })
+    .await
+}
+
+async fn host_call(
+    errors: &AtomicUsize,
+    call: impl Future<Output = rquickjs::Result<Value>>,
+) -> rquickjs::Result<String> {
+    if errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT {
+        return Err(host_error(HOST_ERROR_MESSAGE));
+    }
+    let result = call.await.and_then(|value| {
+        serde_json::to_string(&value).map_err(|error| host_error(error.to_string()))
+    });
+    if result.is_err() {
+        errors.fetch_add(1, Ordering::Relaxed);
+    } else {
+        // Once exhausted, the ceiling is terminal even if a queued operation succeeds.
+        let _ = errors.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+            (count < HOST_ERROR_LIMIT).then_some(0)
+        });
+    }
+    result
+}
+
+fn truncate(value: String, max: usize) -> String {
+    const SUFFIX: &str = " [truncated]";
+    if value.len() <= max {
+        return value;
+    }
+    let mut value = value;
+    value.truncate(value.floor_char_boundary(max - SUFFIX.len()));
+    value.push_str(SUFFIX);
+    value
+}
+
+pub(crate) fn validate_stall_ms(value: Option<u64>) -> Result<(), String> {
+    if value.is_some_and(|value| !(1_000..=86_400_000).contains(&value)) {
+        return Err("stallMs must be between 1000 and 86400000 milliseconds".into());
+    }
+    Ok(())
 }
 
 pub(crate) async fn execute(
@@ -96,8 +184,10 @@ pub(crate) async fn execute(
     runtime
         .set_memory_limit(input.limits.script_memory.min(64 * 1024 * 1024))
         .await;
-    let progress = Arc::new(Mutex::new(Instant::now()));
-    let clock = progress.clone();
+    let clock = Arc::new(Mutex::new(ScriptClock::default()));
+    let errors = Arc::new(AtomicUsize::new(0));
+    let interrupt_clock = clock.clone();
+    let interrupt_errors = errors.clone();
     let cancel_host = host.clone();
     let stall = input
         .limits
@@ -105,68 +195,78 @@ pub(crate) async fn execute(
         .min(std::time::Duration::from_secs(30));
     runtime
         .set_interrupt_handler(Some(Box::new(move || {
-            cancel_host.stopped() || clock.lock().map_or(true, |clock| clock.elapsed() > stall)
+            cancel_host.stopped()
+                || interrupt_errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT
+                || interrupt_clock
+                    .lock()
+                    .map_or(true, |clock| clock.expired(stall))
         })))
         .await;
     let context = AsyncContext::full(&runtime)
         .await
         .map_err(|error| error.to_string())?;
-    context.async_with(async |ctx| {
+    let result = metered(&clock, context.async_with(async |ctx| {
         let convert = |error| CaughtError::from_error(&ctx, error).to_string();
         let globals = ctx.globals();
         let call_host = host.clone();
         let ceiling = input.script.meta.sandbox;
-        let call_progress = progress.clone();
+        let call_errors = errors.clone();
         let agent = Function::new(ctx.clone(), Async(move |encoded: String| {
             let host = call_host.clone();
-            let progress = call_progress.clone();
-            async move {
+            let errors = call_errors.clone();
+            async move { host_call(&errors, async move {
                 let value:Value=serde_json::from_str(&encoded).map_err(|error|host_error(error.to_string()))?;
                 if value.get("resolvedType").is_some() {return Err(host_error("resolvedType is reserved for the host"));}
                 let sandbox_explicit=value.get("sandbox").is_some();
                 let spec: AgentSpec = serde_json::from_value(value).map_err(|error| host_error(error.to_string()))?;
+                validate_stall_ms(spec.stall_ms).map_err(host_error)?;
                 if (spec.sandbox == SandboxMode::WorkspaceWrite || spec.isolation.is_some()) && ceiling != SandboxMode::WorkspaceWrite {
                     return Err(host_error("agent exceeds approved meta.sandbox"));
                 }
-                mark_progress(&progress);
-                let result = host.start_agent(AgentRequest {spec,sandbox_explicit}).await;
-                mark_progress(&progress);
-                serde_json::to_string(&result.map_err(host_error)?).map_err(|error| host_error(error.to_string()))
-            }
+                host.start_agent(AgentRequest {spec,sandbox_explicit}).await.map_err(host_error)
+            }).await }
         })).map_err(convert)?;
         globals.set("__wfAgent", agent).map_err(convert)?;
         let child_host=host.clone();
         let child_input=input.clone();
-        let child_progress=progress.clone();
+        let child_clock=clock.clone();
+        let child_errors=errors.clone();
+        let child_runtime=children.clone();
         let child=Function::new(ctx.clone(),Async(move |reference:String,args:String| {
-            let host=child_host.clone();let input=child_input.clone();let children=children.clone();let progress=child_progress.clone();
-            async move {
+            let host=child_host.clone();let input=child_input.clone();let children=child_runtime.clone();
+            let clock=child_clock.clone();let errors=child_errors.clone();
+            async move { host_call(&errors, async move {
                 let reference=crate::children::reference(serde_json::from_str(&reference).map_err(|e|host_error(e.to_string()))?).map_err(host_error)?;
                 let args=serde_json::from_str(&args).map_err(|e|host_error(e.to_string()))?;
-                mark_progress(&progress);
-                let result=crate::children::run(reference,args,input,host,depth,children).await;
-                mark_progress(&progress);
-                serde_json::to_string(&result.map_err(host_error)?).map_err(|e|host_error(e.to_string()))
-            }
+                // A child has a watchdog for its own VM. Charge the parent only for its own work.
+                metered(&clock, crate::children::run(reference,args,input,host,depth,children), false).await.map_err(host_error)
+            }).await }
         })).map_err(convert)?;
         globals.set("__wfChild",child).map_err(convert)?;
         let spent_host = host.clone();
         globals.set("__wfSpent", Function::new(ctx.clone(), move || spent_host.spent()).map_err(convert)?).map_err(convert)?;
         let phase_host = host.clone();
-        globals.set("__wfPhase", Function::new(ctx.clone(), move |title: String| phase_host.phase(&title)).map_err(convert)?).map_err(convert)?;
+        let phase_runtime = children.clone();
+        globals.set("__wfPhase", Function::new(ctx.clone(), move |title: String| phase_runtime.message(phase_host.as_ref(), || phase_host.phase(&truncate(title, 256)))).map_err(convert)?).map_err(convert)?;
         let limit_host=host.clone();
-        globals.set("__wfLimit",Function::new(ctx.clone(),move|message:String|limit_host.limit(&message)).map_err(convert)?).map_err(convert)?;
-        globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| host.log(&message)).map_err(convert)?).map_err(convert)?;
+        let limit_runtime = children.clone();
+        globals.set("__wfLimit",Function::new(ctx.clone(),move|message:String|limit_runtime.message(limit_host.as_ref(), || limit_host.limit(&message))).map_err(convert)?).map_err(convert)?;
+        globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| children.message(host.as_ref(), || host.log(&truncate(message, 8192)))).map_err(convert)?).map_err(convert)?;
         globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
         globals.set("__wfMaxItems", input.limits.max_items.min(4096)).map_err(convert)?;
         globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
-        let encode=if depth==0 {"JSON.stringify(value===undefined?null:value)"} else {"JSON.stringify(value===undefined?null:value,(_key,v)=>{if(['function','symbol','bigint'].includes(typeof v)||(typeof v==='number'&&!Number.isFinite(v)))throw TypeError('child result must be JSON');return v;})"};
-        let source = format!("(async()=>{{\n{}\nreturn await(async()=>{{\n{}\n}})();\n}})().then(value=>{encode})", include_str!("prelude.js"), input.script.body);
-        mark_progress(&progress);
+        let source = format!("(async function(){{\n'use strict';\n{}\nreturn __wfEncode(await (async function(){{\n{}\n}})());\n}})()", include_str!("prelude.js"), input.script.body);
         let promise: Promise = ctx.eval(source).map_err(convert)?;
         let result: String = promise.into_future().await.map_err(convert)?;
         serde_json::from_str(&result).map_err(|error| format!("workflow result is not JSON: {error}"))
-    }).await
+    }), true).await;
+    if errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT {
+        return Err(HOST_ERROR_MESSAGE.into());
+    }
+    if result.is_ok() && clock.lock().map_or(true, |clock| clock.expired(stall)) {
+        return Err("script interrupted by the stall watchdog".into());
+    }
+    result
 }
 
 /// Run a script without ambient process, filesystem or network capabilities.

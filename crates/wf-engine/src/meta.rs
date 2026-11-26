@@ -4,9 +4,10 @@ use std::fmt;
 
 use oxc_allocator::Allocator;
 use oxc_ast::ast::{
-    BindingPattern, Declaration, Expression, ObjectPropertyKind, PropertyKey, PropertyKind,
-    Statement, VariableDeclarationKind,
+    BindingPattern, Declaration, Expression, ImportExpression, ObjectPropertyKind, PropertyKey,
+    PropertyKind, Statement, VariableDeclarationKind,
 };
+use oxc_ast_visit::Visit;
 use oxc_parser::{ParseOptions, Parser};
 use oxc_span::{GetSpan, SourceType};
 use serde::{Deserialize, Serialize};
@@ -98,6 +99,15 @@ fn error(source: &str, offset: usize, message: impl Into<String>) -> ScriptError
     ScriptError {
         message: message.into(),
         line: u32::try_from(line).ok(),
+    }
+}
+
+#[derive(Default)]
+struct DynamicImport(Option<usize>);
+
+impl<'a> Visit<'a> for DynamicImport {
+    fn visit_import_expression(&mut self, expression: &ImportExpression<'a>) {
+        self.0.get_or_insert(expression.span.start as usize);
     }
 }
 
@@ -233,6 +243,11 @@ pub fn parse_script(source: &str) -> Result<ParsedScript, ScriptError> {
                 "imports and additional exports are unavailable",
             ));
         }
+    }
+    let mut dynamic_import = DynamicImport::default();
+    dynamic_import.visit_program(&program);
+    if let Some(offset) = dynamic_import.0 {
+        return Err(error(source, offset, "dynamic imports are unavailable"));
     }
     let mut body = source.to_owned();
     let start = export.span.start as usize;

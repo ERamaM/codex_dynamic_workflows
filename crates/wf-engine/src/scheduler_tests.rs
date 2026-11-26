@@ -18,6 +18,23 @@ fn completed(text: &str) -> FakePlan {
     }
 }
 
+#[tokio::test]
+async fn huge_or_zero_stall_ms_is_rejected_without_panic() {
+    let (scheduler, backend) = setup(vec![completed("unused")], Limits::default(), None);
+    for stall_ms in [0, u64::MAX] {
+        let mut spec = AgentSpec::new("validated before launch");
+        spec.stall_ms = Some(stall_ms);
+        assert!(
+            scheduler
+                .start_agent(spec)
+                .await
+                .unwrap_err()
+                .contains("stallMs")
+        );
+    }
+    assert_eq!(backend.requests().unwrap(), []);
+}
+
 #[tokio::test(start_paused = true)]
 async fn activity_resets_stall_timer() {
     struct Paced;
@@ -31,7 +48,7 @@ async fn activity_resets_stall_timer() {
         {
             Box::pin(async move {
                 for _ in 0..3 {
-                    tokio::time::sleep(Duration::from_millis(6)).await;
+                    tokio::time::sleep(Duration::from_millis(600)).await;
                     events
                         .send(AgentEvent::Activity {
                             kind: wf_core::ActivityKind::Reasoning,
@@ -41,7 +58,7 @@ async fn activity_resets_stall_timer() {
                         .await
                         .unwrap();
                 }
-                tokio::time::sleep(Duration::from_millis(6)).await;
+                tokio::time::sleep(Duration::from_millis(600)).await;
                 AgentOutcome::Completed {
                     text: "OK".into(),
                     value: None,
@@ -52,7 +69,7 @@ async fn activity_resets_stall_timer() {
     }
     let scheduler = Scheduler::new(Arc::new(Paced), Limits::default(), None).unwrap();
     let mut spec = AgentSpec::new("paced");
-    spec.stall_ms = Some(10);
+    spec.stall_ms = Some(1_000);
     assert_eq!(scheduler.start_agent(spec).await.unwrap(), json!("OK"));
     assert!(
         !scheduler
@@ -160,7 +177,7 @@ async fn stall_restarts_then_gives_null() {
     plan.delay = Duration::from_secs(3600);
     let (s, b) = setup(vec![plan; 3], Limits::default(), None);
     let mut spec = AgentSpec::new("stall");
-    spec.stall_ms = Some(10);
+    spec.stall_ms = Some(1_000);
     assert_eq!(s.start_agent(spec).await.unwrap(), Value::Null);
     assert_eq!(b.requests().unwrap().len(), 3);
     assert_eq!(b.active(), 0);

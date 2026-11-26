@@ -6,7 +6,7 @@ use std::{
     pin::Pin,
     sync::{
         Arc, Mutex,
-        atomic::{AtomicBool, Ordering},
+        atomic::{AtomicBool, AtomicUsize, Ordering},
     },
 };
 use tokio::sync::Semaphore;
@@ -33,12 +33,31 @@ pub trait WorkflowSource: Send + Sync {
 pub(crate) struct ChildRuntime {
     permits: Arc<Semaphore>,
     waiting_announced: AtomicBool,
+    script_messages: AtomicUsize,
 }
 impl Default for ChildRuntime {
     fn default() -> Self {
         Self {
             permits: Arc::new(Semaphore::new(8)),
             waiting_announced: AtomicBool::new(false),
+            script_messages: AtomicUsize::new(0),
+        }
+    }
+}
+impl ChildRuntime {
+    pub(crate) fn message(&self, host: &dyn EngineHost, emit: impl FnOnce()) {
+        const MAX: usize = 10_000;
+        let count =
+            self.script_messages
+                .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                    (count <= MAX).then_some(count + 1)
+                });
+        match count {
+            Ok(MAX) => {
+                host.limit("script message limit of 10000 reached; further messages omitted");
+            }
+            Ok(_) => emit(),
+            Err(_) => {}
         }
     }
 }
@@ -155,22 +174,30 @@ pub(crate) async fn run(
     });
     input.script = loaded.parsed;
     input.args = args;
-    let value = Box::pin(crate::runtime::execute(input, host, depth + 1, children)).await?;
+    let value = Box::pin(crate::runtime::execute(
+        input,
+        host,
+        depth + 1,
+        children.clone(),
+    ))
+    .await?;
     if parent.stopped() {
         return Err("workflow stopped".into());
     }
     let json = value.to_string();
     let end = json.floor_char_boundary(json.len().min(4096));
-    if end < json.len() {
-        parent.limit("child result log truncated at 4 KiB; returned JSON remains complete");
-    }
-    parent.log(&format!(
-        "workflow {name} [{}; {}] => {}{}",
-        loaded.source,
-        loaded.digest,
-        &json[..end],
-        if end < json.len() { " [truncated]" } else { "" }
-    ));
+    children.message(parent.as_ref(), || {
+        if end < json.len() {
+            parent.limit("child result log truncated at 4 KiB; returned JSON remains complete");
+        }
+        parent.log(&format!(
+            "workflow {name} [{}; {}] => {}{}",
+            loaded.source,
+            loaded.digest,
+            &json[..end],
+            if end < json.len() { " [truncated]" } else { "" }
+        ));
+    });
     Ok(value)
 }
 

@@ -46,6 +46,12 @@ fn rejects_static_import() {
 }
 
 #[test]
+fn dynamic_import_rejected_at_parse() {
+    let source = "export const meta={name:'a',description:'b'};\nasync function load() { return import('example'); }";
+    assert_eq!(parse_script(source).unwrap_err().line, Some(2));
+}
+
+#[test]
 fn preserves_source_and_top_level_await_return() {
     let source = "// header\nexport /* comment */ const meta={name:'a',description:'b'};\nreturn await agent('Review');";
     let parsed = parse_script(source).unwrap();
