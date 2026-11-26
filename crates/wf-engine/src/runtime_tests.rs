@@ -65,12 +65,16 @@ async fn run(body: &str) -> crate::RunOutput {
 }
 
 async fn run_with_host(body: &str, host: Arc<Host>) -> crate::RunOutput {
+    run_with_stall(body, host, Duration::from_secs(2)).await
+}
+
+async fn run_with_stall(body: &str, host: Arc<Host>, script_stall: Duration) -> crate::RunOutput {
     let script = parse_script(&format!(
         "export const meta={{name:'test',description:'Test'}}; {body}"
     ))
     .unwrap();
     let limits = Limits {
-        script_stall: Duration::from_millis(30),
+        script_stall,
         ..Limits::default()
     };
     run_workflow(
@@ -295,7 +299,12 @@ async fn out_of_range_stall_ms_is_rejected_before_backend() {
 
 #[tokio::test]
 async fn stops_infinite_loop() {
-    let out = run("while(true){}").await;
+    let out = run_with_stall(
+        "while(true){}",
+        Arc::new(Host::default()),
+        Duration::from_millis(40),
+    )
+    .await;
     assert!(matches!(out.status, RunStatus::Failed { message } if message.contains("interrupt")));
 }
 

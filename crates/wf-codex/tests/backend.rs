@@ -35,7 +35,7 @@ fn command_sends_prompt_only_by_stdin_and_disables_own_mcp() {
         args.windows(2)
             .any(|w| w == ["--sandbox", "workspace-write"])
     );
-    assert!(args.windows(2).any(|w| w == ["--model", "test-model"]));
+    assert!(args.iter().any(|arg| arg == "--model=test-model"));
 }
 
 #[test]
@@ -46,6 +46,46 @@ fn rejects_codex_from_mnt_in_wsl() {
         override_program: Some(PathBuf::from("/mnt/c/bin/codex")),
     };
     assert!(resolve_codex(&env).unwrap_err().contains("native Linux"));
+}
+
+#[test]
+fn resolve_codex_continues_path_after_bad_candidate_and_finds_native_program() {
+    let root = tempfile::tempdir().unwrap();
+    let bad = root.path().join("bad");
+    let good = root.path().join("good");
+    std::fs::create_dir(&bad).unwrap();
+    std::fs::create_dir(&good).unwrap();
+    let program = if cfg!(windows) {
+        std::fs::write(bad.join("codex.cmd"), []).unwrap();
+        std::fs::write(good.join("codex.cmd"), []).unwrap();
+        let (arch, triple) = if cfg!(target_arch = "aarch64") {
+            ("arm64", "aarch64-pc-windows-msvc")
+        } else {
+            ("x64", "x86_64-pc-windows-msvc")
+        };
+        let bin = good.join(format!(
+            "node_modules/@openai/codex-win32-{arch}/vendor/{triple}/bin"
+        ));
+        std::fs::create_dir_all(&bin).unwrap();
+        bin.join("codex.exe")
+    } else {
+        std::fs::write(bad.join("codex"), []).unwrap();
+        good.join("codex")
+    };
+    std::fs::write(&program, []).unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o700)).unwrap();
+        std::fs::set_permissions(bad.join("codex"), std::fs::Permissions::from_mode(0o600))
+            .unwrap();
+    }
+    let environment = Env {
+        path: vec![bad, good],
+        wsl: false,
+        override_program: None,
+    };
+    assert_eq!(resolve_codex(&environment).unwrap(), program);
 }
 
 #[test]
@@ -93,6 +133,26 @@ async fn crash_without_final_event_is_failed_with_stderr_tail() {
         .await;
     assert!(
         matches!(result, AgentOutcome::Failed { reason, retryable: false } if reason.contains("test process crashed"))
+    );
+}
+
+#[tokio::test]
+async fn broken_pipe_on_early_exit_preserves_turn_failed_and_stderr() {
+    let root = tempfile::tempdir().unwrap();
+    std::fs::write(root.path().join("early-failure"), []).unwrap();
+    let (tx, _rx) = mpsc::channel(64);
+    let mut spec = AgentSpec::new("x".repeat(2 * 1024 * 1024));
+    spec.agent_id = Some("early-failure".into());
+    let result = backend(root.path())
+        .run(spec, tx, CancellationToken::new())
+        .await;
+    assert!(
+        matches!(result, AgentOutcome::Failed { reason, retryable: true } if reason == "fixture refused before reading stdin")
+    );
+    assert!(
+        std::fs::read_to_string(root.path().join("agents/early-failure.stderr"))
+            .unwrap()
+            .contains("fixture stderr before exit")
     );
 }
 

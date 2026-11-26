@@ -97,6 +97,35 @@ fn unchanged_worktree_is_removed() {
 }
 
 #[test]
+fn clean_removed_worktree_supports_consistent_reuse_semantics() {
+    let root = repo();
+    let path = root.path().join("tree");
+    let result = Worktree::create(root.path(), &path)
+        .unwrap()
+        .finish()
+        .unwrap();
+    assert!(!result.changed);
+    assert!(Worktree::unchanged_in(&result, root.path()));
+    git(root.path(), &["commit", "--allow-empty", "-m", "new HEAD"]);
+    assert!(!Worktree::unchanged_in(&result, root.path()));
+}
+
+#[test]
+fn worktree_preserves_nested_git_dir_and_accepts_canonical_parent() {
+    let root = repo();
+    let base = root.path().canonicalize().unwrap();
+    let path = base.join("tree");
+    let tree = Worktree::create(&base, &path).unwrap();
+    let nested = path.join("nested");
+    std::fs::create_dir(&nested).unwrap();
+    git(&nested, &["init", "--initial-branch=main"]);
+    let result = tree.finish().unwrap();
+    assert!(result.changed);
+    assert!(nested.join(".git").is_dir());
+    assert_eq!(result.snapshot, None);
+}
+
+#[test]
 fn worktree_inspection_refuses_a_different_linked_repository() {
     let root = repo();
     let path = root.path().join("tree");

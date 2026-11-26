@@ -4,6 +4,7 @@ use wf_core::{ActivityKind, AgentEvent, ToolDetail, ToolStatus};
 
 const TEXT_LIMIT: usize = 4096;
 const FILE_LIMIT: usize = 50;
+const NAME_LIMIT: usize = 1024;
 
 pub(crate) fn activity(kind: ActivityKind, text: &str) -> AgentEvent {
     let end = text.floor_char_boundary(TEXT_LIMIT.min(text.len()));
@@ -16,7 +17,11 @@ pub(crate) fn activity(kind: ActivityKind, text: &str) -> AgentEvent {
 
 fn tool_detail(item: &Value) -> Option<ToolDetail> {
     let exit_code = item.get("exit_code").and_then(Value::as_i64);
-    let output = item.get("aggregated_output").and_then(Value::as_str);
+    let output = item
+        .get("aggregated_output")
+        .and_then(Value::as_str)
+        .or_else(|| item.get("error")?.get("message")?.as_str())
+        .or_else(|| item.get("query").and_then(Value::as_str));
     let mut truncated = output.is_some_and(|s| s.len() > TEXT_LIMIT);
     let output_tail = output.map(|s| {
         let start = s.ceil_char_boundary(s.len().saturating_sub(TEXT_LIMIT));
@@ -108,9 +113,20 @@ fn retryable(error: &Value, reason: &str) -> bool {
         return true;
     }
     let reason = reason.to_ascii_lowercase();
-    reason.starts_with("rate limit")
+    reason.contains("rate limit")
+        || reason.contains("too many requests")
+        || reason.contains("overloaded")
         || reason.contains("connection reset")
         || reason.contains("connection timed out")
+}
+
+fn tool_name(name: &str) -> String {
+    const SUFFIX: &str = " [truncated]";
+    if name.len() <= NAME_LIMIT {
+        return name.into();
+    }
+    let end = name.floor_char_boundary(NAME_LIMIT - SUFFIX.len());
+    format!("{}{SUFFIX}", &name[..end])
 }
 
 fn message(value: &Value) -> String {
@@ -156,11 +172,11 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
         "todo_list" if event_type == "item.completed" => plan(item),
         "agent_message" | "reasoning" | "todo_list" => ParsedLine::Event(AgentEvent::Heartbeat),
         "command_execution" => ParsedLine::Event(AgentEvent::ToolCall {
-            name: item
-                .get("command")
-                .and_then(Value::as_str)
-                .unwrap_or("command_execution")
-                .into(),
+            name: tool_name(
+                item.get("command")
+                    .and_then(Value::as_str)
+                    .unwrap_or("command_execution"),
+            ),
             status,
             detail: tool_detail(item),
         }),
@@ -173,9 +189,9 @@ fn item(event_type: &str, value: &Value) -> ParsedLine {
                 .and_then(Value::as_str)
                 .map_or_else(|| tool.into(), |server| format!("{server}.{tool}"));
             ParsedLine::Event(AgentEvent::ToolCall {
-                name,
+                name: tool_name(&name),
                 status,
-                detail: None,
+                detail: tool_detail(item),
             })
         }
         "file_change" | "web_search" => ParsedLine::Event(AgentEvent::ToolCall {

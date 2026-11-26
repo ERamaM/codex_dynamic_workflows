@@ -2591,6 +2591,17 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "b6f5e870be6c3b371b77fe0ee0bafb859fa4964b4404c27de1d380043c4dda20"
 
 [[package]]
+name = "uds_windows"
+version = "1.2.1"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "f2f6fb2847f6742cd76af783a2a2c49e9375d0a111c7bef6f71cd9e738c72d6e"
+dependencies = [
+ "memoffset",
+ "tempfile",
+ "windows-sys",
+]
+
+[[package]]
 name = "unarray"
 version = "0.1.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2736,6 +2747,7 @@ name = "wf-codex"
 version = "0.1.0"
 dependencies = [
  "futures-util",
+ "libc",
  "process-wrap",
  "serde_json",
  "sha2",
@@ -2744,6 +2756,7 @@ dependencies = [
  "tokio-tungstenite",
  "tokio-util",
  "toml_edit",
+ "uds_windows",
  "uuid",
  "wf-core",
  "windows",

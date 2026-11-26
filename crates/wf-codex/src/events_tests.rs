@@ -102,3 +102,16 @@ fn completion_without_token_data_is_explicit() {
         ParsedLine::Completed { tokens: None }
     );
 }
+#[test]
+fn events_captures_mcp_error_detail_and_caps_command_name() {
+    let line = serde_json::json!({"type":"item.completed","item":{"type":"mcp_tool_call","tool":"read","server":"fixture","status":"failed","error":{"message":"fixture missing"}}});
+    let parsed = crate::parse_event_line(&line.to_string());
+    assert!(
+        matches!(parsed, crate::ParsedLine::Event(wf_core::AgentEvent::ToolCall { detail: Some(detail), .. }) if detail.output_tail.as_deref() == Some("fixture missing"))
+    );
+    let line = serde_json::json!({"type":"item.completed","item":{"type":"command_execution","command":"界".repeat(900)}});
+    let parsed = crate::parse_event_line(&line.to_string());
+    assert!(
+        matches!(parsed, crate::ParsedLine::Event(wf_core::AgentEvent::ToolCall { name, .. }) if name.len() <= 1024)
+    );
+}

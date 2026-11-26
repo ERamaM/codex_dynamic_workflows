@@ -22,7 +22,7 @@ fn frontend(cfg: &CodexBackend, request: &HostRequest) -> Result<ProcessTree, St
         &request.sandbox,
     ]);
     if let Some(model) = &request.model {
-        command.arg("--model").arg(model);
+        command.arg(format!("--model={model}"));
     }
     if let Some(prompt) = &request.prompt {
         command.arg("--").arg(prompt);
@@ -42,6 +42,46 @@ fn frontend(cfg: &CodexBackend, request: &HostRequest) -> Result<ProcessTree, St
         active: true,
     })
 }
+
+fn private_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
+    let mut options = OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options.open(path)
+}
+
+async fn socket_ready(path: &std::path::Path) -> Result<bool, String> {
+    let path = path.to_owned();
+    tokio::task::spawn_blocking(move || {
+        #[cfg(unix)]
+        use std::os::unix::net::UnixStream;
+        #[cfg(windows)]
+        use uds_windows::UnixStream;
+        if !path.try_exists().map_err(|error| error.to_string())? {
+            return Ok(false);
+        }
+        match UnixStream::connect(path) {
+            Ok(_) => Ok(true),
+            Err(error)
+                if matches!(
+                    error.kind(),
+                    std::io::ErrorKind::NotFound
+                        | std::io::ErrorKind::ConnectionRefused
+                        | std::io::ErrorKind::ConnectionReset
+                ) =>
+            {
+                Ok(false)
+            }
+            Err(error) => Err(error.to_string()),
+        }
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
 async fn ready(server: &mut ProcessTree, request: &HostRequest) -> Result<(), String> {
     let start = tokio::time::Instant::now();
     loop {
@@ -51,7 +91,7 @@ async fn ready(server: &mut ProcessTree, request: &HostRequest) -> Result<(), St
                 request.log.display()
             ));
         }
-        if request.socket.try_exists().map_err(|e| e.to_string())? {
+        if socket_ready(&request.socket).await? {
             return Ok(());
         }
         if start.elapsed() >= Duration::from_secs(30) {
@@ -64,11 +104,8 @@ async fn ready(server: &mut ProcessTree, request: &HostRequest) -> Result<(), St
     }
 }
 fn supervisor(cfg: &CodexBackend, request: &HostRequest) -> Result<ProcessTree, String> {
-    let log = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(request.log.with_file_name("supervisor.log"))
-        .map_err(|e| e.to_string())?;
+    let log =
+        private_log(&request.log.with_file_name("supervisor.log")).map_err(|e| e.to_string())?;
     let mut command = tokio::process::Command::new(&request.supervisor);
     command
         .args(["session-server", &request.host_id])
@@ -135,10 +172,16 @@ pub(crate) async fn run(cfg: &CodexBackend, request: HostRequest) -> Result<Opti
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
         Err(e) => return Err(format!("cannot request supervisor shutdown: {e}")),
     }
-    let status = tokio::time::timeout(Duration::from_secs(5), server.child.wait())
-        .await
-        .map_err(|_| "supervisor shutdown exceeded 5 seconds; inspect supervisor.log")?
-        .map_err(|e| e.to_string())?;
+    let Ok(status) = tokio::time::timeout(Duration::from_secs(5), server.child.wait()).await else {
+        server
+            .terminate_and_reap(Duration::ZERO)
+            .await
+            .map_err(|error| {
+                format!("supervisor shutdown exceeded 5 seconds and cleanup failed: {error}")
+            })?;
+        return Err("supervisor shutdown exceeded 5 seconds; inspect supervisor.log".into());
+    };
+    let status = status.map_err(|e| e.to_string())?;
     if !status.success() && result.is_ok() {
         return Err(format!(
             "supervisor exited {status}; inspect supervisor.log"

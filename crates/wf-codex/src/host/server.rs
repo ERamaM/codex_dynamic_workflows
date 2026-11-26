@@ -1,6 +1,6 @@
-use super::base;
+use super::{base, private_log};
 use crate::{CodexBackend, process};
-use std::{fs::OpenOptions, process::Stdio};
+use std::{process::Stdio, time::Duration};
 use tokio_util::sync::CancellationToken;
 use wf_core::HostRequest;
 pub(crate) async fn run(
@@ -11,11 +11,7 @@ pub(crate) async fn run(
     if !request.home.is_absolute() || !request.socket.is_absolute() || !request.cwd.is_dir() {
         return Err("absolute home/socket and existing cwd required".into());
     }
-    let log = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&request.log)
-        .map_err(|e| e.to_string())?;
+    let log = private_log(&request.log).map_err(|e| e.to_string())?;
     let mut command = base(cfg, &request);
     command
         .args([
@@ -29,6 +25,6 @@ pub(crate) async fn run(
     let mut server = process::spawn_command(command).map_err(|e| e.to_string())?;
     tokio::select! {
         code=server.child.wait()=>{server.active=false;code.map(|status|status.code()).map_err(|e|e.to_string())},
-        ()=cancel.cancelled()=>{server.child.start_kill().map_err(|e|e.to_string())?;server.child.wait().await.map_err(|e|e.to_string())?;server.active=false;Ok(None)},
+        ()=cancel.cancelled()=>{server.terminate_and_reap(Duration::from_millis(150)).await.map_err(|e|e.to_string())?;Ok(None)},
     }
 }

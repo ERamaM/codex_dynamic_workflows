@@ -5,6 +5,7 @@ use std::{
     path::PathBuf,
     pin::Pin,
     sync::atomic::{AtomicU64, Ordering},
+    time::Duration,
 };
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWriteExt},
@@ -22,7 +23,6 @@ pub struct CodexBackend {
 
 static TRACE: AtomicU64 = AtomicU64::new(0);
 const MAX_LINE: usize = 8 * 1024 * 1024;
-const TAIL: usize = 64 * 1024;
 
 #[cfg(test)]
 mod activity_tests {
@@ -57,6 +57,15 @@ struct Output {
     final_text: Option<String>,
     completed: bool,
     failure: Option<(String, bool)>,
+}
+
+async fn report_io_error<T>(
+    operation: impl Future<Output = io::Result<T>>,
+    failed: &mpsc::UnboundedSender<io::Error>,
+) -> io::Result<T> {
+    operation.await.inspect_err(|error| {
+        let _ = failed.send(io::Error::new(error.kind(), error.to_string()));
+    })
 }
 
 async fn stdout(
@@ -124,22 +133,6 @@ async fn stdout(
     Ok(output)
 }
 
-async fn stderr(mut pipe: impl AsyncRead + Unpin, mut raw: std::fs::File) -> io::Result<Vec<u8>> {
-    let mut tail = Vec::new();
-    let mut buf = [0; 8192];
-    loop {
-        let n = pipe.read(&mut buf).await?;
-        if n == 0 {
-            return Ok(tail);
-        }
-        raw.write_all(&buf[..n])?;
-        tail.extend_from_slice(&buf[..n]);
-        if tail.len() > TAIL {
-            tail.drain(..tail.len() - TAIL);
-        }
-    }
-}
-
 impl CodexBackend {
     async fn execute(
         &self,
@@ -156,10 +149,10 @@ impl CodexBackend {
             .agent_id
             .clone()
             .unwrap_or_else(|| format!("direct-{}", TRACE.fetch_add(1, Ordering::Relaxed)));
-        if !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        if id.is_empty() || !id.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
             return Err("invalid internal agent trace id".into());
         }
-        let mut schema = spec
+        let schema = spec
             .schema
             .as_ref()
             .map(|value| -> Result<_, String> {
@@ -170,7 +163,11 @@ impl CodexBackend {
                 Ok(file)
             })
             .transpose()?;
-        let command = build_command(self, &spec, schema.as_mut().map(|s| s.path()));
+        let command = build_command(
+            self,
+            &spec,
+            schema.as_ref().map(tempfile::NamedTempFile::path),
+        );
         let open = |extension: &str| {
             std::fs::OpenOptions::new()
                 .create(true)
@@ -194,51 +191,77 @@ impl CodexBackend {
             .take()
             .ok_or("Codex stderr unavailable")?;
         let writer = async move {
-            input.write_all(command.stdin.as_bytes()).await?;
-            input.shutdown().await
+            let result = async {
+                input.write_all(command.stdin.as_bytes()).await?;
+                input.shutdown().await
+            }
+            .await;
+            match result {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                result => result,
+            }
         };
         // Poll all pipes concurrently: a 1 MiB stdin must not deadlock a chatty child.
+        let (failed, mut io_errors) = mpsc::unbounded_channel();
         let operation = async {
-            tokio::try_join!(
-                writer,
-                stdout(out, raw, events),
-                stderr(err, errors),
-                tree.child.wait()
-            )
+            let (input, stdout, stderr, status) = tokio::join!(
+                report_io_error(writer, &failed),
+                report_io_error(stdout(out, raw, events), &failed),
+                report_io_error(process::stderr_tail(err, Some(errors)), &failed),
+                report_io_error(tree.child.wait(), &failed)
+            );
+            Ok::<_, io::Error>((input?, stdout?, stderr?, status?))
         };
         let result = tokio::select! {
             biased;
             () = cancel.cancelled() => None,
+            Some(error) = io_errors.recv() => Some(Err(error)),
             result = operation => Some(result),
         };
         match result {
             None => {
-                Pin::from(tree.child.kill())
+                tree.terminate_and_reap(Duration::from_millis(150))
                     .await
                     .map_err(|e| format!("cannot stop Codex tree: {e}"))?;
-                tree.active = false;
                 Ok(AgentOutcome::Stopped)
             }
-            Some(Err(error)) => Err(format!("Codex stream/process error: {error}")),
+            Some(Err(error)) => {
+                let cleanup = tree.terminate_and_reap(Duration::ZERO).await.err();
+                Err(cleanup.map_or_else(
+                    || format!("Codex stream/process error: {error}"),
+                    |cleanup| format!("Codex stream/process error: {error}; cleanup: {cleanup}"),
+                ))
+            }
             Some(Ok(((), output, errors, status))) => {
                 tree.active = false;
-                if let Some((reason, retryable)) = output.failure {
-                    return Ok(AgentOutcome::Failed { reason, retryable });
-                }
-                if !status.success() || !output.completed || output.final_text.is_none() {
-                    return Err(format!(
-                        "Codex exited {status} without successful final completion: {}",
-                        String::from_utf8_lossy(&errors)
-                    ));
-                }
-                Ok(AgentOutcome::Completed {
-                    text: output.final_text.unwrap_or_default(),
-                    value: None,
-                    worktree: None,
-                })
+                completion(output, &errors, status)
             }
         }
     }
+}
+
+fn completion(
+    output: Output,
+    errors: &[u8],
+    status: std::process::ExitStatus,
+) -> Result<AgentOutcome, String> {
+    if let Some((reason, retryable)) = output.failure {
+        return Ok(AgentOutcome::Failed { reason, retryable });
+    }
+    if let Some(text) = output.final_text
+        && status.success()
+        && output.completed
+    {
+        return Ok(AgentOutcome::Completed {
+            text,
+            value: None,
+            worktree: None,
+        });
+    }
+    Err(format!(
+        "Codex exited {status} without successful final completion: {}",
+        String::from_utf8_lossy(errors)
+    ))
 }
 
 impl AgentBackend for CodexBackend {
@@ -310,17 +333,46 @@ impl CodexBackend {
             std::process::id(),
             TRACE.fetch_add(1, Ordering::Relaxed)
         ));
-        let worktree = crate::Worktree::create(&self.cwd, &path)?;
+        let repo = self.cwd.clone();
+        let create_path = path.clone();
+        let worktree =
+            tokio::task::spawn_blocking(move || crate::Worktree::create(&repo, &create_path))
+                .await
+                .map_err(|error| error.to_string())??;
         let backend = Self {
             cwd: path,
             ..self.clone()
         };
         let outcome = Box::pin(backend.execute(spec, events.clone(), cancel)).await;
-        let info = worktree.finish()?;
+        let inspected = tokio::task::spawn_blocking(move || worktree.finish())
+            .await
+            .map_err(|error| error.to_string())
+            .and_then(|result| result);
+        let info = match inspected {
+            Ok(info) => info,
+            Err(error) => {
+                let _ = events
+                    .send(AgentEvent::Diagnostic {
+                        message: error.clone(),
+                    })
+                    .await;
+                return match outcome {
+                    Ok(AgentOutcome::Completed { .. }) => Err(error),
+                    outcome => outcome,
+                };
+            }
+        };
         if info.changed {
             let _ = events
                 .send(AgentEvent::Diagnostic {
-                    message: format!("worktree preserved: {}", info.path.display()),
+                    message: if info.snapshot.is_some() {
+                        format!("worktree preserved: {}", info.path.display())
+                    } else {
+                        format!(
+                            "worktree preserved without reusable snapshot: {}",
+                            info.path.display()
+                        )
+                    },
                 })
                 .await;
         }

@@ -19,6 +19,7 @@ impl Drop for GitChild {
     fn drop(&mut self) {
         if self.active {
             let _ = self.child.start_kill();
+            let _ = self.child.wait();
         }
     }
 }
@@ -39,7 +40,7 @@ fn git_output_at(cwd: &Path, git_dir: Option<&Path>, args: &[&OsStr]) -> Result<
     let mut hooks_config = OsString::from("core.hooksPath=");
     hooks_config.push(hooks.path());
     let mut cmd = Command::new("git");
-    cmd.current_dir(cwd);
+    cmd.current_dir(git_path(cwd).as_ref());
     if let Some(git_dir) = git_dir {
         cmd.arg("--git-dir")
             .arg(git_path(git_dir).as_ref())
@@ -48,7 +49,7 @@ fn git_output_at(cwd: &Path, git_dir: Option<&Path>, args: &[&OsStr]) -> Result<
     }
     cmd.arg("-c")
         .arg(hooks_config)
-        .args(["-c", "core.fsmonitor=false"])
+        .args(["-c", "core.fsmonitor=false", "-c", "gc.auto=0"])
         .args(args)
         .env("GIT_TERMINAL_PROMPT", "0")
         .stdin(Stdio::null())
@@ -76,14 +77,14 @@ fn git_output_at(cwd: &Path, git_dir: Option<&Path>, args: &[&OsStr]) -> Result<
         if started.elapsed() > Duration::from_secs(20) {
             return Err("Git command exceeded 20 second limit".into());
         }
-        if out.metadata().map_err(|e| e.to_string())?.len() > 64 * 1024 * 1024 {
+        if exceeds_output_bound(&out, &err)? {
             return Err("Git output exceeded 64 MiB limit".into());
         }
         std::thread::sleep(Duration::from_millis(10));
     };
     // try_wait has reaped the process. Do not send a signal to a reusable process-group id.
     child.active = false;
-    if out.metadata().map_err(|e| e.to_string())?.len() > 64 * 1024 * 1024 {
+    if exceeds_output_bound(&out, &err)? {
         return Err("Git output exceeded 64 MiB limit".into());
     }
     out.rewind().map_err(|e| e.to_string())?;
@@ -91,13 +92,25 @@ fn git_output_at(cwd: &Path, git_dir: Option<&Path>, args: &[&OsStr]) -> Result<
     out.read_to_end(&mut bytes).map_err(|e| e.to_string())?;
     if !status.success() {
         err.rewind().map_err(|e| e.to_string())?;
-        let mut tail = String::new();
+        let mut tail = Vec::new();
         err.take(64 * 1024)
-            .read_to_string(&mut tail)
+            .read_to_end(&mut tail)
             .map_err(|e| e.to_string())?;
-        return Err(format!("Git command failed ({status}): {tail}"));
+        return Err(format!(
+            "Git command failed ({status}): {}",
+            String::from_utf8_lossy(&tail)
+        ));
     }
     Ok(bytes)
+}
+
+fn exceeds_output_bound(out: &fs::File, err: &fs::File) -> Result<bool, String> {
+    for file in [out, err] {
+        if file.metadata().map_err(|e| e.to_string())?.len() > 64 * 1024 * 1024 {
+            return Ok(true);
+        }
+    }
+    Ok(false)
 }
 #[cfg(windows)]
 fn git_path(path: &Path) -> std::borrow::Cow<'_, Path> {
@@ -144,7 +157,7 @@ fn head(path: &Path, git_dir: Option<&Path>) -> Result<String, String> {
         .map(|s| s.trim().into())
         .map_err(|e| e.to_string())
 }
-fn snapshot(path: &Path, metadata: &LinkedMetadata) -> Result<String, String> {
+fn snapshot(path: &Path, metadata: &LinkedMetadata) -> Result<Option<String>, String> {
     let mut hash = Sha256::new();
     let git_dir = Some(metadata.git_dir.as_path());
     hash.update(head(path, git_dir)?.as_bytes());
@@ -191,15 +204,19 @@ fn snapshot(path: &Path, metadata: &LinkedMetadata) -> Result<String, String> {
                 }
                 hash.update(&buffer[..n]);
             }
+        } else if metadata.is_dir() {
+            // Git reports an untracked nested repository as one directory entry.
+            // Preserve it without claiming a verified snapshot of its contents.
+            return Ok(None);
         } else {
             return Err("unsupported untracked file type in worktree".into());
         }
     }
-    Ok(format!(
+    Ok(Some(format!(
         "gitfile-v1:{}:{}",
         metadata.identity,
         hex_digest(hash)
-    ))
+    )))
 }
 
 fn hex_digest(hash: Sha256) -> String {
@@ -283,8 +300,9 @@ impl Worktree {
                 OsStr::new("worktree"),
                 OsStr::new("add"),
                 OsStr::new("--detach"),
-                path.as_os_str(),
-                OsStr::new("HEAD"),
+                OsStr::new("--"),
+                git_path(path).as_os_str(),
+                OsStr::new(&original_head),
             ],
         )?;
         let metadata = LinkedMetadata::read(path).map_err(|error| {
@@ -326,7 +344,11 @@ impl Worktree {
             path: self.path.clone(),
             branch: "(detached)".into(),
             changed,
-            snapshot: Some(snapshot(&self.path, &self.metadata)?),
+            snapshot: if changed {
+                snapshot(&self.path, &self.metadata)?
+            } else {
+                Some(format!("removed-clean-v1:{}", self.original_head))
+            },
         };
         if !changed {
             git_output(
@@ -334,12 +356,28 @@ impl Worktree {
                 &[
                     OsStr::new("worktree"),
                     OsStr::new("remove"),
-                    self.path.as_os_str(),
+                    OsStr::new("--"),
+                    git_path(&self.path).as_os_str(),
                 ],
             )?;
         }
         self.finished = true;
         Ok(info)
+    }
+    /// Clean, removed worktrees can be reused when the current repository still has their base HEAD.
+    #[must_use]
+    pub fn unchanged_in(info: &WorktreeInfo, repo: &Path) -> bool {
+        if !info.changed
+            && let Some(expected) = info
+                .snapshot
+                .as_deref()
+                .and_then(|value| value.strip_prefix("removed-clean-v1:"))
+        {
+            return fs::symlink_metadata(&info.path)
+                .is_err_and(|error| error.kind() == std::io::ErrorKind::NotFound)
+                && head(repo, None).is_ok_and(|actual| actual == expected);
+        }
+        Self::unchanged(info)
     }
     /// # Errors
     /// Preserves the tree on inspection or cleanup failure and reports the reason.
@@ -366,7 +404,8 @@ impl Worktree {
         };
         LinkedMetadata::read(&info.path).is_ok_and(|metadata| {
             metadata.identity == identity
-                && snapshot(&info.path, &metadata).is_ok_and(|actual| actual == *expected)
+                && snapshot(&info.path, &metadata)
+                    .is_ok_and(|actual| actual.as_ref() == Some(expected))
         })
     }
 }

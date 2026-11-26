@@ -1,5 +1,5 @@
 //! WebSocket JSON-RPC through Codex's local byte proxy, never thread/resume.
-use crate::CodexBackend;
+use crate::{CodexBackend, process};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use std::{
@@ -62,34 +62,59 @@ pub(crate) async fn execute(
     {
         return Err("dedicated session socket unavailable; no daemon will be started".into());
     }
-    let mut child = tokio::process::Command::new(&backend.program)
+    let mut command = tokio::process::Command::new(&backend.program);
+    command
         .args(["app-server", "proxy", "--sock"])
         .arg(socket)
         .env("CODEX_HOME", home)
         .current_dir(home)
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .kill_on_drop(true)
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::piped());
+    let mut child = process::spawn_command(command).map_err(|e| e.to_string())?;
     let io = ProxyIo {
         reader: child
-            .stdout
+            .child
+            .stdout()
             .take()
             .ok_or("session proxy stdout unavailable")?,
         writer: child
-            .stdin
+            .child
+            .stdin()
             .take()
             .ok_or("session proxy stdin unavailable")?,
     };
+    let stderr = child
+        .child
+        .stderr()
+        .take()
+        .ok_or("session proxy stderr unavailable")?;
+    let mut stderr = tokio::spawn(process::stderr_tail(stderr, None));
     let result = tokio::time::timeout(Duration::from_secs(12), exchange(io, &request))
         .await
         .map_err(|_| "session proxy timed out after 12 seconds".to_string())
-        .and_then(|r| r);
-    let _ = child.kill().await;
-    let _ = child.wait().await;
+        .and_then(|result| result);
+    let cleanup = child.terminate_and_reap(Duration::from_millis(150)).await;
+    let errors = if let Ok(Ok(Ok(bytes))) =
+        tokio::time::timeout(Duration::from_millis(250), &mut stderr).await
+    {
+        bytes
+    } else {
+        stderr.abort();
+        Vec::new()
+    };
     result
+        .and_then(|result| cleanup.map(|()| result).map_err(|error| error.to_string()))
+        .map_err(|error| {
+            if errors.is_empty() {
+                error
+            } else {
+                format!(
+                    "{error}; session proxy stderr: {}",
+                    String::from_utf8_lossy(&errors)
+                )
+            }
+        })
 }
 async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
@@ -104,7 +129,7 @@ async fn response<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     id: u64,
 ) -> Result<Value, String> {
-    for _ in 0..256 {
+    for _ in 0..10_000 {
         let message = socket
             .next()
             .await
@@ -113,7 +138,9 @@ async fn response<S: AsyncRead + AsyncWrite + Unpin>(
         match message {
             Message::Text(text) => {
                 let value: Value = serde_json::from_str(&text).map_err(|e| e.to_string())?;
-                if value.get("id").and_then(Value::as_u64) != Some(id) {
+                if value.get("method").is_some()
+                    || value.get("id").and_then(Value::as_u64) != Some(id)
+                {
                     continue;
                 }
                 if let Some(error) = value.get("error") {
@@ -129,10 +156,11 @@ async fn response<S: AsyncRead + AsyncWrite + Unpin>(
             }
             Message::Ping(_) => socket.flush().await.map_err(|e| e.to_string())?,
             Message::Pong(_) => {}
+            Message::Close(_) => return Err("session proxy closed before its response".into()),
             _ => return Err("unexpected session proxy frame".into()),
         }
     }
-    Err("session RPC exceeded 256 unrelated frames".into())
+    Err("session RPC exceeded 10000 unrelated frames".into())
 }
 pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
@@ -147,9 +175,18 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     let (mut ws, _) = client_async_with_config("ws://localhost/", io, Some(config))
         .await
         .map_err(|e| e.to_string())?;
-    send(&mut ws,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-wf","title":"codex-wf session delivery","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})).await?;
-    response(&mut ws, 1).await?;
-    send(&mut ws, json!({"method":"initialized","params":{}})).await?;
+    let result = exchange_connected(&mut ws, request).await;
+    let _ = ws.close(None).await;
+    result
+}
+
+async fn exchange_connected<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    request: &SessionRequest,
+) -> Result<SessionResponse, String> {
+    send(ws,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-wf","title":"codex-wf session delivery","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})).await?;
+    response(ws, 1).await?;
+    send(ws, json!({"method":"initialized","params":{}})).await?;
     let (method, params) = match request {
         SessionRequest::State { thread_id, .. } => (
             "thread/read",
@@ -167,8 +204,8 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
             )
         }
     };
-    send(&mut ws, json!({"id":2,"method":method,"params":params})).await?;
-    let value = response(&mut ws, 2).await?;
+    send(ws, json!({"id":2,"method":method,"params":params})).await?;
+    let value = response(ws, 2).await?;
     match request {
         SessionRequest::Queue { .. } => Ok(SessionResponse::Queued),
         SessionRequest::State { thread_id, .. } => {

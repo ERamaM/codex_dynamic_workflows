@@ -127,19 +127,17 @@ pub fn status(dir: &RunDir) -> Result<RunnerState, String> {
 }
 
 #[derive(Debug)]
-struct GitVerifier;
+struct GitVerifier(std::path::PathBuf);
 impl WorktreeVerifier for GitVerifier {
     fn unchanged(&self, tree: &wf_core::WorktreeInfo) -> bool {
-        wf_codex::Worktree::unchanged(tree)
+        wf_codex::Worktree::unchanged_in(tree, &self.0)
     }
 }
 
-fn reuse_policy(dir: &RunDir, entries: &[JournalEntry]) -> Result<ReusePolicy, String> {
+fn reuse_policy(dir: &RunDir, entries: &[JournalEntry], cwd: &Path) -> Result<ReusePolicy, String> {
     let events = wf_store::read_events(dir).map_err(|e| e.to_string())?;
-    Ok(
-        ReusePolicy::from_journal_and_events(entries, &events)?
-            .with_verifier(Arc::new(GitVerifier)),
-    )
+    Ok(ReusePolicy::from_journal_and_events(entries, &events)?
+        .with_verifier(Arc::new(GitVerifier(cwd.into()))))
 }
 
 /// Run a prepared workflow under an exclusive lease and local control listener.
@@ -171,7 +169,7 @@ pub async fn execute_with_notifier(
         .with_agent_types(agent_registry(&dir, &config)?, script.meta.sandbox)
         .with_workflows(child_source(&dir, &config)?);
     if !entries.is_empty() {
-        scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries)?)?;
+        scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries, &config.cwd)?)?;
     }
     let scheduler = Arc::new(scheduler);
     let revisions = entries

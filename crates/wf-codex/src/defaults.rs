@@ -12,14 +12,29 @@ pub(crate) fn configured() -> Option<ModelDefaults> {
 }
 
 fn selected_home(codex_home: Option<PathBuf>, user_home: Option<PathBuf>) -> Option<PathBuf> {
-    codex_home.or_else(|| user_home.map(|home| home.join(".codex")))
+    let nonempty = |path: &PathBuf| !path.as_os_str().is_empty();
+    codex_home
+        .filter(nonempty)
+        .or_else(|| user_home.filter(nonempty).map(|home| home.join(".codex")))
 }
 
 fn read_defaults(home: &Path) -> Option<ModelDefaults> {
     let config = std::fs::read_to_string(home.join("config.toml")).ok()?;
     let doc = config.parse::<toml_edit::DocumentMut>().ok()?;
+    let profile = doc
+        .get("profile")
+        .and_then(toml_edit::Item::as_str)
+        .and_then(|name| {
+            doc.get("profiles")?
+                .as_table_like()?
+                .get(name)?
+                .as_table_like()
+        });
     let read = |key: &str| -> Option<Option<String>> {
-        match doc.get(key) {
+        match profile
+            .and_then(|profile| profile.get(key))
+            .or_else(|| doc.get(key))
+        {
             None => Some(None),
             Some(value) => Some(Some(value.as_str()?.to_owned())),
         }
@@ -32,6 +47,28 @@ fn read_defaults(home: &Path) -> Option<ModelDefaults> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn active_profile_overrides_only_configured_defaults() -> Result<(), Box<dyn std::error::Error>>
+    {
+        let home = tempfile::tempdir()?;
+        std::fs::write(
+            home.path().join("config.toml"),
+            "profile = 'custom'\nmodel = 'base'\nmodel_reasoning_effort = 'low'\n[profiles.custom]\nmodel = 'profile-model'\n",
+        )?;
+        assert_eq!(
+            read_defaults(home.path()),
+            Some(ModelDefaults {
+                model: Some("profile-model".into()),
+                effort: Some("low".into())
+            })
+        );
+        assert_eq!(
+            selected_home(Some(PathBuf::new()), Some(home.path().into())),
+            Some(home.path().join(".codex"))
+        );
+        Ok(())
+    }
 
     #[test]
     fn model_defaults_reads_temp_codex_home() -> Result<(), Box<dyn std::error::Error>> {

@@ -98,6 +98,8 @@
 
 ## Tarea 3: `wf-codex` — Procesos, stdin `BrokenPipe`, `worktree.rs`, `command.rs` y `session_rpc.rs`
 
+**Progreso:** tres regresiones iniciales fallaron en Windows por el cruce de identificadores RPC, el perfil activo y la información de herramientas MCP. La suite dirigida con `test-process`, `cargo xtask check` y `cargo test --workspace --locked --quiet` pasaron en Windows. Los repositorios Git anidados se preservan y quedan fuera de la caché cuando sus contenidos no se pueden verificar con la captura del worktree principal.
+
 **Bugs cubiertos:** C1 (`BrokenPipe` en stdin + reaping), C2 (`ESRCH` en `ProcessGroupChild::kill`), C3 (8 defectos en `worktree.rs`), C4 (5 defectos en `command.rs`), C5 (`host.rs` readiness/supervisor/permisos/SIGTERM), C6 (`session_rpc.rs` id collision, 256 frames, wrapping, Close), C7 (`agent_id == ""`, `mcp_tool_call` error, límite en `ToolCall.name`, `retryable`, `CODEX_HOME=""`, `admin.rs`).
 
 **Archivos:** modifica `crates/wf-codex/src/{process.rs,backend.rs,worktree.rs,command.rs,events.rs,host.rs,host/server.rs,session_rpc.rs,defaults.rs,admin.rs,monitor.rs}`.

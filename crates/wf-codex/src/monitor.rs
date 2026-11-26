@@ -1,5 +1,5 @@
 use crate::{CodexBackend, CommandSpec, process};
-use std::{pin::Pin, process::Stdio};
+use std::{process::Stdio, time::Duration};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::mpsc,
@@ -83,16 +83,20 @@ pub(crate) async fn run(
     };
     match result {
         None => {
-            Pin::from(tree.child.kill())
+            tree.terminate_and_reap(Duration::from_millis(150))
                 .await
                 .map_err(|e| e.to_string())?;
-            tree.active = false;
             Ok(None)
         }
-        Some(result) => {
-            let ((), (), status) = result?;
+        Some(Ok(((), (), status))) => {
             tree.active = false;
             Ok(status.code())
+        }
+        Some(Err(error)) => {
+            tree.terminate_and_reap(Duration::ZERO)
+                .await
+                .map_err(|cleanup| format!("{error}; monitor cleanup failed: {cleanup}"))?;
+            Err(error)
         }
     }
 }

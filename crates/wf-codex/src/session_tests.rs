@@ -106,3 +106,38 @@ async fn session_state_rejects_a_different_thread_in_response() {
     );
     assert!(actual.is_err());
 }
+
+#[tokio::test]
+async fn session_rpc_ignores_server_requests_with_same_id_and_handles_busy_stream() {
+    for unrelated_frames in [0, 300] {
+        let (client, server) = tokio::io::duplex(128 * 1024);
+        let server = async {
+            let mut ws = accept_async(server).await.unwrap();
+            let _: Message = ws.next().await.unwrap().unwrap();
+            for i in 0..unrelated_frames {
+                ws.send(Message::Text(
+                    json!({"method":"status/changed","params":{"index":i}})
+                        .to_string()
+                        .into(),
+                ))
+                .await
+                .unwrap();
+            }
+            for frame in [
+                json!({"method":"server/request","id":1}),
+                json!({"id":1,"result":{}}),
+            ] {
+                ws.send(Message::Text(frame.to_string().into()))
+                    .await
+                    .unwrap();
+            }
+            if let Some(Ok(_)) = ws.next().await {
+                let _: Message = ws.next().await.unwrap().unwrap();
+                ws.send(Message::Text(json!({"id":2,"result":{"thread":{"id":"known-thread","status":{"type":"active"}}}}).to_string().into())).await.unwrap();
+            }
+        };
+        let state = request(None);
+        let (actual, ()) = tokio::join!(exchange(client, &state), server);
+        assert_eq!(actual.unwrap(), SessionResponse::State(SessionStatus::Busy));
+    }
+}

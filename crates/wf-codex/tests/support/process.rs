@@ -6,6 +6,14 @@ use std::{
 };
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
+    if std::path::Path::new("early-failure").is_file() {
+        println!(
+            "{}",
+            serde_json::json!({"type":"turn.failed","error":{"message":"fixture refused before reading stdin","status":429}})
+        );
+        eprintln!("fixture stderr before exit");
+        std::process::exit(23);
+    }
     if std::env::args().any(|arg| arg == "--tick-child") {
         loop {
             std::fs::OpenOptions::new()
