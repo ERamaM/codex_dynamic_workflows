@@ -7,7 +7,9 @@ use std::{
     sync::{Arc, Mutex},
 };
 use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec, Limits};
-use wf_engine::{RunInput, Scheduler, parse_script, run_workflow};
+use wf_engine::{
+    RepoFuture, RepoProvider, RepoRequest, RunInput, Scheduler, parse_script, run_workflow,
+};
 
 const SOURCE: &str = include_str!("../../../assets/workflows/code-review.js");
 #[derive(Clone)]
@@ -17,6 +19,7 @@ struct Config {
     rounds: BTreeMap<u64, Vec<Value>>,
     votes: VecDeque<Option<bool>>,
     fail: Option<String>,
+    failure_kind: wf_core::FailureKind,
     usage: u64,
     scope_error: Option<String>,
 }
@@ -28,6 +31,7 @@ impl Default for Config {
             rounds: BTreeMap::new(),
             votes: VecDeque::new(),
             fail: None,
+            failure_kind: wf_core::FailureKind::Generic,
             usage: 1,
             scope_error: None,
         }
@@ -40,6 +44,49 @@ struct Backend {
     config: Config,
     votes: Mutex<VecDeque<Option<bool>>>,
     requests: Mutex<Vec<AgentSpec>>,
+    repo_calls: Arc<Mutex<Vec<&'static str>>>,
+}
+struct FixtureRepo {
+    empty: bool,
+    error: Option<String>,
+    calls: Arc<Mutex<Vec<&'static str>>>,
+}
+
+impl RepoProvider for FixtureRepo {
+    fn read(&self, request: RepoRequest) -> RepoFuture<'_> {
+        Box::pin(async move {
+            match request {
+                RepoRequest::GitStatus => {
+                    self.calls.lock().unwrap().push("status");
+                    Ok(json!({"head":"abc","dirty":!self.empty,"files":[]}))
+                }
+                RepoRequest::GitDiff {
+                    stat_only,
+                    review_scope,
+                    ..
+                } => {
+                    self.calls.lock().unwrap().push("diff");
+                    assert!(stat_only && review_scope);
+                    if let Some(error) = &self.error {
+                        return Err(error.clone());
+                    }
+                    let files = if self.empty {
+                        vec![]
+                    } else {
+                        (1..=12).map(|i| format!("src/file{i}.rs")).collect()
+                    };
+                    Ok(
+                        json!({"empty":self.empty,"files":files,"stat":"fixture diff","scopeKind":"working-tree","truncated":false}),
+                    )
+                }
+                RepoRequest::GitLog { .. } => {
+                    self.calls.lock().unwrap().push("log");
+                    Ok(json!([{"sha":"abc","subject":"fixture commit"}]))
+                }
+                _ => unreachable!("unexpected repo read: {request:?}"),
+            }
+        })
+    }
 }
 impl AgentBackend for Backend {
     fn run(
@@ -56,9 +103,6 @@ impl AgentBackend for Backend {
                 None
             } else {
                 match task {
-                    "scope" => Some(
-                        json!({"empty":self.config.empty,"files":["src/lib.rs"],"summary":"Fixture scope","error":self.config.scope_error}),
-                    ),
                     "review" => Some(
                         json!({"findings":self.config.rounds.get(&prompt["round"].as_u64().unwrap()).unwrap_or(&self.config.findings)}),
                     ),
@@ -81,7 +125,7 @@ impl AgentBackend for Backend {
             response.map_or_else(
                 || AgentOutcome::Failed {
                     reason: "Fixture backend failure".into(),
-                    kind: wf_core::FailureKind::Generic,
+                    kind: self.config.failure_kind,
                     retryable: false,
                 },
                 |response| AgentOutcome::Completed {
@@ -103,10 +147,17 @@ async fn review(
         votes: Mutex::new(config.votes.clone()),
         config,
         requests: Mutex::new(vec![]),
+        repo_calls: Arc::new(Mutex::new(vec![])),
     });
+    let fixture_repo = FixtureRepo {
+        empty: backend.config.empty,
+        error: backend.config.scope_error.clone(),
+        calls: backend.repo_calls.clone(),
+    };
     let scheduler = Arc::new(
         Scheduler::new(backend.clone(), Limits::default(), budget)
             .unwrap()
+            .with_repo_provider(Arc::new(fixture_repo))
             .with_agent_types(
                 Arc::new(wf_store::AgentTypes::new(
                     temp.path().join("state"),
@@ -130,21 +181,135 @@ async fn review(
 }
 
 #[tokio::test]
-async fn code_review_low_launches_scope_and_one_reviewer() {
+async fn code_review_v2_computes_scope_deterministically_with_zero_scope_agents() {
+    let (out, backend) = review(
+        json!({"level":"low","exclude":["src/file2.rs"]}),
+        Config::default(),
+        None,
+    )
+    .await;
+    assert_eq!(out.status, wf_core::RunStatus::Completed);
+    assert_eq!(
+        *backend.repo_calls.lock().unwrap(),
+        ["status", "diff", "log"]
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(requests.len(), 1);
+    let prompt: Value = serde_json::from_str(&requests[0].prompt).unwrap();
+    assert_eq!(prompt["task"], "review");
+    assert_eq!(prompt["scope"]["diffStat"], "fixture diff");
+    assert_eq!(prompt["scope"]["files"].as_array().unwrap().len(), 11);
+    assert!(
+        !prompt["scope"]["files"]
+            .as_array()
+            .unwrap()
+            .contains(&json!("src/file2.rs"))
+    );
+    assert!(
+        out.result["summary"]
+            .as_str()
+            .unwrap()
+            .contains("fixture commit")
+    );
+}
+
+#[tokio::test]
+async fn code_review_v2_merges_adjacent_line_findings_before_verification() {
+    let mut adjacent = finding(1);
+    adjacent["file"] = json!(".\\src\\file1.rs");
+    adjacent["line"] = json!(8);
+    adjacent["category"] = json!("resource lifetime");
+    adjacent["summary"] = json!("Additional evidence at cleanup");
+    let (out, backend) = review(
+        json!({"level":"high"}),
+        Config {
+            findings: vec![finding(1), adjacent],
+            ..Config::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(out.status, wf_core::RunStatus::Completed);
+    assert_eq!(out.result["findings"].as_array().unwrap().len(), 1);
+    assert!(
+        out.result["findings"][0]["summary"]
+            .as_str()
+            .unwrap()
+            .contains("Additional evidence")
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(
+        requests
+            .iter()
+            .filter(|spec| spec.phase.as_deref() == Some("Verification"))
+            .count(),
+        3
+    );
+}
+
+#[tokio::test]
+async fn code_review_v2_assigns_distinct_verification_strategies_and_keeps_reasons() {
+    let (out, backend) = review(json!({"level":"high"}), Config::default(), None).await;
+    let requests = backend.requests.lock().unwrap();
+    let strategies: std::collections::BTreeSet<_> = requests
+        .iter()
+        .filter(|spec| spec.phase.as_deref() == Some("Verification"))
+        .map(|spec| {
+            serde_json::from_str::<Value>(&spec.prompt).unwrap()["strategy"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    assert_eq!(strategies.len(), 3);
+    let records = out.result["findings"][0]["verifications"]
+        .as_array()
+        .unwrap();
+    assert_eq!(records.len(), 3);
+    let mut ids = std::collections::BTreeSet::new();
+    for record in records {
+        assert_eq!(record["refuted"], false);
+        assert_eq!(record["reason"], "Fixture evidence");
+        assert!(ids.insert(record["agentId"].as_str().unwrap()));
+    }
+}
+
+#[test]
+fn code_review_v2_validates_args_via_meta_args_schema() {
+    let meta = parse_script(SOURCE).unwrap().meta;
+    for args in [
+        json!({"level":"unknown"}),
+        json!({"focus":4}),
+        json!({"exclude":"src"}),
+        json!({"unknown":true}),
+    ] {
+        assert!(meta.validate_args(&args).is_err(), "{args}");
+    }
+    assert!(
+        meta.validate_args(
+            &json!({"target":"base..topic","focus":"error handling","exclude":["vendor/"]})
+        )
+        .is_ok()
+    );
+    assert!(meta.validate_args(&Value::Null).is_ok());
+}
+
+#[tokio::test]
+async fn code_review_low_launches_one_reviewer() {
     let (out, backend) = review(json!({"level":"low"}), Config::default(), None).await;
     assert_eq!(out.status, wf_core::RunStatus::Completed);
-    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
     assert_eq!(out.result["findings"][0]["verdict"], "UNVERIFIED");
     assert_eq!(out.result["status"], "findings");
 }
 #[tokio::test]
 async fn code_review_agent_counts_by_level() {
     for (level, count) in [
-        ("low", 2),
-        ("medium", 5),
-        ("high", 7),
-        ("xhigh", 10),
-        ("max", 21),
+        ("low", 1),
+        ("medium", 4),
+        ("high", 6),
+        ("xhigh", 9),
+        ("max", 20),
     ] {
         let (out, backend) = review(json!({"level":level}), Config::default(), None).await;
         assert_eq!(
@@ -167,9 +332,8 @@ async fn code_review_uses_expected_effort_by_level() {
     ] {
         let (_, backend) = review(json!({"level":level}), Config::default(), None).await;
         let requests = backend.requests.lock().unwrap();
-        assert_eq!(requests[0].effort.as_deref(), Some("low"));
         assert!(
-            requests[1..]
+            requests
                 .iter()
                 .all(|request| request.effort.as_deref() == Some(effort))
         );
@@ -181,7 +345,7 @@ async fn code_review_uses_expected_effort_by_level() {
     }
 }
 #[tokio::test]
-async fn code_review_empty_target_launches_one_agent() {
+async fn code_review_empty_target_launches_no_agents() {
     let (out, backend) = review(
         json!({}),
         Config {
@@ -191,7 +355,7 @@ async fn code_review_empty_target_launches_one_agent() {
         None,
     )
     .await;
-    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(out.result["status"], "nothing-to-review");
 }
 
@@ -206,9 +370,13 @@ async fn code_review_scope_error_stops_with_explicit_incomplete_status() {
         None,
     )
     .await;
-    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(backend.requests.lock().unwrap().is_empty());
     assert_eq!(out.result["status"], "incomplete");
     assert_eq!(out.result["coverage"]["stoppedBy"], "scope-error");
+    assert_eq!(
+        out.result["coverage"]["failures"][0]["reason"],
+        "repository"
+    );
 }
 
 #[tokio::test]
@@ -222,7 +390,7 @@ async fn code_review_low_reports_finding_limit_without_silent_cut() {
         None,
     )
     .await;
-    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
     assert_eq!(out.result["findings"].as_array().unwrap().len(), 5);
     assert_eq!(out.result["status"], "incomplete");
     assert_ne!(out.result["coverage"]["limits"], json!([]));
@@ -243,9 +411,14 @@ async fn code_review_rejects_ultra_and_unknown_levels_without_agents() {
 #[tokio::test]
 async fn code_review_rejects_pr_number_without_agents() {
     for target in [json!("123"), json!("#123"), json!(123)] {
+        let expected = if target.is_number() {
+            "invalid workflow args"
+        } else {
+            "PR"
+        };
         let (out, backend) = review(json!({"target":target}), Config::default(), None).await;
         assert!(
-            matches!(out.status,wf_core::RunStatus::Failed {message} if message.contains("PR"))
+            matches!(out.status,wf_core::RunStatus::Failed {message} if message.contains(expected))
         );
         assert_eq!(backend.requests.lock().unwrap().len(), 0);
     }
@@ -331,7 +504,7 @@ async fn code_review_max_stops_after_two_dry_rounds() {
     .await;
     assert_eq!(out.result["coverage"]["rounds"], 2);
     assert_eq!(out.result["coverage"]["stoppedBy"], "two-dry-rounds");
-    assert_eq!(backend.requests.lock().unwrap().len(), 11);
+    assert_eq!(backend.requests.lock().unwrap().len(), 10);
 }
 #[tokio::test]
 async fn code_review_dedups_across_rounds() {
@@ -375,6 +548,29 @@ async fn failed_agent_makes_status_incomplete_never_clean() {
     assert_eq!(out.result["coverage"]["failedAgents"], 3);
 }
 #[tokio::test]
+async fn code_review_reports_typed_agent_failures_with_trace_identity() {
+    for (kind, reason) in [
+        (wf_core::FailureKind::Timeout, "timeout"),
+        (wf_core::FailureKind::SandboxDenied, "sandbox"),
+        (wf_core::FailureKind::SchemaInvalid, "schema"),
+    ] {
+        let (out, _) = review(
+            json!({"level":"low"}),
+            Config {
+                fail: Some("review".into()),
+                failure_kind: kind,
+                ..Config::default()
+            },
+            None,
+        )
+        .await;
+        assert_eq!(out.result["status"], "incomplete");
+        let failure = &out.result["coverage"]["failures"][0];
+        assert_eq!(failure["reason"], reason);
+        assert!(failure["agentId"].as_str().unwrap().starts_with("agent-"));
+    }
+}
+#[tokio::test]
 async fn budget_exhaustion_makes_status_incomplete() {
     let (out, backend) = review(
         json!({"level":"high"}),
@@ -387,7 +583,21 @@ async fn budget_exhaustion_makes_status_incomplete() {
     .await;
     assert_eq!(out.result["status"], "incomplete");
     assert_eq!(out.result["coverage"]["stoppedBy"], "budget");
-    assert_eq!(backend.requests.lock().unwrap().len(), 1);
+    assert!(
+        backend
+            .requests
+            .lock()
+            .unwrap()
+            .iter()
+            .all(|spec| spec.phase.as_deref() == Some("Review"))
+    );
+    assert!(
+        out.result["coverage"]["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| failure["reason"] == "budget")
+    );
     let (out, backend) = review(
         json!({"level":"high"}),
         Config {
@@ -410,21 +620,30 @@ async fn budget_exhaustion_makes_status_incomplete() {
 
 #[tokio::test]
 async fn code_review_runs_as_child_workflow() {
-    let temp = tempfile::tempdir().unwrap();
+    let temp = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let root = temp.path().join("state");
-    let config = codex_wf::runner::RunConfig::new(temp.path().into(), json!({}), None);
+    let repo = temp.path().join("repo");
+    let _git = git2::Repository::init(&repo).unwrap();
+    std::fs::create_dir(repo.join("src")).unwrap();
+    std::fs::write(repo.join("src/file1.rs"), "pub fn get() -> u32 { 1 }\n").unwrap();
+    let config = codex_wf::runner::RunConfig::new(repo, json!({}), None);
     let dir=codex_wf::commands::prepare_run(&root,"export const meta={name:'parent',description:'Child review'};return await workflow('code-review',{level:'low'});",&config).unwrap();
     let backend = Arc::new(Backend {
         config: Config::default(),
         votes: Mutex::new(VecDeque::new()),
         requests: Mutex::new(vec![]),
+        repo_calls: Arc::new(Mutex::new(vec![])),
     });
     let out = codex_wf::runner::execute(dir, backend.clone())
         .await
         .unwrap();
     assert_eq!(out.result["level"], "low");
-    assert_eq!(out.result["findings"][0]["verdict"], "UNVERIFIED");
-    assert_eq!(backend.requests.lock().unwrap().len(), 2);
+    assert_eq!(
+        out.result["findings"][0]["verdict"], "UNVERIFIED",
+        "{}",
+        out.result
+    );
+    assert_eq!(backend.requests.lock().unwrap().len(), 1);
 }
 
 #[tokio::test]
@@ -472,16 +691,19 @@ async fn code_review_max_passes_already_seen_on_round_two_and_retains_verifier_r
 }
 
 #[tokio::test]
-async fn code_review_xhigh_skips_critic_when_budget_stopped_in_pipeline() {
-    let (out, _) = review(
+async fn code_review_xhigh_skips_critic_when_budget_stops_review() {
+    let (out, backend) = review(
         json!({"level":"xhigh"}),
         Config {
             usage: 1,
             ..Config::default()
         },
-        Some(6),
+        Some(5),
     )
     .await;
     assert_eq!(out.result["coverage"]["stoppedBy"], "budget");
-    assert_eq!(out.result["coverage"]["agents"], 9);
+    assert!(backend.requests.lock().unwrap().iter().all(|spec| {
+        spec.phase.as_deref() == Some("Review")
+            && !spec.label.as_deref().unwrap().contains("critic")
+    }));
 }

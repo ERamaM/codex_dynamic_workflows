@@ -450,6 +450,7 @@ mod tests {
             RepoRequest::GitDiff {
                 target: None,
                 stat_only: false,
+                review_scope: false,
                 max_bytes: 4,
             },
         )
@@ -492,6 +493,7 @@ mod tests {
             RepoRequest::GitDiff {
                 target: Some("HEAD".into()),
                 stat_only: false,
+                review_scope: false,
                 max_bytes: 4096,
             },
         )
@@ -542,6 +544,7 @@ mod tests {
             RepoRequest::GitDiff {
                 target: None,
                 stat_only: false,
+                review_scope: false,
                 max_bytes: 4096,
             },
         )
@@ -559,5 +562,84 @@ mod tests {
         .unwrap();
         assert_eq!(log.as_array().unwrap().len(), 1);
         assert_eq!(log[0]["subject"], "nested fixture");
+    }
+
+    #[test]
+    fn review_scope_validates_targets_and_distinguishes_changes_from_history() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        let (git, first) = git_fixture(root);
+        let second_path = root.join("nested/second.txt");
+        fs::create_dir(root.join("nested")).unwrap();
+        fs::write(&second_path, "second commit\n").unwrap();
+        let mut index = git.index().unwrap();
+        index.add_path(Path::new("nested/second.txt")).unwrap();
+        index.write().unwrap();
+        let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+        let parent = git.find_commit(first).unwrap();
+        let second = git
+            .commit(Some("HEAD"), &sig, &sig, "second", &tree, &[&parent])
+            .unwrap();
+        fs::write(root.join("yes.txt"), "working edit\n").unwrap();
+        fs::write(root.join("new.txt"), "working untracked\n").unwrap();
+        let diff = |cwd: &Path, target: Option<&str>| {
+            execute(
+                cwd,
+                serde_json::from_value(json!({
+                    "op":"gitDiff", "target":target, "statOnly":true, "reviewScope":true
+                }))
+                .unwrap(),
+            )
+        };
+        assert_eq!(
+            diff(root, None).unwrap()["files"],
+            json!(["new.txt", "yes.txt"])
+        );
+        assert_eq!(
+            diff(root, Some("./yes.txt")).unwrap()["files"],
+            json!(["yes.txt"])
+        );
+        assert_eq!(diff(root, Some("nested")).unwrap()["empty"], true);
+        assert_eq!(
+            diff(root, Some("HEAD")).unwrap()["files"],
+            json!(["nested/second.txt"])
+        );
+        let range = format!("{first}..{second}");
+        let scoped = diff(&root.join("nested"), Some(&range)).unwrap();
+        assert_eq!(scoped["scopeKind"], "range");
+        assert_eq!(scoped["files"], json!(["second.txt"]));
+        assert!(diff(root, Some("../outside")).is_err());
+        assert!(diff(root, Some("does-not-exist")).is_err());
+    }
+
+    #[test]
+    fn review_scope_reads_untracked_files_on_an_unborn_branch() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        let _git = git2::Repository::init(root).unwrap();
+        fs::write(root.join("new.txt"), "first lines\n").unwrap();
+        let diff = execute(
+            root,
+            RepoRequest::GitDiff {
+                target: None,
+                stat_only: true,
+                review_scope: true,
+                max_bytes: 1024,
+            },
+        )
+        .unwrap();
+        assert_eq!(diff["files"], json!(["new.txt"]));
+        assert_eq!(
+            execute(
+                root,
+                RepoRequest::GitLog {
+                    range: None,
+                    limit: 1
+                }
+            )
+            .unwrap(),
+            json!([])
+        );
     }
 }

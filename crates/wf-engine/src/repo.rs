@@ -61,6 +61,8 @@ pub enum RepoRequest {
         target: Option<String>,
         #[serde(default)]
         stat_only: bool,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        review_scope: bool,
         #[serde(default = "default_diff")]
         max_bytes: usize,
     },

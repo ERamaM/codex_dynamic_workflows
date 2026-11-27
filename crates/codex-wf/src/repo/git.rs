@@ -1,9 +1,9 @@
 //! Local Git observations without repository-configured subprocesses or index writes.
 use git2::{
-    DiffFormat, DiffOptions, DiffStatsFormat, ErrorCode, Repository, Status, StatusOptions,
+    Diff, DiffFormat, DiffOptions, DiffStatsFormat, ErrorCode, Repository, Status, StatusOptions,
 };
 use serde_json::{Value, json};
-use std::path::Path;
+use std::{collections::BTreeSet, path::Path};
 use wf_engine::RepoRequest;
 
 pub(super) struct ScopedGit {
@@ -157,27 +157,198 @@ impl ScopedGit {
                 .diff_index_to_workdir(None, Some(&mut options))
                 .map_err(|e| e.to_string())?,
         };
-        let stat = diff
-            .stats()
-            .and_then(|counts| counts.to_buf(DiffStatsFormat::SHORT, 80))
-            .map_err(|e| e.to_string())?;
-        let stat = std::str::from_utf8(&stat).map_err(|e| e.to_string())?;
-        let (bytes, truncated) = if stat_only {
-            let mut bytes = Vec::new();
-            let mut truncated = false;
-            append(&mut bytes, stat.as_bytes(), max, &mut truncated);
-            (bytes, truncated)
-        } else {
-            render_patch(&diff, max)?
+        Ok(describe_diff(&diff, stat_only, max)?.into_json(target))
+    }
+
+    fn review_diff(
+        &self,
+        target: Option<&str>,
+        stat_only: bool,
+        max: usize,
+    ) -> Result<Value, String> {
+        let mut options = self.diff_options();
+        let (diff, kind, path) = match target {
+            None => (
+                self.review_worktree(None, &mut options)?,
+                "working-tree",
+                None,
+            ),
+            Some(value)
+                if !value.starts_with("./")
+                    && !value.starts_with(".\\")
+                    && value.contains("..") =>
+            {
+                let (base, tip, merge_base) = if let Some((base, tip)) = value.split_once("...") {
+                    (base, tip, true)
+                } else {
+                    let (base, tip) = value.split_once("..").ok_or("invalid Git range")?;
+                    (base, tip, false)
+                };
+                let base = self.review_commit(base)?;
+                let tip = self.review_commit(tip)?;
+                let base = if merge_base {
+                    self.repo
+                        .merge_base(base.id(), tip.id())
+                        .and_then(|oid| self.repo.find_commit(oid))
+                        .map_err(|e| e.to_string())?
+                } else {
+                    base
+                };
+                (
+                    self.diff_between(Some(&base), &tip, &mut options)?,
+                    "range",
+                    None,
+                )
+            }
+            Some(value) => {
+                let commit = if value == "." || value.starts_with("./") || value.starts_with(".\\")
+                {
+                    None
+                } else {
+                    self.review_commit(value).ok()
+                };
+                if let Some(commit) = commit {
+                    let parent = if commit.parent_count() == 0 {
+                        None
+                    } else {
+                        Some(commit.parent(0).map_err(|e| e.to_string())?)
+                    };
+                    (
+                        self.diff_between(parent.as_ref(), &commit, &mut options)?,
+                        "revision",
+                        None,
+                    )
+                } else {
+                    let path = super::relative(value)?;
+                    (
+                        self.review_worktree(Some(&path), &mut options)?,
+                        "path",
+                        Some(path),
+                    )
+                }
+            }
         };
-        let empty = diff.deltas().len() == 0;
-        Ok(PreservedPatch {
-            bytes,
-            stat: stat.into(),
-            truncated,
-            empty,
+        let files = self.review_files(&diff)?;
+        let mut result = describe_diff(&diff, stat_only, max)?.into_json(target);
+        result["scopeKind"] = json!(kind);
+        result["scopePath"] = json!(path);
+        result["files"] = json!(files);
+        Ok(result)
+    }
+
+    fn review_commit(&self, target: &str) -> Result<git2::Commit<'_>, String> {
+        self.repo
+            .revparse_single(revision(target)?)
+            .and_then(|object| object.peel_to_commit())
+            .map_err(|e| e.to_string())
+    }
+
+    fn diff_between(
+        &self,
+        base: Option<&git2::Commit<'_>>,
+        tip: &git2::Commit<'_>,
+        options: &mut DiffOptions,
+    ) -> Result<Diff<'_>, String> {
+        let base = base
+            .map(git2::Commit::tree)
+            .transpose()
+            .map_err(|e| e.to_string())?;
+        let tip = tip.tree().map_err(|e| e.to_string())?;
+        self.repo
+            .diff_tree_to_tree(base.as_ref(), Some(&tip), Some(options))
+            .map_err(|e| e.to_string())
+    }
+
+    fn review_worktree(
+        &self,
+        relative: Option<&str>,
+        options: &mut DiffOptions,
+    ) -> Result<Diff<'_>, String> {
+        let head = match self.repo.head() {
+            Ok(head) => Some(head.peel_to_tree().map_err(|e| e.to_string())?),
+            Err(error) if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) => {
+                None
+            }
+            Err(error) => return Err(error.to_string()),
+        };
+        if let Some(path) = relative.filter(|path| !path.is_empty()) {
+            let scoped = if self.prefix.is_empty() {
+                path.into()
+            } else {
+                format!("{}/{path}", self.prefix)
+            };
+            if !self.review_path_exists(&scoped, head.as_ref())? {
+                return Err(format!("unknown Git review target: {path}"));
+            }
+            // Use only the narrower pathspec. Multiple libgit2 pathspecs are ORed.
+            *options = DiffOptions::new();
+            options
+                .ignore_submodules(true)
+                .max_size(16 * 1024 * 1024)
+                .disable_pathspec_match(true)
+                .pathspec(scoped);
         }
-        .into_json(target))
+        options
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .show_untracked_content(true);
+        self.repo
+            .diff_tree_to_workdir_with_index(head.as_ref(), Some(options))
+            .map_err(|e| e.to_string())
+    }
+
+    fn review_path_exists(
+        &self,
+        path: &str,
+        head: Option<&git2::Tree<'_>>,
+    ) -> Result<bool, String> {
+        if head.is_some_and(|tree| tree.get_path(Path::new(path)).is_ok()) {
+            return Ok(true);
+        }
+        let below = format!("{path}/");
+        let index = self.repo.index().map_err(|e| e.to_string())?;
+        if index
+            .iter()
+            .any(|entry| entry.path == path.as_bytes() || entry.path.starts_with(below.as_bytes()))
+        {
+            return Ok(true);
+        }
+        let mut options = StatusOptions::new();
+        options
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .disable_pathspec_match(true)
+            .pathspec(path);
+        let statuses = self
+            .repo
+            .statuses(Some(&mut options))
+            .map_err(|e| e.to_string())?;
+        Ok(!statuses.is_empty())
+    }
+
+    fn review_files(&self, diff: &Diff<'_>) -> Result<BTreeSet<String>, String> {
+        let prefix = if self.prefix.is_empty() {
+            String::new()
+        } else {
+            format!("{}/", self.prefix)
+        };
+        let mut files = BTreeSet::new();
+        for delta in diff.deltas() {
+            for bytes in [delta.old_file().path_bytes(), delta.new_file().path_bytes()]
+                .into_iter()
+                .flatten()
+            {
+                let path =
+                    std::str::from_utf8(bytes).map_err(|_| "Git diff path is not valid UTF-8")?;
+                if let Some(path) = path.strip_prefix(&prefix) {
+                    files.insert(path.to_owned());
+                }
+            }
+            if files.len() > 4096 {
+                return Err("Git review scope exceeds 4096 files".into());
+            }
+        }
+        Ok(files)
     }
 
     fn log(&self, range: Option<&str>, limit: usize) -> Result<Value, String> {
@@ -200,14 +371,22 @@ impl ScopedGit {
                         .id(),
                 )
                 .map_err(|e| e.to_string())?,
-            None => match walk.push_head() {
-                Err(error)
-                    if matches!(error.code(), ErrorCode::UnbornBranch | ErrorCode::NotFound) =>
-                {
-                    return Ok(json!([]));
-                }
-                result => result.map_err(|e| e.to_string())?,
-            },
+            None => {
+                // Resolve HEAD before revwalk, which can defer a missing reference to iteration.
+                let head = match self.repo.head() {
+                    Ok(head) => head.peel_to_commit().map_err(|e| e.to_string())?,
+                    Err(error)
+                        if matches!(
+                            error.code(),
+                            ErrorCode::UnbornBranch | ErrorCode::NotFound
+                        ) =>
+                    {
+                        return Ok(json!([]));
+                    }
+                    Err(error) => return Err(error.to_string()),
+                };
+                walk.push(head.id()).map_err(|e| e.to_string())?;
+            }
         }
         let mut result = Vec::new();
         for oid in walk.take(100_000) {
@@ -237,6 +416,28 @@ impl ScopedGit {
         }
         Ok(commit.parent_count() == 0 && current.is_some())
     }
+}
+
+fn describe_diff(diff: &Diff<'_>, stat_only: bool, max: usize) -> Result<PreservedPatch, String> {
+    let stat = diff
+        .stats()
+        .and_then(|counts| counts.to_buf(DiffStatsFormat::SHORT, 80))
+        .map_err(|e| e.to_string())?;
+    let stat = std::str::from_utf8(&stat).map_err(|e| e.to_string())?;
+    let (bytes, truncated) = if stat_only {
+        let mut bytes = Vec::new();
+        let mut truncated = false;
+        append(&mut bytes, stat.as_bytes(), max, &mut truncated);
+        (bytes, truncated)
+    } else {
+        render_patch(diff, max)?
+    };
+    Ok(PreservedPatch {
+        bytes,
+        stat: stat.into(),
+        truncated,
+        empty: diff.deltas().len() == 0,
+    })
 }
 
 fn revision(rev: &str) -> Result<&str, String> {
@@ -294,8 +495,15 @@ pub(super) fn read(cwd: &Path, request: RepoRequest) -> Result<Value, String> {
         RepoRequest::GitDiff {
             target,
             stat_only,
+            review_scope,
             max_bytes,
-        } => git.diff(target.as_deref(), stat_only, max_bytes),
+        } => {
+            if review_scope {
+                git.review_diff(target.as_deref(), stat_only, max_bytes)
+            } else {
+                git.diff(target.as_deref(), stat_only, max_bytes)
+            }
+        }
         RepoRequest::GitLog { range, limit } => git.log(range.as_deref(), limit),
         _ => Err("invalid Git operation".into()),
     }

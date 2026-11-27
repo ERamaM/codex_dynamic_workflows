@@ -104,6 +104,8 @@
 - `code_review_v2_assigns_distinct_verification_strategies_and_keeps_reasons`.
 - `code_review_v2_validates_args_via_meta_args_schema`.
 
+**Progreso:** implementada. Git valida rutas, revisiones y rangos antes de que arranquen los revisores. El informe respeta las exclusiones por archivo o directorio. Las descripciones de un mismo símbolo o de líneas próximas se agrupan antes de verificar. Los votos conservan el motivo y el identificador del agente. Los fallos tipados y la falta de presupuesto quedan en `coverage.failures`.
+
 **Commit:** `feat(workflows): upgrade built-in code-review to deterministic scope and smart dedup`
 
 ---

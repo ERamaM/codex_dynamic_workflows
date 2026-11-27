@@ -293,31 +293,34 @@ Consulta examples/agent-types.js y examples/sub-workflow.js antes de aprobarlos.
 `$code-review low` prepara el workflow incluido por nombre y lo arranca directamente.
 Sin nivel usa medium. Desde CLI, `codex-wf run --name code-review` usa también
 medium; para argumentos JSON complejos en PowerShell antiguo prefiere MCP.
-El target opcional es revisión, rango a..b o ruta. Sin target revisa cambios
-frente a HEAD, incluidos archivos sin seguir. No admite PR, ultra, comentarios
-ni fixes. Ultra corresponde a la nube de Anthropic; aquí lo más cercano es max.
+El argumento opcional `target` acepta una revisión local, un rango `a..b` o
+`a...b` o una ruta relativa. Usa `./` si una ruta coincide con un nombre de
+revisión. Sin `target` revisa los cambios frente a HEAD, incluidos los archivos
+sin seguir. `focus` orienta a los revisores y `exclude` omite archivos o
+directorios concretos. La revisión se realiza en local y en modo de solo lectura.
 
 | Nivel | Esfuerzo | Revisores | Verificadores por hallazgo |
 |---|---|---|---|
-| low | low | 1 general; máximo5 hallazgos claros | 0 |
+| low | low | 1 general, hasta 5 hallazgos claros | 0 |
 | medium | medium | 3 enfoques | 1 |
 | high | high | 3 enfoques | 3 |
-| xhigh | xhigh | 5 enfoques y1 crítico de omisiones | 3 |
-| max | xhigh | 5 por ronda; hasta2 secas consecutivas o5 rondas | 5 |
+| xhigh | xhigh | 5 enfoques y 1 crítico de omisiones | 3 |
+| max | xhigh | 5 por ronda, hasta 2 rondas sin hallazgos nuevos o 5 rondas | 5 |
 
-Antes hay un agente de alcance; con vacío/error termina sin revisores. Se
-deduplica por archivo, línea y categoría frente a todos los vistos. El informe
-se calcula sin otro agente. La mayoría usa todos los verificadores previstos,
-incluidos fallidos: un fallo no cuenta como refutación. Sin votos válidos queda
-UNVERIFIED; un único apoyo solo PLAUSIBLE. Con al menos3 verificadores previstos,
-una mayoría de apoyos puede dar CONFIRMED. Una mayoría refuta y descarta, salvo max con algún apoyo, que conserva
-PLAUSIBLE. Un fallo siempre deja el estado global incomplete.
+Git calcula el alcance antes de iniciar revisores. Si el alcance está vacío o
+falla la lectura, el informe se genera sin agentes. Los hallazgos del mismo
+archivo se agrupan por símbolo o por proximidad de hasta cinco líneas. Cada
+grupo se verifica una vez. En `high`, `xhigh` y `max` los verificadores
+emplean estrategias distintas. El resultado conserva el voto, el motivo y
+el identificador de cada verificador.
 
-Revisa findings, status y coverage: intentos de agentes (incluidos impedidos),
-fallidos/impedidos, rondas, motivo de parada y límites. Clean exige cobertura sin
-fallos ni cortes; empty da nothing-to-review. Por debajo del10% conocido no
-empieza otra ronda/verificación; tope de rondas y recorte low5 se anuncian como
-incomplete. Esto no certifica ausencia total de defectos.
+La mayoría se calcula sobre todos los verificadores previstos. Sin votos válidos
+queda `UNVERIFIED`. Una mayoría de apoyos con tres o más verificadores da
+`CONFIRMED`. Una mayoría que refuta descarta el hallazgo, salvo en `max` si
+hay algún apoyo. Los demás hallazgos conservados quedan `PLAUSIBLE`.
+Consulta `coverage.failures` para ver motivos como timeout, presupuesto,
+sandbox o validación del esquema. Los fallos y los límites se reflejan en el
+estado `incomplete`.
 
 Un workflow de proyecto/personal puede sustituir a code-review. El preview
 indica origen y sandbox y avisa; la skill los comunica sin pedir una segunda

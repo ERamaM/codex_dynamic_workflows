@@ -8,10 +8,12 @@ description: Run the codex-wf code review workflow when the user explicitly invo
 Call `workflow_run` with `name: "code-review"`, the absolute `cwd`, and
 `args` as a JSON object. Use `level: "medium"` unless another level is
 specified; supported levels are `low`, `medium`, `high`, `xhigh`, and `max`.
-`target` may be a revision, range, or path. If omitted, review changes against
-HEAD, including untracked files. `ultra` uses Anthropic's cloud; `max` is the
-closest supported level here. This workflow does not support PR numbers,
-publishing comments, or applying fixes.
+`target` may be a local revision, Git range, or repository-relative path.
+Use `./` to disambiguate a path from a revision. If omitted, review changes
+against HEAD, including untracked files. Use `focus` for a review emphasis and
+`exclude` for a list of repository-relative files or directory prefixes.
+Use `max` for the deepest supported local review. Report PR numbers or requests
+for `ultra` as unsupported by this workflow.
 
 Token budgets are disabled by default. Omit the preparation `budget` field
 unless the user explicitly requests a token limit; do not block reviewers or
@@ -29,8 +31,8 @@ prepared, or the user asks), rather than asking the user to follow up. Do not
 promise idle notifications; they require a hosted session. A timed-out wait does
 not stop the run. Report from that envelope or `workflow_result`.
 
-Always include `coverage`: agent attempts, failed or prevented checks, rounds,
-stop reason, and limits. Distinguish `clean`, `findings`, `nothing-to-review`,
-and `incomplete`. A failure or limit does not mean there are no defects. Preserve
-the labels `UNVERIFIED`, `PLAUSIBLE`, and `CONFIRMED`: one verifier can never
-confirm a finding. Do not dump complete traces.
+Always report `coverage`, including agent attempts, recorded failure reasons,
+rounds, stop reason, and limits. Git computes the scope before agents start.
+Preserve the result state `clean`, `findings`, `nothing-to-review`, or
+`incomplete`, and preserve the verdicts `UNVERIFIED`, `PLAUSIBLE`, and
+`CONFIRMED`. Use the entries in `verifications` to attribute evidence to agents.
