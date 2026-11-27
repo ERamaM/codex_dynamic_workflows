@@ -31,7 +31,8 @@ toml_edit = "0.25"
 semver = "1"
 
 [target.'cfg(windows)'.dependencies]
-winsafe = { version = "0.0.29", features = ["kernel"] }
+winsafe = { version = "0.0.29", features = ["advapi", "kernel"] }
+weida-winpipe = "=0.1.0-alpha.17"
 win-handles-sys = "0.1.1"
 windows-acl = "0.3"
 self-replace = "1.5.1"

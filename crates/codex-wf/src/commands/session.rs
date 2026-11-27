@@ -36,11 +36,8 @@ pub async fn run(
     {
         return Err("existing absolute cwd and read-only/workspace-write sandbox required".into());
     }
-    let socket_dir = tempfile::Builder::new()
-        .prefix("codex-wf-")
-        .tempdir()
+    let (socket_dir, socket) = crate::control_transport::temporary_socket("codex-wf-", "s.sock")
         .map_err(|e| e.to_string())?;
-    let socket = socket_dir.path().join("s.sock");
     private_socket_dir(socket_dir.path())?;
     let id = format!("session-{}", uuid::Uuid::new_v4().simple());
     let host = SessionHost::claim(root, &id, home, &socket)?;
@@ -75,13 +72,12 @@ fn private_socket_dir(path: &Path) -> Result<(), String> {
     {
         use windows_acl::{
             acl::{ACL, AceType},
-            helper::{current_user, name_to_sid, sid_to_string, string_to_sid},
+            helper::string_to_sid,
         };
         let path = path.to_str().ok_or("socket directory must be Unicode")?;
-        let user = current_user().ok_or("cannot identify socket owner")?;
-        let mut sid = name_to_sid(&user, None).map_err(|e| format!("socket owner SID: {e}"))?;
         let owner =
-            sid_to_string(sid.as_mut_ptr().cast()).map_err(|e| format!("socket SID: {e}"))?;
+            crate::windows_identity::process_user_sid().map_err(|error| error.to_string())?;
+        let mut sid = string_to_sid(&owner).map_err(|e| format!("socket owner SID: {e}"))?;
         let mut acl = ACL::from_file_path(path, false).map_err(|e| format!("socket ACL: {e}"))?;
         acl.allow(sid.as_mut_ptr().cast(), true, 0x001f_01ff)
             .map_err(|e| format!("socket owner grant: {e}"))?;

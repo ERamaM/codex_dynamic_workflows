@@ -50,6 +50,73 @@ async fn real_backend_streams_started_and_accepts_stop_before_process_finishes()
 fn config(root: &std::path::Path) -> RunConfig {
     RunConfig::new(root.to_path_buf(), serde_json::Value::Null, None)
 }
+
+#[tokio::test]
+async fn control_status_does_not_rewrite_state_file() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
+            let plan = FakePlan {
+                delay: Duration::from_secs(30),
+                events: vec![],
+                outcome: AgentOutcome::Stopped,
+            };
+            let worker = dir.clone();
+            let task = tokio::task::spawn_local(async move {
+                execute(worker, Arc::new(FakeBackend::new(vec![plan]))).await
+            });
+            tokio::time::timeout(Duration::from_secs(10), async {
+                while status(&dir).unwrap().endpoint.is_none() {
+                    tokio::time::sleep(Duration::from_millis(5)).await;
+                }
+            })
+            .await
+            .unwrap();
+            let old = std::time::UNIX_EPOCH + Duration::from_secs(1_700_000_000);
+            let path = dir.state_path();
+            std::fs::OpenOptions::new()
+                .write(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(old)
+                .unwrap();
+            control::send(&dir, &ControlCommand::Status).await.unwrap();
+            let final_modified = std::fs::metadata(&path).unwrap().modified().unwrap();
+            control::send(&dir, &ControlCommand::Stop).await.unwrap();
+            assert_eq!(task.await.unwrap().unwrap().status, RunStatus::Stopped);
+            assert_eq!(final_modified, old);
+        })
+        .await;
+}
+
+#[tokio::test]
+async fn large_result_is_durable_and_omitted_from_events() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'large-result',description:'file result'}; return 'x'.repeat(70000);";
+    let dir = prepare_run(root.path(), source, &config(root.path())).unwrap();
+    let output = execute(dir.clone(), Arc::new(FakeBackend::new(vec![])))
+        .await
+        .unwrap();
+    assert_eq!(output.status, RunStatus::Completed);
+    let durable: wf_engine::RunOutput = codex_wf::runner::read_json(&dir.result_path()).unwrap();
+    assert_eq!(durable, output);
+    assert!(
+        wf_store::read_events(&dir)
+            .unwrap()
+            .iter()
+            .any(|event| matches!(
+                event,
+                wf_core::RunEvent::RunFinished {
+                    status: RunStatus::Completed,
+                    result: None
+                }
+            ))
+    );
+    let envelope = codex_wf::mcp::result_envelope(&dir).unwrap();
+    assert_eq!(envelope["resultPath"], serde_json::json!(dir.result_path()));
+    assert!(envelope["result"].is_null());
+}
 #[tokio::test]
 async fn cli_resume_starts_directly_without_confirmation_or_stdin() {
     let root = tempfile::tempdir().unwrap();

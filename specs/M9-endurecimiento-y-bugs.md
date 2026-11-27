@@ -187,6 +187,8 @@
 
 ## Tarea 5: IPC, Control y Runner (`codex-wf`)
 
+**Progreso:** las regresiones iniciales reprodujeron la reescritura del estado en `Status` y el resultado de más de 64 KiB incrustado en eventos. En Windows pasaron `cargo xtask check`, `cargo test --workspace --locked --quiet` y `cargo deny --locked check licenses`. El resultado durable incluye su revisión para reconciliar una interrupción entre la escritura y `RunFinished`. El diseño v2 registra la elección del wrapper de IPC y la licencia descartada.
+
 **Bugs cubiertos:** 1.1 (`accept()` aborta workflow), 1.2 (Windows named pipe DACL TOCTOU + `pipe.disconnect()`), 1.3 (`GetUserNameW` en `private_socket_dir`), 1.4 (`SUN_PATH` > 108 bytes), 1.5 (permisos `ipc/` y sockets huérfanos), 1.6 (`fsync` en `Status` sobre Tokio `current_thread`), 2.5 (`result.json` después de `RunFinished` y payload gigante en `events.jsonl`), 3.8 (`process_env::prepare()` rompe `session`), 3.10 (zombis Unix en `mcp`), 3.15 (`runner::status` altera mtime).
 
 **Archivos:** modifica `crates/codex-wf/src/{control.rs,control_transport.rs,runner.rs,process_env.rs,cli.rs}`, `crates/codex-wf/src/commands/{session.rs,run.rs,watcher/process.rs,clean.rs}`, `crates/codex-wf/src/mcp/result.rs`.

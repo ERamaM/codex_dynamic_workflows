@@ -39,6 +39,7 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
         pid: None,
         paused: false,
         endpoint: None,
+        updated_at: None,
     }
     .save(&dir)?;
     Ok(dir)
@@ -334,5 +335,40 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    #[cfg(unix)]
+    reap_background(child)?;
     Ok(pid)
+}
+
+#[cfg(unix)]
+pub(super) fn reap_background(
+    mut child: Box<dyn process_wrap::std::ChildWrapper>,
+) -> Result<(), String> {
+    std::thread::Builder::new()
+        .name("codex-wf-reaper".into())
+        .spawn(move || {
+            let _ = child.wait();
+        })
+        .map(|_| ())
+        .map_err(|error| format!("cannot start child reaper: {error}"))
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    #[test]
+    fn detached_runner_does_not_leave_zombie_in_parent() -> Result<(), String> {
+        let mut command = std::process::Command::new("sleep");
+        command.arg("0.1");
+        let mut command = process_wrap::std::CommandWrap::from(command);
+        command.wrap(process_wrap::std::ProcessSession);
+        let child = command.spawn().map_err(|error| error.to_string())?;
+        let entry = std::path::PathBuf::from(format!("/proc/{}", child.id()));
+        super::reap_background(child)?;
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(3);
+        while entry.exists() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+        assert!(!entry.exists());
+        Ok(())
+    }
 }

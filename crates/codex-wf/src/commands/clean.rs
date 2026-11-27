@@ -76,9 +76,18 @@ fn eligible(dir: &RunDir, options: &CleanOptions) -> Result<(), String> {
     ) {
         return Err(format!("active or unknown state: {}", state.status));
     }
-    let modified = fs::metadata(dir.state_path())
-        .and_then(|m| m.modified())
-        .map_err(|e| e.to_string())?;
+    let mut modified = state.updated_at.unwrap_or(
+        fs::metadata(dir.state_path())
+            .and_then(|m| m.modified())
+            .map_err(|e| e.to_string())?,
+    );
+    for path in [dir.events_path(), dir.journal_path(), dir.result_path()] {
+        match fs::metadata(&path).and_then(|meta| meta.modified()) {
+            Ok(time) => modified = modified.max(time),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(format!("{}: {error}", path.display())),
+        }
+    }
     if options.now.duration_since(modified).unwrap_or_default() < options.older_than {
         return Err("newer than age threshold".into());
     }

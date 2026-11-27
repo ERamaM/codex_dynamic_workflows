@@ -52,5 +52,7 @@ pub fn launch_with_program(paths: &WatchPaths, program: &Path) -> Result<u32, St
         }
         std::thread::sleep(Duration::from_millis(10));
     }
+    #[cfg(unix)]
+    crate::commands::run::reap_background(child)?;
     Ok(pid)
 }

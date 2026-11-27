@@ -10,8 +10,11 @@ pub(crate) fn prepare() -> Result<(), String> {
             // A detached process may have no standard stream. Borrowed std handles
             // stay usable here; changing inheritance does not close or replace them.
             if !raw.is_null() && raw as isize != -1 {
-                set_handle_information(handle, HandleFlags::INHERIT, HandleFlags::NONE)
-                    .map_err(|error| format!("cannot isolate standard handles: {error}"))?;
+                match set_handle_information(handle, HandleFlags::INHERIT, HandleFlags::NONE) {
+                    Ok(()) => {}
+                    Err(error) if matches!(error.raw_os_error(), Some(6 | 87)) => {}
+                    Err(error) => return Err(format!("cannot isolate standard handles: {error}")),
+                }
             }
         }
     }

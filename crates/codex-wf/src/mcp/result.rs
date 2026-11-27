@@ -49,7 +49,9 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     let mut result = if active {
         Value::Null
     } else {
-        model.result.unwrap_or(Value::Null)
+        model
+            .result
+            .map_or_else(|| durable_if_current(dir, &state.status), Ok)?
     };
     let mut result_path = None;
     if serde_json::to_vec(&result)
@@ -82,4 +84,16 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
         "notification":notification,
         "paths":{"run":dir.path(),"events":dir.events_path(),"journal":dir.journal_path(),"result":dir.result_path()},
     }))
+}
+
+fn durable_if_current(dir: &RunDir, status: &str) -> Result<Value, String> {
+    if !dir.result_path().is_file() || status == "interrupted" {
+        return Ok(Value::Null);
+    }
+    let durable: wf_engine::RunOutput = runner::read_json(&dir.result_path())?;
+    Ok(if runner::terminal_status(&durable.status) == status {
+        durable.result
+    } else {
+        Value::Null
+    })
 }

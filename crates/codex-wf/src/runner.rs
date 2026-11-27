@@ -6,6 +6,7 @@ use std::{
     io::Write,
     path::{Path, PathBuf},
     sync::Arc,
+    time::SystemTime,
 };
 use wf_core::{AgentBackend, EventSink, Limits, RunEvent, RunStatus, SourceIdentity};
 use wf_engine::{
@@ -79,12 +80,66 @@ pub struct RunnerState {
     pub pid: Option<u32>,
     pub paused: bool,
     pub endpoint: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub updated_at: Option<SystemTime>,
 }
 impl RunnerState {
     /// # Errors
     /// Reports filesystem persistence errors.
     pub fn save(&self, dir: &RunDir) -> Result<(), String> {
-        write_json(&dir.state_path(), self)
+        let saved = Self {
+            updated_at: Some(SystemTime::now()),
+            ..self.clone()
+        };
+        write_json(&dir.state_path(), &saved)
+    }
+
+    fn set_terminal(&mut self, status: &str) {
+        self.status = status.into();
+        self.pid = None;
+        self.endpoint = None;
+        self.paused = false;
+    }
+}
+
+#[derive(Serialize, Deserialize)]
+struct DurableResult<T> {
+    #[serde(flatten)]
+    output: T,
+    #[serde(default)]
+    revision: Option<u32>,
+}
+
+fn finish_event(output: &RunOutput) -> Result<RunEvent, String> {
+    let bytes = serde_json::to_vec(&output.result).map_err(|error| error.to_string())?;
+    Ok(RunEvent::RunFinished {
+        status: output.status.clone(),
+        result: (bytes.len() <= 64 * 1024).then(|| output.result.clone()),
+    })
+}
+
+fn publish_result(
+    dir: &RunDir,
+    revision: u32,
+    output: &RunOutput,
+    sink: &dyn EventSink,
+) -> Result<(), String> {
+    write_json(
+        &dir.result_path(),
+        &DurableResult {
+            output,
+            revision: Some(revision),
+        },
+    )?;
+    sink.emit(&finish_event(output)?)
+}
+
+pub(crate) fn terminal_status(status: &RunStatus) -> &'static str {
+    match status {
+        RunStatus::Completed => "completed",
+        RunStatus::Failed { .. } => "failed",
+        RunStatus::Stopped => "stopped",
+        RunStatus::Interrupted => "interrupted",
     }
 }
 
@@ -183,12 +238,13 @@ pub async fn execute_with_notifier(
     fs::write(dir.path().join(format!("script-{revision}.js")), &source)
         .map_err(|e| e.to_string())?;
     sink.record_revision(revision, crate::commands::digest(source.as_bytes()))?;
-    let (listener, endpoint) = control::listen(&dir)?;
+    let (mut listener, endpoint) = control::listen(&dir)?;
     let state = Arc::new(std::sync::Mutex::new(RunnerState {
         status: "running".into(),
         pid: Some(std::process::id()),
         paused: false,
         endpoint: Some(endpoint),
+        updated_at: None,
     }));
     sink.emit(&RunEvent::RunStarted {
         run_id: crate::commands::run_id(&dir)?,
@@ -223,30 +279,30 @@ pub async fn execute_with_notifier(
         })
     };
     tokio::pin!(workflow);
-    let control = control::serve(listener, dir.clone(), scheduler.clone(), state.clone());
+    let closing = tokio_util::sync::CancellationToken::new();
+    let control = control::serve(
+        async || listener.accept().await,
+        dir.clone(),
+        scheduler.clone(),
+        state.clone(),
+        closing.clone(),
+    );
+    tokio::pin!(control);
     let output = tokio::select! {
-        result=&mut workflow=>result,
-        error=control=>{
-            scheduler.stop(); let mut result=workflow.await;
-            result.status=RunStatus::Failed {message:format!("control server stopped: {}",error.err().unwrap_or_else(||"unexpected end".into()))}; result
+        biased;
+        result=&mut workflow=>{
+            closing.cancel();
+            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut control).await;
+            result
+        },
+        error=&mut control=>{
+            sink.emit(&RunEvent::Limit { message: format!("control channel unavailable: {}", error.err().unwrap_or_else(||"unexpected end".into())) })?;
+            workflow.await
         },
     };
-    sink.emit(&RunEvent::RunFinished {
-        status: output.status.clone(),
-        result: Some(output.result.clone()),
-    })?;
-    write_json(&dir.result_path(), &output)?;
+    publish_result(&dir, revision, &output, sink.as_ref())?;
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
-    state.status = match output.status {
-        RunStatus::Completed => "completed",
-        RunStatus::Failed { .. } => "failed",
-        RunStatus::Stopped => "stopped",
-        RunStatus::Interrupted => "interrupted",
-    }
-    .into();
-    state.pid = None;
-    state.endpoint = None;
-    state.paused = false;
+    state.set_terminal(terminal_status(&output.status));
     state.save(&dir)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
@@ -315,17 +371,132 @@ fn spawn_vm(
 fn recover_unleased(dir: &RunDir) -> Result<RunnerState, String> {
     let mut state: RunnerState = read_json(&dir.state_path())?;
     if matches!(state.status.as_str(), "running" | "paused") {
-        state.status = "interrupted".into();
-        state.pid = None;
-        state.endpoint = None;
-        state.save(dir)?;
+        state.set_terminal(recover_durable_result(dir)?.unwrap_or("interrupted"));
+        if state.updated_at.is_none() {
+            state.updated_at = Some(
+                fs::metadata(dir.state_path())
+                    .and_then(|metadata| metadata.modified())
+                    .map_err(|error| error.to_string())?,
+            );
+        }
+        write_json(&dir.state_path(), &state)?;
     }
     Ok(state)
+}
+
+fn recover_durable_result(dir: &RunDir) -> Result<Option<&'static str>, String> {
+    if !dir.result_path().is_file() || !dir.journal_path().is_file() {
+        return Ok(None);
+    }
+    let saved: DurableResult<RunOutput> = read_json(&dir.result_path())?;
+    let Some(revision) = saved.revision else {
+        return Ok(None);
+    };
+    let entries = read_journal(dir.journal_path()).map_err(|error| error.to_string())?;
+    let current = entries.iter().rev().find_map(|entry| match entry {
+        JournalEntry::ScriptRevision { revision, .. } => Some(*revision),
+        _ => None,
+    });
+    if current != Some(revision) {
+        return Ok(None);
+    }
+    let events = wf_store::read_events(dir).map_err(|error| error.to_string())?;
+    let finished = events
+        .iter()
+        .rev()
+        .take_while(|event| !matches!(event, RunEvent::RunStarted { .. }))
+        .find(|event| matches!(event, RunEvent::RunFinished { .. }));
+    let expected = finish_event(&saved.output)?;
+    if let Some(recorded) = finished {
+        if *recorded != expected {
+            return Err("durable workflow result disagrees with its final event".into());
+        }
+    } else {
+        wf_store::append_event(dir, &expected).map_err(|error| error.to_string())?;
+    }
+    Ok(Some(terminal_status(&saved.output.status)))
 }
 
 #[cfg(test)]
 #[allow(clippy::unwrap_used)] // Disposable state/lease fixtures and test assertions only.
 mod recovery_tests {
+    use super::{DurableResult, EventSink, RunEvent, RunOutput, RunStatus};
+
+    #[test]
+    fn result_json_is_written_before_run_finished_and_large_payload_omitted_from_events() {
+        struct Sink(wf_store::RunDir);
+        impl EventSink for Sink {
+            fn emit(&self, event: &RunEvent) -> Result<(), String> {
+                let saved: DurableResult<RunOutput> = super::read_json(&self.0.result_path())?;
+                assert_eq!(saved.revision, Some(1));
+                assert_eq!(saved.output.result.as_str().unwrap().len(), 70_000);
+                assert!(matches!(event, RunEvent::RunFinished { result: None, .. }));
+                Ok(())
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = wf_store::RunDir::create(root.path(), "fixture").unwrap();
+        let output = RunOutput {
+            status: RunStatus::Completed,
+            result: serde_json::Value::String("x".repeat(70_000)),
+        };
+        super::publish_result(&dir, 1, &output, &Sink(dir.clone())).unwrap();
+    }
+
+    #[test]
+    fn recovery_publishes_the_current_durable_result_once() {
+        let root = tempfile::tempdir().unwrap();
+        let config = super::RunConfig::new(root.path().into(), serde_json::Value::Null, None);
+        let dir = crate::commands::prepare_run(
+            root.path(),
+            "export const meta={name:'recovery',description:'result recovery'}; return 1;",
+            &config,
+        )
+        .unwrap();
+        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        let mut running: super::RunnerState = super::read_json(&dir.state_path()).unwrap();
+        running.status = "running".into();
+        running.save(&dir).unwrap();
+        sink.record_revision(1, "fixture".into()).unwrap();
+        sink.emit(&RunEvent::RunStarted {
+            run_id: "fixture".into(),
+            name: "recovery".into(),
+            phases: Vec::new(),
+        })
+        .unwrap();
+        super::write_json(
+            &dir.result_path(),
+            &DurableResult {
+                output: RunOutput {
+                    status: RunStatus::Completed,
+                    result: serde_json::json!(1),
+                },
+                revision: Some(1),
+            },
+        )
+        .unwrap();
+        drop(sink);
+        for _ in 0..2 {
+            assert_eq!(super::status(&dir).unwrap().status, "completed");
+        }
+        assert_eq!(
+            wf_store::read_events(&dir)
+                .unwrap()
+                .iter()
+                .filter(|event| matches!(event, RunEvent::RunFinished { .. }))
+                .count(),
+            1
+        );
+        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        sink.record_revision(2, "next".into()).unwrap();
+        running.paused = true;
+        running.save(&dir).unwrap();
+        drop(sink);
+        let interrupted = super::status(&dir).unwrap();
+        assert_eq!(interrupted.status, "interrupted");
+        assert!(!interrupted.paused);
+    }
+
     #[test]
     fn lease_recovery_preserves_a_terminal_state_written_after_initial_read() {
         let root = tempfile::tempdir().unwrap();

@@ -2,6 +2,7 @@ use crate::control_transport::{self, Listener, Stream};
 use crate::runner::RunnerState;
 use serde_json::Value;
 use std::{
+    io,
     path::Path,
     sync::{Arc, Mutex},
     time::Duration,
@@ -23,13 +24,8 @@ pub(crate) fn listen(dir: &RunDir) -> Result<(Listener, String), String> {
             .and_then(Path::parent)
             .ok_or("invalid run path")?
             .join("ipc");
-        std::fs::create_dir_all(&ipc).map_err(|e| e.to_string())?;
         #[cfg(unix)]
-        {
-            use std::os::unix::fs::PermissionsExt;
-            std::fs::set_permissions(&ipc, std::fs::Permissions::from_mode(0o700))
-                .map_err(|e| e.to_string())?;
-        }
+        private_ipc_dir(&ipc)?;
         ipc.join(format!("{}.sock", uuid::Uuid::new_v4()))
             .to_str()
             .ok_or("IPC path must be UTF-8")?
@@ -45,6 +41,22 @@ pub(crate) fn listen(dir: &RunDir) -> Result<(Listener, String), String> {
     let listener = Listener::bind(endpoint.clone())
         .map_err(|e| format!("cannot create private control channel: {e}"))?;
     Ok((listener, endpoint))
+}
+
+#[cfg(unix)]
+fn private_ipc_dir(path: &Path) -> Result<(), String> {
+    use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+    wf_store::refuse_links(path).map_err(|error| error.to_string())?;
+    match std::fs::DirBuilder::new().mode(0o700).create(path) {
+        Ok(()) => {}
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let metadata = std::fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+    if !metadata.is_dir() || metadata.permissions().mode() & 0o077 != 0 {
+        return Err("control IPC directory must be private and must not be a link".into());
+    }
+    Ok(())
 }
 
 async fn read_line(stream: impl tokio::io::AsyncRead + Unpin) -> Result<String, String> {
@@ -94,19 +106,13 @@ async fn handle(
     let result = async {
         let command: ControlCommand =
             serde_json::from_str(&read_line(&mut stream).await?).map_err(|e| e.to_string())?;
-        match command {
-            ControlCommand::Pause => scheduler.pause(),
-            ControlCommand::Continue => scheduler.continue_run(),
-            ControlCommand::Stop => scheduler.stop(),
-            ControlCommand::StopAgent { id } => scheduler.stop_agent(&id)?,
-            ControlCommand::RestartAgent { id } => scheduler.restart_agent(&id)?,
-            ControlCommand::Status => {}
+        if command == ControlCommand::Status {
+            let state = state.lock().map_err(|_| "state lock poisoned")?;
+            return serde_json::to_value(&*state).map_err(|e| e.to_string());
         }
-        let mut state = state.lock().map_err(|_| "state lock poisoned")?;
-        state.paused = scheduler.is_paused();
-        state.status = if state.paused { "paused" } else { "running" }.into();
-        state.save(&dir)?;
-        serde_json::to_value(&*state).map_err(|e| e.to_string())
+        tokio::task::spawn_blocking(move || handle_command(command, &dir, &scheduler, &state))
+            .await
+            .map_err(|error| error.to_string())?
     }
     .await;
     let value = result.unwrap_or_else(|error| serde_json::json!({"error":error}));
@@ -115,21 +121,149 @@ async fn handle(
     stream.write_all(&bytes).await.map_err(|e| e.to_string())
 }
 
+fn handle_command(
+    command: ControlCommand,
+    dir: &RunDir,
+    scheduler: &Scheduler,
+    state: &Mutex<RunnerState>,
+) -> Result<Value, String> {
+    let mut state = state.lock().map_err(|_| "state lock poisoned")?;
+    if matches!(state.status.as_str(), "running" | "paused") {
+        let changed = match command {
+            ControlCommand::Pause => {
+                scheduler.pause();
+                !state.paused
+            }
+            ControlCommand::Continue => {
+                scheduler.continue_run();
+                state.paused
+            }
+            ControlCommand::Stop => {
+                scheduler.stop();
+                false
+            }
+            ControlCommand::StopAgent { id } => {
+                scheduler.stop_agent(&id)?;
+                false
+            }
+            ControlCommand::RestartAgent { id } => {
+                scheduler.restart_agent(&id)?;
+                false
+            }
+            ControlCommand::Status => false,
+        };
+        if changed {
+            state.paused = scheduler.is_paused();
+            state.status = if state.paused { "paused" } else { "running" }.into();
+            state.save(dir)?;
+        }
+    }
+    serde_json::to_value(&*state).map_err(|error| error.to_string())
+}
+
 pub(crate) async fn serve(
-    mut listener: Listener,
+    mut accept: impl AsyncFnMut() -> io::Result<Stream>,
     dir: RunDir,
     scheduler: Arc<Scheduler>,
     state: Arc<Mutex<RunnerState>>,
+    closing: tokio_util::sync::CancellationToken,
 ) -> Result<(), String> {
     let mut clients = tokio::task::JoinSet::new();
+    let mut retry_at = tokio::time::Instant::now();
     loop {
         tokio::select! {
+            ()=closing.cancelled()=>break,
             result=clients.join_next(),if !clients.is_empty()=>{ if let Some(Err(error))=result {eprintln!("control handler: {error}");} },
-            stream=listener.accept(),if clients.len()<16=>{
-                let stream=stream.map_err(|e|e.to_string())?;
+            stream=async { tokio::time::sleep_until(retry_at).await; accept().await },if clients.len()<16=>{
+                let stream=match stream {
+                    Ok(stream) => stream,
+                    Err(error) if transient_accept(&error) => {
+                        retry_at = tokio::time::Instant::now() + Duration::from_millis(25);
+                        continue;
+                    }
+                    Err(error) => return Err(error.to_string()),
+                };
                 let (dir,scheduler,state)=(dir.clone(),scheduler.clone(),state.clone());
                 clients.spawn(async move {let _=tokio::time::timeout(Duration::from_secs(5),handle(stream,dir,scheduler,state)).await;});
             },
         }
+    }
+    while clients.join_next().await.is_some() {}
+    Ok(())
+}
+
+fn transient_accept(error: &io::Error) -> bool {
+    matches!(
+        error.kind(),
+        io::ErrorKind::Interrupted
+            | io::ErrorKind::WouldBlock
+            | io::ErrorKind::ConnectionAborted
+            | io::ErrorKind::ConnectionReset
+            | io::ErrorKind::BrokenPipe
+    ) || (cfg!(unix) && matches!(error.raw_os_error(), Some(23 | 24)))
+        || (cfg!(windows) && matches!(error.raw_os_error(), Some(231..=233)))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn transient_control_accept_error_does_not_abort_running_workflow() -> Result<(), String>
+    {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let dir = RunDir::create(root.path(), "control").map_err(|error| error.to_string())?;
+        let scheduler = Arc::new(Scheduler::new(
+            Arc::new(wf_core::fake::FakeBackend::new(Vec::new())),
+            wf_core::Limits::default(),
+            None,
+        )?);
+        let state = Arc::new(Mutex::new(RunnerState {
+            status: "running".into(),
+            pid: None,
+            paused: false,
+            endpoint: None,
+            updated_at: None,
+        }));
+        let (mut client, server) = tokio::io::duplex(4096);
+        let mut incoming: std::collections::VecDeque<io::Result<Stream>> = [
+            Err(io::Error::from(io::ErrorKind::ConnectionAborted)),
+            Ok(Box::new(server) as Stream),
+        ]
+        .into();
+        let closing = tokio_util::sync::CancellationToken::new();
+        let driver = serve(
+            async || {
+                if let Some(stream) = incoming.pop_front() {
+                    stream
+                } else {
+                    std::future::pending().await
+                }
+            },
+            dir,
+            scheduler,
+            state,
+            closing.clone(),
+        );
+        let send = async {
+            let mut bytes =
+                serde_json::to_vec(&ControlCommand::Status).map_err(|error| error.to_string())?;
+            bytes.push(b'\n');
+            client
+                .write_all(&bytes)
+                .await
+                .map_err(|error| error.to_string())?;
+            let line = read_line(client).await?;
+            let response: Value = serde_json::from_str(&line).map_err(|error| error.to_string())?;
+            assert_eq!(response["status"], "running");
+            closing.cancel();
+            Ok::<_, String>(())
+        };
+        tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::try_join!(driver, send)
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok(())
     }
 }

@@ -21,6 +21,7 @@ fn run(root: &std::path::Path, status: &str) -> RunDir {
         pid: None,
         paused: false,
         endpoint: None,
+        updated_at: None,
     }
     .save(&dir)
     .unwrap();

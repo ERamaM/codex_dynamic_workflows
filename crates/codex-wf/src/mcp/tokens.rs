@@ -94,6 +94,7 @@ impl PendingStart {
                 pid: None,
                 paused: false,
                 endpoint: None,
+                updated_at: None,
             }
             .save(original)?;
             original.clone()
