@@ -113,3 +113,368 @@ fn builtin_code_review_phases_are_english() {
         .collect();
     assert_eq!(titles, ["Scope", "Review", "Verification", "Report"]);
 }
+
+const CASES: &[(&str, wf_core::SandboxMode, &str)] = &[
+    (
+        "code-review",
+        wf_core::SandboxMode::ReadOnly,
+        r#"{"level":"low"}"#,
+    ),
+    (
+        "bug-hunt",
+        wf_core::SandboxMode::ReadOnly,
+        r#"{"paths":["src"],"depth":"deep"}"#,
+    ),
+    (
+        "refactor-worktrees",
+        wf_core::SandboxMode::WorkspaceWrite,
+        r#"{"goal":"Simplify parsing","groups":[{"name":"parser","paths":["src"]}]}"#,
+    ),
+    (
+        "test-coverage",
+        wf_core::SandboxMode::WorkspaceWrite,
+        r#"{"paths":["src"],"framework":"cargo test"}"#,
+    ),
+    (
+        "deep-research",
+        wf_core::SandboxMode::ReadOnly,
+        r#"{"question":"Where is parsing implemented?","areas":["src"]}"#,
+    ),
+];
+
+#[test]
+fn all_builtin_workflows_pass_parse_script_and_args_schema_validation() {
+    let temp = tempfile::tempdir().unwrap();
+    let workflows = wf_store::Workflows::new(temp.path().join("state"))
+        .find(temp.path())
+        .unwrap();
+    assert_eq!(workflows.len(), CASES.len());
+    for (name, sandbox, args) in CASES {
+        let workflow = workflows
+            .iter()
+            .find(|workflow| workflow.name == *name)
+            .unwrap();
+        assert_eq!(workflow.scope, wf_store::Scope::Builtin);
+        let parsed = wf_engine::parse_script(&workflow.source.read_text().unwrap()).unwrap();
+        assert_eq!(parsed.meta.name, *name);
+        assert_eq!(parsed.meta.sandbox, *sandbox);
+        assert!(parsed.meta.args_schema.is_some());
+        let args = serde_json::from_str(args).unwrap();
+        parsed.meta.validate_args(&args).unwrap();
+        assert!(
+            parsed
+                .meta
+                .validate_args(&serde_json::json!({"unknown":true}))
+                .is_err()
+        );
+    }
+}
+
+#[test]
+fn embedded_builtin_workflows_match_repo_files() {
+    let temp = tempfile::tempdir().unwrap();
+    let workflows = wf_store::Workflows::new(temp.path().join("state"))
+        .find(temp.path())
+        .unwrap();
+    let repository =
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../assets/workflows");
+    for (name, _, _) in CASES {
+        let (_, embedded) = codex_wf::embedded::BUILTIN_WORKFLOWS
+            .iter()
+            .find(|(key, _)| key == name)
+            .unwrap();
+        let builtin = workflows
+            .iter()
+            .find(|workflow| workflow.name == *name)
+            .unwrap();
+        let file = std::fs::read_to_string(repository.join(format!("{name}.js"))).unwrap();
+        assert_eq!(embedded.replace("\r\n", "\n"), file.replace("\r\n", "\n"));
+        // Git may check out source lines with CRLF on Windows.
+        assert_eq!(
+            builtin.source.read_text().unwrap().replace("\r\n", "\n"),
+            file.replace("\r\n", "\n")
+        );
+    }
+}
+
+#[derive(Default)]
+struct CatalogRepo;
+
+impl wf_engine::RepoProvider for CatalogRepo {
+    fn read(&self, request: wf_engine::RepoRequest) -> wf_engine::RepoFuture<'_> {
+        use serde_json::json;
+        use wf_engine::RepoRequest;
+        Box::pin(async move {
+            match request {
+                RepoRequest::GitStatus => {
+                    Ok(json!({"prefix":"","head":"fixture","dirty":false,"files":[]}))
+                }
+                RepoRequest::Glob { pattern, .. } => {
+                    assert!(pattern.contains("src") || pattern == "**/*", "{pattern}");
+                    Ok(json!(["src/shared.rs", "src/parse.rs"]))
+                }
+                RepoRequest::Read {
+                    path,
+                    start_line,
+                    end_line,
+                    ..
+                } => {
+                    assert!(matches!(path.as_str(), "src/parse.rs" | "src/shared.rs"));
+                    assert_eq!(start_line, Some(7));
+                    assert_eq!(end_line, Some(7));
+                    Ok(
+                        json!({"path":path,"content":"fn parse() { /* fixture */ }\n","bytes":29,"totalLines":20,"truncated":false}),
+                    )
+                }
+                _ => unreachable!("unexpected repo read: {request:?}"),
+            }
+        })
+    }
+
+    fn worktree_diff(&self, tree: wf_core::WorktreeInfo, _: usize) -> wf_engine::RepoFuture<'_> {
+        Box::pin(async move {
+            let is_test = tree.branch.ends_with("/generated");
+            let file = if is_test {
+                "tests/parser.rs"
+            } else {
+                "src/shared.rs"
+            };
+            Ok(
+                serde_json::json!({"target":"fixture","content":format!("diff --git a/{file} b/{file}\n@@ -7,1 +7,1 @@\n-before\n+after\n"),"stat":"1 file changed","bytes":60,"empty":false,"truncated":false,"files":[file]}),
+            )
+        })
+    }
+}
+
+struct CatalogBackend {
+    trees: std::path::PathBuf,
+    requests: std::sync::Mutex<Vec<wf_core::AgentSpec>>,
+    fail: Option<&'static str>,
+}
+
+impl wf_core::AgentBackend for CatalogBackend {
+    fn run(
+        &self,
+        spec: wf_core::AgentSpec,
+        _: tokio::sync::mpsc::Sender<wf_core::AgentEvent>,
+        _: tokio_util::sync::CancellationToken,
+    ) -> wf_core::BackendFuture<'_, wf_core::AgentOutcome> {
+        use serde_json::{Value, json};
+        use wf_core::{AgentOutcome, FailureKind, WorktreeInfo};
+        Box::pin(async move {
+            let prompt: Value = serde_json::from_str(&spec.prompt).unwrap();
+            self.requests.lock().unwrap().push(spec.clone());
+            let task = prompt["task"].as_str().unwrap();
+            if self.fail == Some(task) {
+                return AgentOutcome::Failed {
+                    reason: "fixture timeout".into(),
+                    retryable: false,
+                    kind: FailureKind::Timeout,
+                };
+            }
+            let mut worktree = None;
+            let response = match task {
+                "audit" => {
+                    json!({"findings":[{"file":"src/parse.rs","line":7,"summary":"Blank input fails","evidence":"Empty input reaches the parser invariant."}]})
+                }
+                "critique" => {
+                    json!({"reviews":[{"finding":0,"refuted":false,"reason":"No empty-input guard"}]})
+                }
+                "explore" => {
+                    json!({"citations":[{"file":"src/parse.rs","line":7,"claim":"Parsing starts here."}]})
+                }
+                "synthesize" => {
+                    json!({"sections":[{"text":"The parser entry point is parse.","citations":[0]}]})
+                }
+                "edit" | "generate" => {
+                    assert_eq!(spec.isolation, Some(wf_core::Isolation::Worktree));
+                    let name = if task == "edit" {
+                        prompt["group"]["name"].as_str().unwrap()
+                    } else {
+                        "generated"
+                    };
+                    let path = self.trees.join(name);
+                    std::fs::create_dir_all(&path).unwrap();
+                    std::fs::write(path.join("tracked-fixture.txt"), "preserve me").unwrap();
+                    worktree = Some(WorktreeInfo {
+                        path,
+                        branch: format!("codex-wf/fixture/{name}"),
+                        base_commit: Some("fixture".into()),
+                        changed: true,
+                        snapshot: None,
+                    });
+                    json!({"summary":"Prepared scoped changes","verified":true,"verification":"Fixture verification passed"})
+                }
+                "integrate" => {
+                    assert_eq!(spec.sandbox, wf_core::SandboxMode::ReadOnly);
+                    assert_eq!(prompt["patches"].as_array().unwrap().len(), 2);
+                    json!({"summary":"Both patches edit the same base hunk","conflicts":[{"file":"src/shared.rs","reason":"Both patches edit the same base hunk."}]})
+                }
+                "gaps" => {
+                    json!({"gaps":[{"file":"src/parse.rs","line":7,"behavior":"Handle blank input","testPath":"tests/parser.rs"}]})
+                }
+                "verify-tests" => {
+                    assert_eq!(spec.sandbox, wf_core::SandboxMode::ReadOnly);
+                    json!({"accepted":true,"reason":"The generated assertion exercises blank input."})
+                }
+                _ => unreachable!("unexpected catalog task: {task}"),
+            };
+            AgentOutcome::Completed {
+                text: response.to_string(),
+                value: None,
+                worktree,
+            }
+        })
+    }
+}
+
+async fn run_catalog(
+    name: &str,
+    args: serde_json::Value,
+    fixture: &std::path::Path,
+    fail: Option<&'static str>,
+) -> (wf_engine::RunOutput, std::sync::Arc<CatalogBackend>) {
+    use std::sync::Arc;
+    use wf_engine::{RunInput, Scheduler, parse_script, run_workflow};
+    let state = fixture.join("state");
+    let workflow = wf_store::Workflows::new(state.clone())
+        .find(fixture)
+        .unwrap()
+        .into_iter()
+        .find(|workflow| workflow.name == name)
+        .unwrap();
+    let parsed = parse_script(&workflow.source.read_text().unwrap()).unwrap();
+    let backend = Arc::new(CatalogBackend {
+        trees: fixture.join("trees"),
+        requests: std::sync::Mutex::new(vec![]),
+        fail,
+    });
+    let limits = wf_core::Limits::default();
+    let scheduler = Scheduler::new(backend.clone(), limits.clone(), None)
+        .unwrap()
+        .with_repo_provider(Arc::new(CatalogRepo))
+        .with_agent_types(
+            Arc::new(wf_store::AgentTypes::new(
+                state,
+                fixture.into(),
+                codex_wf::embedded::AGENT_TYPES,
+            )),
+            parsed.meta.sandbox,
+        );
+    let output = run_workflow(
+        RunInput {
+            script: parsed,
+            args,
+            budget_total: None,
+            limits,
+        },
+        Arc::new(scheduler),
+    )
+    .await;
+    assert_eq!(output.status, wf_core::RunStatus::Completed, "{output:?}");
+    (output, backend)
+}
+
+#[tokio::test]
+async fn bug_hunt_and_deep_research_run_end_to_end_with_fake_backend_and_repo() {
+    use serde_json::json;
+    let fixture = tempfile::tempdir().unwrap();
+    let (hunt, backend) =
+        run_catalog("bug-hunt", json!({"paths":["src"]}), fixture.path(), None).await;
+    assert_eq!(hunt.result["status"], "findings");
+    assert_eq!(
+        hunt.result["findings"][0]["verification"]["reason"],
+        "No empty-input guard"
+    );
+    let tasks: Vec<_> = backend
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|spec| {
+            serde_json::from_str::<serde_json::Value>(&spec.prompt).unwrap()["task"].clone()
+        })
+        .collect();
+    assert_eq!(tasks, ["audit", "critique"].map(serde_json::Value::from));
+    let question = json!({"question":"Where is parsing implemented?","areas":["src"]});
+    let (research, _) = run_catalog("deep-research", question.clone(), fixture.path(), None).await;
+    assert_eq!(research.result["status"], "completed");
+    assert_eq!(
+        research.result["citations"][0]["reference"],
+        "src/parse.rs:7"
+    );
+    assert_eq!(
+        research.result["sections"][0]["citations"][0],
+        "src/parse.rs:7"
+    );
+    let (partial, _) = run_catalog(
+        "deep-research",
+        question,
+        fixture.path(),
+        Some("synthesize"),
+    )
+    .await;
+    assert_eq!(partial.result["status"], "incomplete");
+    assert_eq!(
+        partial.result["coverage"]["failures"][0]["reason"],
+        "timeout"
+    );
+    assert_eq!(
+        partial.result["citations"][0]["reference"],
+        "src/parse.rs:7"
+    );
+}
+
+#[tokio::test]
+async fn refactor_worktrees_preserves_worktrees_and_reports_conflicts_explicitly() {
+    use serde_json::json;
+    let fixture = tempfile::tempdir().unwrap();
+    let (output, backend) = run_catalog("refactor-worktrees", json!({
+        "goal":"Simplify parser",
+        "groups":[{"name":"parser","paths":["src"]},{"name":"shared","paths":["src/shared.rs"]}],
+        "verifyCommand":"cargo test -p parser"
+    }), fixture.path(), None).await;
+    assert_eq!(output.result["status"], "incomplete");
+    assert_eq!(output.result["conflicts"][0]["file"], "src/shared.rs");
+    assert_eq!(output.result["worktrees"].as_array().unwrap().len(), 2);
+    for name in ["parser", "shared"] {
+        assert!(
+            fixture
+                .path()
+                .join("trees")
+                .join(name)
+                .join("tracked-fixture.txt")
+                .is_file()
+        );
+    }
+    assert_eq!(
+        backend.requests.lock().unwrap().last().unwrap().sandbox,
+        wf_core::SandboxMode::ReadOnly
+    );
+}
+
+#[tokio::test]
+async fn test_coverage_generates_and_verifies_scoped_tests_in_isolation() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (output, backend) = run_catalog(
+        "test-coverage",
+        serde_json::json!({"paths":["src"],"framework":"cargo test"}),
+        fixture.path(),
+        None,
+    )
+    .await;
+    assert_eq!(output.result["status"], "completed");
+    assert_eq!(
+        output.result["worktrees"][0]["verification"]["accepted"],
+        true
+    );
+    let requests = backend.requests.lock().unwrap();
+    assert_eq!(
+        requests.iter().map(|spec| spec.sandbox).collect::<Vec<_>>(),
+        [
+            wf_core::SandboxMode::ReadOnly,
+            wf_core::SandboxMode::WorkspaceWrite,
+            wf_core::SandboxMode::ReadOnly
+        ]
+    );
+}

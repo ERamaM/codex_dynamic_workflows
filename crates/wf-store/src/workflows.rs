@@ -16,6 +16,25 @@ pub enum Scope {
     Builtin,
 }
 pub const CODE_REVIEW_WORKFLOW: &str = include_str!("../../../assets/workflows/code-review.js");
+pub const BUILTIN_WORKFLOWS: &[(&str, &str)] = &[
+    (
+        "bug-hunt",
+        include_str!("../../../assets/workflows/bug-hunt.js"),
+    ),
+    ("code-review", CODE_REVIEW_WORKFLOW),
+    (
+        "deep-research",
+        include_str!("../../../assets/workflows/deep-research.js"),
+    ),
+    (
+        "refactor-worktrees",
+        include_str!("../../../assets/workflows/refactor-worktrees.js"),
+    ),
+    (
+        "test-coverage",
+        include_str!("../../../assets/workflows/test-coverage.js"),
+    ),
+];
 
 #[derive(Debug, Clone)]
 pub enum WorkflowSourceRef {
@@ -178,13 +197,13 @@ impl Workflows {
             }
         }
         Self::scan(&self.root.join("workflows"), Scope::Personal, &mut found)?;
-        found
-            .entry("code-review".into())
-            .or_insert_with(|| SavedWorkflow {
-                name: "code-review".into(),
-                source: WorkflowSourceRef::Builtin(CODE_REVIEW_WORKFLOW),
+        for &(name, source) in BUILTIN_WORKFLOWS {
+            found.entry(name.into()).or_insert_with(|| SavedWorkflow {
+                name: name.into(),
+                source: WorkflowSourceRef::Builtin(source),
                 scope: Scope::Builtin,
             });
+        }
         Ok(found.into_values().collect())
     }
     fn scan(

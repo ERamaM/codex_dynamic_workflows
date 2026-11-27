@@ -74,14 +74,14 @@ impl RepoProvider for NativeRepo {
         Box::pin(blocking(move || {
             if !tree.changed {
                 return Ok(
-                    serde_json::json!({"target": tree.base_commit, "content":"", "stat":"", "bytes":0, "truncated":false, "empty":true}),
+                    serde_json::json!({"target": tree.base_commit, "content":"", "stat":"", "bytes":0, "truncated":false, "empty":true, "files":[]}),
                 );
             }
             let root = repo
                 .worktree_root
                 .as_deref()
                 .ok_or("worktree root unavailable")?;
-            let patch = git::preserved_patch(&repo.cwd, root, &tree, max_bytes)?;
+            let patch = git::preserved_patch(&repo.cwd, root, &tree, max_bytes, true)?;
             Ok(patch.into_json(tree.base_commit.as_deref()))
         }))
     }
@@ -641,5 +641,42 @@ mod tests {
             .unwrap(),
             json!([])
         );
+    }
+
+    #[tokio::test]
+    async fn worktree_diff_reports_all_changed_files_even_when_patch_text_is_truncated() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let repo = fixture.path().join("source");
+        fs::create_dir(&repo).unwrap();
+        let (git, base) = git_fixture(&repo);
+        let branch = "codex-wf/fixture/agent";
+        let reference = git
+            .reference(&format!("refs/heads/{branch}"), base, false, "fixture")
+            .unwrap();
+        let root = fixture.path().join("worktrees");
+        fs::create_dir(&root).unwrap();
+        let path = root.join("fixture");
+        let mut options = git2::WorktreeAddOptions::new();
+        options.reference(Some(&reference));
+        let _worktree = git.worktree("fixture", &path, Some(&options)).unwrap();
+        fs::write(path.join("yes.txt"), "edited in worktree\n").unwrap();
+        fs::write(path.join("with space.txt"), "a new file\n").unwrap();
+
+        let provider = NativeRepo::new(&repo).unwrap().with_worktrees(root);
+        let tree = wf_core::WorktreeInfo {
+            path: path.clone(),
+            base_commit: Some(base.to_string()),
+            branch: branch.into(),
+            changed: true,
+            snapshot: None,
+        };
+        let diff = provider.worktree_diff(tree, 10).await.unwrap();
+        assert_eq!(diff["files"], json!(["with space.txt", "yes.txt"]));
+        assert_eq!(diff["truncated"], true);
+        assert_eq!(
+            fs::read_to_string(repo.join("yes.txt")).unwrap(),
+            "initial\n"
+        );
+        assert!(path.join("with space.txt").is_file());
     }
 }

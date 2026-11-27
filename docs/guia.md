@@ -327,6 +327,39 @@ indica origen y sandbox y avisa; la skill los comunica sin pedir una segunda
 confirmación. Su activación implícita está deshabilitada. La instalación conserva
 skills ajenas o editadas y puede rechazar una colisión; no las sobrescribe.
 
+## Catálogo de workflows incluidos
+
+Usa `codex-wf run --name <nombre> --args <JSON>` o `workflow_run` con
+`name` y `args`. La vista previa muestra el esquema, el origen y el sandbox.
+
+| Workflow | Argumentos | Resultado |
+|---|---|---|
+| `code-review` | `target?`, `level?`, `focus?`, `exclude?` | Hallazgos sobre los cambios Git y votos de verificación. |
+| `bug-hunt` | `paths`, `focus?`, `depth?` | Auditoría de corrección y fiabilidad sobre archivos o directorios locales. Divide el alcance por subsistema y somete los hallazgos al examen de un segundo agente de solo lectura. `depth` acepta `quick`, `standard` y `deep`. |
+| `refactor-worktrees` | `goal`, `groups`, `verifyCommand?` | Cada grupo `{"name":"parser","paths":["src/parser"]}` usa un worktree independiente. Las rutas son relativas a la raíz Git. El informe conserva los worktrees y registra archivos compartidos y conflictos de integración. |
+| `test-coverage` | `paths`, `framework?` | Localiza comportamientos sin pruebas, genera tests en worktrees y contrasta las aserciones con un revisor de solo lectura. |
+| `deep-research` | `question`, `areas?` | Responde sobre el repositorio con citas `archivo:línea` comprobadas mediante lectura local. Sin `areas`, explora los directorios principales detectados. |
+
+En `bug-hunt`, `test-coverage` y `deep-research`, las rutas de entrada son
+relativas al directorio de ejecución. Los fallos, límites de descubrimiento y
+parches truncados se reflejan en `coverage` y en el estado `incomplete`.
+Para comprobar si un parche conservado se puede aplicar, usa
+`codex-wf apply <runId> <agentId> --check`. La aplicación se hace con
+`codex-wf apply <runId> <agentId>`.
+
+## Dashboard local en navegador
+
+`codex-wf ui [runId] --port 0` sirve el dashboard de un run en
+`127.0.0.1` y devuelve en la terminal la URL con el token de acceso. La
+página muestra agentes, actividad, aprobaciones y resultado. Cierra la terminal
+del servidor con Ctrl+C cuando acabes. La preferencia `panel.preferred = "web"`
+hace que el lanzador ofrezca el comando del dashboard.
+
+WezTerm y Kitty usan `panel.split_size`. Kitty requiere un socket de control
+remoto y el layout `splits`. Zellij aplica el tamaño de su panel en mosaico.
+En Ghostty y los terminales integrados de VS Code o Cursor se ofrece el comando
+manual del panel.
+
 ## Higiene del repositorio de desarrollo
 
 Revisa artefactos al cerrar hitos, builds y sesiones largas. Tras comprobar CI,

@@ -92,7 +92,9 @@ impl ScopedGit {
         }
         files.sort_unstable_by(|a, b| a.0.cmp(&b.0));
         let files: Vec<_> = files.into_iter().map(|(_, value)| value).collect();
-        Ok(json!({"branch":branch,"head":head,"dirty":!files.is_empty(),"files":files}))
+        Ok(
+            json!({"branch":branch,"head":head,"dirty":!files.is_empty(),"files":files,"prefix":self.prefix}),
+        )
     }
 
     fn diff_options(&self) -> DiffOptions {
@@ -228,7 +230,7 @@ impl ScopedGit {
                 }
             }
         };
-        let files = self.review_files(&diff)?;
+        let files = self.changed_files(&diff)?;
         let mut result = describe_diff(&diff, stat_only, max)?.into_json(target);
         result["scopeKind"] = json!(kind);
         result["scopePath"] = json!(path);
@@ -326,7 +328,7 @@ impl ScopedGit {
         Ok(!statuses.is_empty())
     }
 
-    fn review_files(&self, diff: &Diff<'_>) -> Result<BTreeSet<String>, String> {
+    fn changed_files(&self, diff: &Diff<'_>) -> Result<BTreeSet<String>, String> {
         let prefix = if self.prefix.is_empty() {
             String::new()
         } else {
@@ -345,7 +347,7 @@ impl ScopedGit {
                 }
             }
             if files.len() > 4096 {
-                return Err("Git review scope exceeds 4096 files".into());
+                return Err("Git diff exceeds 4096 paths".into());
             }
         }
         Ok(files)
@@ -437,6 +439,7 @@ fn describe_diff(diff: &Diff<'_>, stat_only: bool, max: usize) -> Result<Preserv
         stat: stat.into(),
         truncated,
         empty: diff.deltas().len() == 0,
+        files: None,
     })
 }
 
@@ -520,6 +523,7 @@ pub(crate) struct PreservedPatch {
     pub(crate) stat: String,
     pub(crate) truncated: bool,
     empty: bool,
+    files: Option<BTreeSet<String>>,
 }
 
 impl PreservedPatch {
@@ -527,7 +531,11 @@ impl PreservedPatch {
         let maximum = self.bytes.len();
         let content = String::from_utf8_lossy(&self.bytes);
         let end = content.floor_char_boundary(maximum.min(content.len()));
-        json!({"target":target,"content":&content[..end],"stat":self.stat,"bytes":end,"truncated":self.truncated || content.len()>maximum,"empty":self.empty})
+        let mut value = json!({"target":target,"content":&content[..end],"stat":self.stat,"bytes":end,"truncated":self.truncated || content.len()>maximum,"empty":self.empty});
+        if let Some(files) = self.files {
+            value["files"] = json!(files);
+        }
+        value
     }
 }
 
@@ -536,6 +544,7 @@ pub(crate) fn preserved_patch(
     tree_root: &Path,
     tree: &wf_core::WorktreeInfo,
     max: usize,
+    include_files: bool,
 ) -> Result<PreservedPatch, String> {
     wf_store::refuse_links(tree_root).map_err(|e| e.to_string())?;
     wf_store::refuse_links(&tree.path).map_err(|e| e.to_string())?;
@@ -590,6 +599,9 @@ pub(crate) fn preserved_patch(
         stat,
         truncated,
         empty,
+        files: include_files
+            .then(|| source.changed_files(&diff))
+            .transpose()?,
     })
 }
 

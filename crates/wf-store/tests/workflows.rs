@@ -1,6 +1,6 @@
 #![allow(clippy::unwrap_used)] // Temporary filesystem fixtures and assertions only.
 use std::fs;
-use wf_store::{RunDir, Scope, Workflows};
+use wf_store::{BUILTIN_WORKFLOWS, RunDir, Scope, Workflows};
 
 fn project() -> tempfile::TempDir {
     let root = tempfile::tempdir().unwrap();
@@ -31,7 +31,7 @@ fn project_workflow_overrides_personal() {
     saved(root.path(), "audit", "project");
     let workflows = Workflows::new(personal.path().into());
     let found = workflows.find(root.path()).unwrap();
-    assert_eq!(found.len(), 2);
+    assert_eq!(found.len(), BUILTIN_WORKFLOWS.len() + 1);
     assert_eq!(
         found
             .iter()

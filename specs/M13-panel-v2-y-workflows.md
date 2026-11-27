@@ -129,6 +129,8 @@
 - `refactor_worktrees_preserves_worktrees_and_reports_conflicts_explicitly`.
 - `embedded_builtin_workflows_match_repo_files`.
 
+**Progreso:** implementada. El catálogo resuelve los cinco workflows, conserva la precedencia de proyectos y perfiles y muestra el origen en la vista previa. Los cuatro workflows nuevos validan argumentos y registran el alcance, los fallos y los límites. Las escrituras se hacen en worktrees aislados. Las verificaciones de parches y de citas disponen de pruebas con repositorio y backend simulados.
+
 **Commit:** `feat(workflows): add built-in bug-hunt, refactor-worktrees, test-coverage and deep-research`
 
 ---

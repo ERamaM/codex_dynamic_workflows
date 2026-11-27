@@ -35,6 +35,7 @@ pub(crate) fn apply(
         &dir.path().join("worktrees"),
         &tree,
         MAX_PATCH_BYTES,
+        false,
     )?;
     if patch.truncated {
         return Err("worktree patch exceeds 64 MiB".into());

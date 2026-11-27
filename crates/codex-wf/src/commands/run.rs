@@ -161,16 +161,17 @@ pub(crate) fn preview_data(
         .as_deref()
         .unwrap_or("explicit file or script");
     writeln!(text, "Origin: {origin}").map_err(|e| e.to_string())?;
-    let review_name = meta.name == "code-review"
-        || cfg
-            .source_path
-            .as_ref()
-            .and_then(|path| path.file_stem())
-            .is_some_and(|stem| stem.eq_ignore_ascii_case("code-review"));
-    if review_name && !is_builtin_origin(origin) {
+    let filename = cfg.source_path.as_ref().and_then(|path| path.file_stem());
+    let overridden = crate::embedded::BUILTIN_WORKFLOWS.iter().find(|(name, _)| {
+        filename.is_some_and(|stem| stem.eq_ignore_ascii_case(name))
+            || meta.name.eq_ignore_ascii_case(name)
+    });
+    if let Some((name, _)) = overridden
+        && !is_builtin_origin(origin)
+    {
         writeln!(
             text,
-            "WARNING: overrides the builtin code-review workflow; origin {origin}; sandbox {:?}",
+            "WARNING: overrides the builtin {name} workflow; origin {origin}; sandbox {:?}",
             meta.sandbox
         )
         .map_err(|e| e.to_string())?;
