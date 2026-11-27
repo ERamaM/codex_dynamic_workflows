@@ -351,8 +351,8 @@ Para comprobar si un parche conservado se puede aplicar, usa
 
 `codex-wf ui [runId] --port 0` sirve el dashboard de un run en
 `127.0.0.1` y devuelve en la terminal la URL con el token de acceso. La
-página muestra agentes, actividad, aprobaciones y resultado. Cierra la terminal
-del servidor con Ctrl+C cuando acabes. La preferencia `panel.preferred = "web"`
+página muestra agentes, actividad, aprobaciones y resultado. Detén el servidor
+con Ctrl+C cuando acabes. La preferencia `panel.preferred = "web"`
 hace que el lanzador ofrezca el comando del dashboard.
 
 WezTerm y Kitty usan `panel.split_size`. Kitty requiere un socket de control

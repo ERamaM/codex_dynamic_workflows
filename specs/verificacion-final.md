@@ -6,6 +6,44 @@ Las secciones M9–M13 registran la verificación del código v2. A partir de
 «Endurecimiento tras la revisión de seguridad» se conserva el historial de
 v0.1.0. El prototipo de M0 queda fuera del workspace activo.
 
+## M13 — Panel v2 y catálogo de workflows
+
+- Las cuatro tareas se integraron en `e2e620b`, `042f909`, `1efa610` y
+  `1ffcb92`. Cada tarea tuvo una regresión RED y pasó `cargo xtask check`
+  y las pruebas del workspace antes del commit. El
+  [plan de M13](M13-panel-v2-y-workflows.md) recoge los casos de aceptación.
+- Windows y Ubuntu/WSL pasaron `cargo xtask ci` sobre `1ffcb92`, con
+  formato, Clippy con todas las features, pruebas, documentación y las
+  cuatro políticas de `cargo-deny`. Logs en
+  `.test-homes/m13-1ffcb92-windows-ci.log` y
+  `.test-homes/m13-1ffcb92-wsl-ci.log`.
+- Las pruebas de la TUI y sus capturas de 60 y 120 columnas cubren
+  reintentos, logs, resultado, traza, búsqueda y aprobaciones. Los splits
+  de WezTerm, Kitty y Zellij se validaron con fixtures de sus argumentos
+  nativos. Zellij usa el tamaño del reparto en mosaico del propio terminal.
+- El dashboard de loopback pasó las pruebas de token, Host, Origin,
+  registro interactivo, SSE y control con runner simulado. Chrome headless
+  cargó la página a 1280 y 390 píxeles, mostró una aprobación sintética y
+  recibió el resultado en vivo. Capturas en `.test-homes/m13-browser/`.
+- `code-review` pasó pruebas de alcance Git en repositorios temporales y de
+  verificación con backend simulado. Los cinco workflows se validaron
+  contra sus esquemas de argumentos. Las pruebas del catálogo cubren citas
+  comprobadas, fallos, preservación de worktrees, conflictos y revisión de
+  tests generados. Git real confirmó la lista de archivos de un parche
+  truncado. Las E2E que consumen cuota permanecieron ignoradas.
+- `cargo xtask package` pasó desde Windows y desde WSL sobre el mismo
+  commit. En Windows se usó una copia limpia de `main` para conservar los
+  cambios locales ajenos a M13. Se comprobó que el PE depende de
+  bibliotecas del sistema y que el ELF MUSL está enlazado estáticamente.
+  Los ZIP coincidieron byte a byte y se verificaron los hashes de los
+  cinco archivos del manifiesto y el commit de origen.
+- Paquete en `dist/codex-wf-0.1.0-m13.zip` con SHA-256
+  `dcc303379f91941198451b5d869bff2f4dc52e9dc98252d396b61409edc5e738`.
+  Las dos pasadas de empaquetado y la comprobación del manifiesto están en
+  `.test-homes/m13-1ffcb92-windows-package.log`,
+  `.test-homes/m13-1ffcb92-wsl-package.log` y
+  `.test-homes/m13-package-proof.json`.
+
 ## M12 — App-server, sesiones y contabilidad de tokens
 
 - Las cinco tareas se integraron en `78db29d`, `3f4df8f`, `bc60d2f`,

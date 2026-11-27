@@ -1,6 +1,6 @@
 # M13: Panel v2, terminales/web y catálogo de workflows
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M10, M11, M12 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
+**Estado:** implementado y verificado · **Rama:** `main` · **Requiere:** M10, M11, M12 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
 
 **Objetivo:** convertir el panel TUI en una consola operativa completa (reintentar fallidos, logs, resultado final, traza completa, búsqueda, portapapeles, aprobaciones interactivas, streaming y caché de layout), ampliar el soporte de terminales + añadir un dashboard web local opcional (`codex-wf ui`), y llevar `code-review` y una biblioteca de workflows built-in a nivel de producción.
 
@@ -137,8 +137,11 @@
 
 ## Aceptación de M13
 
-- [ ] Desde la TUI se puede reintentar un agente fallido, inspeccionar logs y resultado completo, buscar texto, copiar al portapapeles y responder aprobaciones interactivas.
-- [ ] `terminal.rs` planifica splits para WezTerm, Kitty y Zellij; `codex-wf ui` sirve el dashboard local autenticado por token en loopback.
-- [ ] `code-review` v2 determina alcance sin gastar agente LLM, deduplica hallazgos adyacentes y conserva las razones de los verificadores.
-- [ ] Los 5 workflows built-in (`code-review`, `bug-hunt`, `refactor-worktrees`, `test-coverage`, `deep-research`) pasan validación y tests con backend falso.
-- [ ] `cargo xtask ci` y `cargo xtask package` pasan en Windows y WSL.
+- [x] Desde la TUI se puede reintentar un agente fallido, inspeccionar logs y resultado completo, buscar texto, copiar al portapapeles y responder aprobaciones interactivas.
+- [x] `terminal.rs` planifica splits para WezTerm, Kitty y Zellij; `codex-wf ui` sirve el dashboard local autenticado por token en loopback.
+- [x] `code-review` v2 determina alcance sin gastar agente LLM, deduplica hallazgos adyacentes y conserva las razones de los verificadores.
+- [x] Los 5 workflows built-in (`code-review`, `bug-hunt`, `refactor-worktrees`, `test-coverage`, `deep-research`) pasan validación y tests con backend falso.
+- [x] `cargo xtask ci` y `cargo xtask package` pasan en Windows y WSL.
+
+La [verificación de M13](verificacion-final.md#m13--panel-v2-y-catálogo-de-workflows)
+registra el commit, los logs, el alcance de las pruebas y el SHA-256 del ZIP.
