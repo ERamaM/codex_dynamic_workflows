@@ -304,6 +304,11 @@ texto de salida de las últimas 50 herramientas. Los avisos se muestran sin dupl
 
 ## Tarea 8: `xtask`, empaquetado, `code-review.js`, skills y CI
 
+**Progreso:** cuatro regresiones reprodujeron los errores del checksum y del workflow de revisión. Se separó
+la compilación de los tests de xtask con target explícito en Windows. El smoke observa el estado y el lock del
+runner. Las acciones de CI quedaron fijadas a commits publicados.
+
+
 **Bugs cubiertos:** #12 (`xtask package` `.sha256` filename/path), #13 (`smoke` `/bin/dirname`), #14 (`wsl.sh` sin `dist/` y errores silenciosos), #15 (`archive.rs` rutas relativas/TOCTOU), #16 (`smoke` 180 s stall + `sleep(500ms)`), #17 (4 bugs en `code-review.js`), #18 (contradicciones en `SKILL.md`, `api.md`, `LEEME.md`), #19 (doble build Windows CI, `secrets.yml`, `debug = "line-tables-only"`, `clippy.toml`).
 
 **Archivos:** modifica `xtask/src/{package.rs,package/wsl.sh,archive.rs,smoke.rs,smoke/environment.rs,main.rs}`, `assets/workflows/code-review.js`, `skills/workflow/SKILL.md`, `skills/workflow/references/api.md`, `packaging/LEEME.md`, `.github/workflows/{ci.yml,secrets.yml}`, `Cargo.toml`, `clippy.toml`.

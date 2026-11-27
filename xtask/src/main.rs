@@ -41,10 +41,6 @@ const CHECK: &[(&str, &[&str])] = &[
 const CI_EXTRA: &[(&str, &[&str])] = &[
     (
         "cargo",
-        &["test", "--workspace", "--all-features", "--locked"],
-    ),
-    (
-        "cargo",
         &[
             "doc",
             "--workspace",
@@ -56,25 +52,37 @@ const CI_EXTRA: &[(&str, &[&str])] = &[
     ("cargo", &["deny", "--locked", "check"]),
 ];
 
-// Cargo test may rebuild this binary through integration-test feature unification.
-// Windows locks a running executable, so test binaries use the explicit native
-// target directory while the orchestration binary remains in target/debug.
-fn command_args(args: &[&str], windows: bool) -> Vec<String> {
-    let mut result: Vec<_> = args.iter().map(|arg| (*arg).to_string()).collect();
-    if windows && args.first() == Some(&"test") {
-        result.extend([
-            "--target".into(),
-            format!("{}-pc-windows-msvc", std::env::consts::ARCH),
-        ]);
-    }
-    result
+fn test_steps(windows: bool) -> [&'static [&'static str]; 2] {
+    let workspace = &[
+        "test",
+        "--workspace",
+        "--all-features",
+        "--locked",
+        "--exclude",
+        "xtask",
+    ];
+    // Integration tests rebuild the xtask executable itself. Isolate only that
+    // package on Windows, where the running orchestration binary is locked.
+    let xtask: &'static [&'static str] = if windows {
+        &[
+            "test",
+            "-p",
+            "xtask",
+            "--all-features",
+            "--locked",
+            "--target",
+            env!("XTASK_HOST"),
+        ]
+    } else {
+        &["test", "-p", "xtask", "--all-features", "--locked"]
+    };
+    [workspace, xtask]
 }
 fn run(program: &str, args: &[&str]) -> bool {
-    let args = command_args(args, cfg!(windows));
     println!("\n==> {program} {}", args.join(" "));
     let mut command = Command::new(program);
-    command.args(&args);
-    if args.first().is_some_and(|arg| arg == "doc") {
+    command.args(args);
+    if args.first() == Some(&"doc") {
         command.env("RUSTDOCFLAGS", "-D warnings");
     }
     match command.status() {
@@ -92,13 +100,12 @@ fn run_all(steps: &[(&str, &[&str])]) -> bool {
 
 /// Build output in a synced folder is slow and can clash with file locks.
 fn target_dir_is_synced(target_dir: Option<&str>, current_dir: &Path) -> bool {
-    let is_synced = |path: &str| path.to_ascii_lowercase().contains("onedrive");
-    match target_dir {
-        Some(dir) => is_synced(dir),
-        None => is_synced(&current_dir.to_string_lossy()),
-    }
+    let target = target_dir.map_or_else(|| current_dir.join("target"), |dir| current_dir.join(dir));
+    target
+        .to_string_lossy()
+        .to_ascii_lowercase()
+        .contains("onedrive")
 }
-
 fn warn_if_target_dir_is_synced() {
     let target_dir = env::var("CARGO_TARGET_DIR").ok();
     let Ok(current_dir) = env::current_dir() else {
@@ -116,7 +123,13 @@ fn main() -> ExitCode {
     warn_if_target_dir_is_synced();
     let passed = match task {
         Task::Check => run_all(CHECK),
-        Task::Ci => run_all(CHECK) && run_all(CI_EXTRA),
+        Task::Ci => {
+            run_all(CHECK)
+                && test_steps(cfg!(windows))
+                    .iter()
+                    .all(|args| run("cargo", args))
+                && run_all(CI_EXTRA)
+        }
         Task::Smoke(options) => {
             match workspace_root().and_then(|root| xtask::smoke::run(&root, &options)) {
                 Ok(_) => return ExitCode::SUCCESS,
@@ -152,27 +165,37 @@ fn main() -> ExitCode {
 fn workspace_root() -> Result<std::path::PathBuf, String> {
     let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
     cwd.ancestors()
-        .find(|p| p.join("xtask/Cargo.toml").is_file() && p.join("specs/README.md").is_file())
+        .find(|p| p.join("Cargo.toml").is_file() && p.join("xtask/Cargo.toml").is_file())
         .map(Path::to_path_buf)
         .ok_or_else(|| "run xtask inside the codex-wf workspace".into())
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{command_args, target_dir_is_synced};
+    use super::{target_dir_is_synced, test_steps};
     use std::path::Path;
 
     #[test]
     fn ci_tests_do_not_replace_the_running_windows_xtask() {
-        let args = command_args(&["test", "--workspace"], true);
+        let [workspace, xtask] = test_steps(true);
         assert!(
-            args.windows(2)
-                .any(|pair| pair[0] == "--target" && pair[1].ends_with("-pc-windows-msvc"))
+            workspace
+                .windows(2)
+                .any(|pair| pair == ["--exclude", "xtask"])
         );
-        assert_eq!(
-            command_args(&["test", "--workspace"], false),
-            ["test", "--workspace"]
+        assert!(!workspace.contains(&"--target"));
+        assert!(
+            xtask
+                .windows(2)
+                .any(|pair| pair == ["--target", env!("XTASK_HOST")])
         );
+        assert!(!test_steps(false)[1].contains(&"--target"));
+    }
+
+    #[test]
+    fn relative_target_inside_onedrive_is_flagged() {
+        let repo = Path::new("/home/me/OneDrive/repo");
+        assert!(target_dir_is_synced(Some("cache/target"), repo));
     }
     #[test]
     fn default_target_inside_onedrive_is_flagged() {

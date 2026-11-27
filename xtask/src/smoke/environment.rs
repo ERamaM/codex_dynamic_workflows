@@ -72,7 +72,11 @@ pub(super) fn isolated(root: &Path, codex: &Path) -> Result<BTreeMap<OsString, O
         let tools = root.join("system-tools");
         fs::create_dir(&tools).map_err(|e| e.to_string())?;
         for name in ["sh", "bash", "dirname", "uname", "chmod"] {
-            let source = Path::new("/bin").join(name);
+            let source = ["/usr/bin", "/bin"]
+                .iter()
+                .map(|base| Path::new(base).join(name))
+                .find(|path| path.is_file())
+                .ok_or_else(|| format!("system tool unavailable: {name}"))?;
             std::os::unix::fs::symlink(source, tools.join(name)).map_err(|e| e.to_string())?;
         }
         // Native Codex resolution is explicit; no dev-tool directories are inherited.

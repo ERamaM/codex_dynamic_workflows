@@ -101,7 +101,27 @@ impl Smoke {
         }
         let result = self.root.join("state/runs").join(id).join("result.json");
         let start = Instant::now();
-        while !result.is_file() {
+        let lock = result.with_file_name("runner.lock");
+        let state_path = result.with_file_name("state.json");
+        let mut runner_seen = false;
+        loop {
+            let active = runner_holds_lock(&lock)?;
+            runner_seen |= active;
+            let state: Value =
+                serde_json::from_slice(&fs::read(&state_path).map_err(|error| error.to_string())?)
+                    .map_err(|error| error.to_string())?;
+            let status = state["status"].as_str().unwrap_or("unknown");
+            if !active
+                && result.is_file()
+                && matches!(status, "completed" | "failed" | "stopped" | "interrupted")
+            {
+                break;
+            }
+            if !active && (runner_seen || matches!(status, "failed" | "stopped" | "interrupted")) {
+                return Err(format!(
+                    "{label}: runner exited in state {status} without a terminal result; see private stderr"
+                ));
+            }
             if start.elapsed() > Duration::from_secs(180) {
                 let _ = self.cli(binary, &["stop".as_ref(), id.as_ref()], "timeout-stop");
                 return Err(format!("{label}: workflow exceeded 180 seconds"));
@@ -130,6 +150,18 @@ impl Smoke {
             ));
         }
         Ok(json!({"id":id,"status":"passed"}))
+    }
+}
+fn runner_holds_lock(path: &Path) -> Result<bool, String> {
+    let lock = match fs::OpenOptions::new().read(true).write(true).open(path) {
+        Ok(lock) => lock,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+        Err(error) => return Err(error.to_string()),
+    };
+    match lock.try_lock() {
+        Ok(()) => Ok(false),
+        Err(fs::TryLockError::WouldBlock) => Ok(true),
+        Err(fs::TryLockError::Error(error)) => Err(error.to_string()),
     }
 }
 fn record(results: &mut BTreeMap<String, Value>, name: &str, result: Result<Value, String>) {
@@ -186,7 +218,6 @@ pub fn run(workspace: &Path, options: &SmokeOptions) -> Result<PathBuf, String> 
     );
     record(&mut results,"quickjs",smoke.workflow(&installed,"export const meta={name:'smoke-zero',description:'Packaged runtime'}; return {answer:42};","quickjs",&json!({"answer":42})));
     record(&mut results, "agent", smoke.model(&installed, options));
-    std::thread::sleep(Duration::from_millis(500));
     record(
         &mut results,
         "uninstall",

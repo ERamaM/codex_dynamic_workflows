@@ -101,7 +101,7 @@ Large results continue to use `resultPath`.
 
 For the bundled review, prepare `name: "code-review"` with object `args`:
 `level` is `low`, `medium` (default), `high`, `xhigh`, or `max`; optional
-`target` is a review, range, or path. Without a target it reviews the tree
+`target` is a revision, range, or path. Without a target it reviews the tree
 against HEAD, including untracked files. PRs, `ultra`, comments, and fixes are
 unsupported. Project or personal saves may override the bundled workflow:
 inspect preview origin and sandbox; launch directly on the explicit request,

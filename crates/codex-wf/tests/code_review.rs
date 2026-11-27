@@ -426,3 +426,62 @@ async fn code_review_runs_as_child_workflow() {
     assert_eq!(out.result["findings"][0]["verdict"], "UNVERIFIED");
     assert_eq!(backend.requests.lock().unwrap().len(), 2);
 }
+
+#[tokio::test]
+async fn code_review_dedup_normalizes_paths_and_category_case() {
+    let original = finding(1);
+    let mut variant = original.clone();
+    variant["file"] = json!(".\\src\\file1.rs");
+    variant["category"] = json!("Correctness");
+    let (out, _) = review(
+        json!({"level":"low","target":"1234567"}),
+        Config {
+            findings: vec![original, variant],
+            ..Config::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(out.status, wf_core::RunStatus::Completed);
+    assert_eq!(out.result["findings"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn code_review_max_passes_already_seen_on_round_two_and_retains_verifier_reasons() {
+    let (out, backend) = review(json!({"level":"max"}), Config::default(), None).await;
+    let specs = backend.requests.lock().unwrap();
+    let prompts: Vec<Value> = specs
+        .iter()
+        .map(|spec| serde_json::from_str(&spec.prompt).unwrap())
+        .collect();
+    assert!(
+        prompts
+            .iter()
+            .filter(|prompt| prompt["task"] == "review" && prompt["round"] == 2)
+            .all(|prompt| prompt["alreadySeen"] == json!([finding(1)]))
+    );
+    assert_eq!(
+        out.result["findings"][0]["reasons"],
+        json!(vec!["Fixture evidence"; 5])
+    );
+    assert!(
+        specs
+            .iter()
+            .any(|spec| spec.label.as_deref() == Some("verify src/file1.rs:3 (1/5)"))
+    );
+}
+
+#[tokio::test]
+async fn code_review_xhigh_skips_critic_when_budget_stopped_in_pipeline() {
+    let (out, _) = review(
+        json!({"level":"xhigh"}),
+        Config {
+            usage: 1,
+            ..Config::default()
+        },
+        Some(6),
+    )
+    .await;
+    assert_eq!(out.result["coverage"]["stoppedBy"], "budget");
+    assert_eq!(out.result["coverage"]["agents"], 9);
+}

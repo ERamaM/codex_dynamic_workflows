@@ -18,7 +18,7 @@ const levels = {
 if (!Object.prototype.hasOwnProperty.call(levels, level)) throw Error(`Unknown review level: ${level}`);
 const config = levels[level];
 const target = options.target ?? null;
-if ((typeof target === 'number' && Number.isInteger(target)) || (typeof target === 'string' && /^#?\d+$/.test(target.trim()))) throw Error('PR numbers require network access and are unsupported in read-only review');
+if ((typeof target === 'number' && Number.isInteger(target) && target >= 0 && target <= 999999) || (typeof target === 'string' && /^(?:#\d+|\d{1,6})$/.test(target.trim()))) throw Error('PR numbers require network access and are unsupported in read-only review');
 if (target !== null && typeof target !== 'string') throw Error('target must be a revision, range, or path string');
 
 const findingSchema = {type:'object',additionalProperties:false,required:['file','line','severity','category','summary','failureScenario'],properties:{
@@ -48,19 +48,22 @@ async function call(task, data) {
     result = await agent(JSON.stringify({task,...data,untrusted}), {
       agentType:task==='scope'?'explore':'code-reviewer', sandbox:'read-only',
       effort:task==='scope'?'low':config.effort, schema:schemas[task],
-      label:task==='review'?`review ${data.perspective} round ${data.round}`:task,
+      label:task==='review'?`review ${data.perspective} round ${data.round}`:task==='verify'?data.label:task,
       phase:task==='scope'?'Scope':task==='verify'?'Verification':'Review',
     });
   } catch (error) {limit(`Review agent could not start: ${String(error)}`);}
   if (result === null) {coverage.failedAgents++;limit(`A ${task} agent failed; coverage is incomplete.`);}
   return result;
 }
-const key = finding => JSON.stringify([finding.file,finding.line,finding.category]);
+const key = finding => JSON.stringify([
+  finding.file.replace(/\\/g, '/').replace(/^(\.\/)+/, ''), finding.line, finding.category.toLowerCase(),
+]);
 async function verify(finding, scope) {
   const n=config.verifiers;
-  if (n===0) return {...finding,verdict:'UNVERIFIED',votes:{notRefuted:0,refuted:0,failed:0}};
-  const responses = await parallel(Array.from({length:n},()=>()=>call('verify',{
+  if (n===0) return {...finding,verdict:'UNVERIFIED',votes:{notRefuted:0,refuted:0,failed:0},reasons:[]};
+  const responses = await parallel(Array.from({length:n},(_,i)=>()=>call('verify',{
     target,scope,finding,
+    label:`verify ${finding.file}:${finding.line} (${i+1}/${n})`,
     instructions:'Try to refute this finding using concrete local code evidence. Return refuted=true only when the claimed failure scenario cannot occur; otherwise explain the evidence that survives the attempted refutation. Do not invent evidence.',
   })));
   const votes={notRefuted:0,refuted:0,failed:0};
@@ -77,7 +80,8 @@ async function verify(finding, scope) {
     if (level==='max' && votes.notRefuted>=1) verdict='PLAUSIBLE';
     else return null;
   } else verdict='PLAUSIBLE';
-  return {...finding,verdict,votes};
+  const reasons=responses.filter(response=>response!==null).map(response=>response.reason);
+  return {...finding,verdict,votes,reasons};
 }
 async function accept(response, scope) {
   if (response===null) return;
@@ -108,8 +112,10 @@ for (let round=1;round<=rounds;round++) {
   const before=seen.size;
   await pipeline(config.perspectives, perspective=>call('review',{
     target,scope,perspective,round,
+    ...(round>1?{alreadySeen:Array.from(seen.values())}:{}),
     instructions:`Find concrete actionable defects from the ${perspective} perspective. Each finding needs a precise file, line and reproducible failure scenario supported by local code. ${level==='low'?'Return at most five very clear defects.':'Return findings only when evidence supports them.'} Avoid style complaints and speculative issues.`,
   }), response=>accept(response,scope));
+  if (coverage.stoppedBy==='budget') break;
   if (level==='xhigh') {
     const critic=await call('review',{
       target,scope,perspective:'missing coverage critic',round,alreadySeen:Array.from(seen.values()),

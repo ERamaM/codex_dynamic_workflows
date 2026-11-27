@@ -35,7 +35,7 @@ Control cost by removing redundant context, grouping reads, or supplying
 evidence from identified sources. Do not impose arbitrary call or line limits
 that make the requested outcome infeasible. The engine budget limits new starts;
 **it is not a hard cap for an active agent**. Review scope, evidence, permissions,
-and a useful stopping criterion before requesting approval. `workflow_prepare`
+and a useful stopping criterion before preparing the workflow. `workflow_prepare`
 validates the script and parameters, not whether the plan is sufficient. Read
 [preparation and coverage](references/api.md#preparation-and-coverage) for broad
 inspections or when inputs are not yet clear.

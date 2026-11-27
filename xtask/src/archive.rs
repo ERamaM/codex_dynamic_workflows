@@ -48,7 +48,7 @@ fn validate_files(files: &BTreeMap<String, Vec<u8>>) -> Result<(), String> {
     }
     Ok(())
 }
-fn safe_output(path: &Path) -> Result<(), String> {
+pub(super) fn safe_output(path: &Path) -> Result<(), String> {
     for part in path.ancestors() {
         match fs::symlink_metadata(part) {
             Ok(meta) => {
@@ -81,7 +81,8 @@ pub fn write_archive(
         return Err("invalid source commit".into());
     }
     validate_files(files)?;
-    safe_output(output)?;
+    let output = std::path::absolute(output).map_err(|error| error.to_string())?;
+    safe_output(&output)?;
     let parent = output.parent().ok_or("package output has no parent")?;
     fs::create_dir_all(parent).map_err(|e| e.to_string())?;
     let mut temporary = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
@@ -151,11 +152,11 @@ fn checksums(sums: &[u8], files: &BTreeMap<String, Vec<u8>>) -> Result<String, S
 /// # Errors
 /// Rejects wrong hashes, extra/duplicate files, links, path traversal and oversized archives.
 pub fn read_archive(path: &Path) -> Result<VerifiedPackage, String> {
-    if fs::metadata(path).map_err(|e| e.to_string())?.len() > MAX_TOTAL {
+    let file = File::open(path).map_err(|error| error.to_string())?;
+    if file.metadata().map_err(|e| e.to_string())?.len() > MAX_TOTAL {
         return Err("compressed package exceeds 256 MiB".into());
     }
-    let mut archive =
-        ZipArchive::new(File::open(path).map_err(|e| e.to_string())?).map_err(|e| e.to_string())?;
+    let mut archive = ZipArchive::new(file).map_err(|e| e.to_string())?;
     if archive.len() != FILES.len() + 1 {
         return Err("unexpected package entry count".into());
     }

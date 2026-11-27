@@ -1,4 +1,4 @@
-use std::{path::Path, process::Command};
+use std::{io::Write, path::Path, process::Command};
 mod build;
 mod wsl;
 use crate::{archive, inspect};
@@ -111,6 +111,9 @@ fn windows_package(
         serde_json::to_vec_pretty(&record).map_err(|e| e.to_string())?,
     )
     .map_err(|e| e.to_string())?;
+    let parent = output.parent().ok_or("package output has no parent")?;
+    archive::safe_output(output)?;
+    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
     wsl::run(root, commit, Some((&binary, &metadata, output)))?;
     unchanged(root, commit)?;
     let package = archive::read_archive(output)?;
@@ -158,6 +161,7 @@ fn linux_package(
 /// Builds only committed main, validates static native outputs and packages both platforms.
 pub fn run(root: &Path, options: &PackageOptions) -> Result<PathBuf, String> {
     let commit = ensure_clean(root)?;
+    verify_leeme(&root.join("packaging/LEEME.md"))?;
     let output = options.output.clone().unwrap_or_else(|| {
         root.join("dist")
             .join(format!("codex-wf-{}.zip", env!("CARGO_PKG_VERSION")))
@@ -173,11 +177,79 @@ pub fn run(root: &Path, options: &PackageOptions) -> Result<PathBuf, String> {
         linux_package(root, options, &commit, &output)?
     };
     let hash = archive::digest(&fs::read(&path).map_err(|e| e.to_string())?);
-    fs::write(
-        path.with_extension("zip.sha256"),
-        format!("{hash}  codex-wf-{}.zip\n", env!("CARGO_PKG_VERSION")),
-    )
-    .map_err(|e| e.to_string())?;
+    write_sidecar(&path, &hash)?;
     println!("Verified package source {commit}; SHA256 {hash}");
     Ok(path)
+}
+
+fn verify_leeme(path: &Path) -> Result<(), String> {
+    let contents = fs::read_to_string(path).map_err(|error| error.to_string())?;
+    let expected = concat!("# codex-wf ", env!("CARGO_PKG_VERSION"));
+    if contents.lines().next() != Some(expected) {
+        return Err(format!("{} must start with {expected}", path.display()));
+    }
+    Ok(())
+}
+
+fn write_sidecar(path: &Path, hash: &str) -> Result<(), String> {
+    let name = path
+        .file_name()
+        .and_then(|name| name.to_str())
+        .ok_or("package filename must be Unicode")?;
+    if name.contains(['\n', '\r']) {
+        return Err("package filename must fit on one line".into());
+    }
+    let mut sidecar = path.as_os_str().to_os_string();
+    sidecar.push(".sha256");
+    let sidecar = std::path::absolute(Path::new(&sidecar)).map_err(|error| error.to_string())?;
+    archive::safe_output(&sidecar)?;
+    let parent = sidecar
+        .parent()
+        .ok_or("sidecar must have a parent directory")?;
+    let mut temporary =
+        tempfile::NamedTempFile::new_in(parent).map_err(|error| error.to_string())?;
+    // GNU checksum format escapes backslashes in Unix filenames.
+    if name.contains('\\') {
+        writeln!(temporary, "\\{hash}  {}", name.replace('\\', "\\\\"))
+            .map_err(|error| error.to_string())?;
+    } else {
+        writeln!(temporary, "{hash}  {name}").map_err(|error| error.to_string())?;
+    }
+    temporary
+        .as_file()
+        .sync_all()
+        .map_err(|error| error.to_string())?;
+    temporary
+        .persist(sidecar)
+        .map_err(|error| error.to_string())?;
+    Ok(())
+}
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // Tests use temporary package outputs.
+mod tests {
+    #[test]
+    fn package_verifies_leeme_version_matches_workspace() {
+        let root = tempfile::tempdir().unwrap();
+        let leeme = root.path().join("LEEME.md");
+        std::fs::write(&leeme, "# codex-wf 9.9.9\n").unwrap();
+        assert!(super::verify_leeme(&leeme).is_err());
+        std::fs::write(
+            &leeme,
+            concat!("# codex-wf ", env!("CARGO_PKG_VERSION"), "\n"),
+        )
+        .unwrap();
+        super::verify_leeme(&leeme).unwrap();
+    }
+
+    #[test]
+    fn package_sidecar_uses_actual_output_filename_and_handles_extensionless_path() {
+        let root = tempfile::tempdir().unwrap();
+        for filename in ["custom.zip", "custom"] {
+            let output = root.path().join(filename);
+            super::write_sidecar(&output, "hash").unwrap();
+            let contents =
+                std::fs::read_to_string(root.path().join(format!("{filename}.sha256"))).unwrap();
+            assert_eq!(contents, format!("hash  {filename}\n"));
+        }
+    }
 }
