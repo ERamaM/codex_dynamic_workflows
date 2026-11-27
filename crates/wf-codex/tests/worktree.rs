@@ -8,6 +8,8 @@ fn repo() -> tempfile::TempDir {
         .tempdir()
         .unwrap();
     git(root.path(), &["init", "--initial-branch=main"]);
+    // Never run host-global hooks for commits in this temporary fixture.
+    git(root.path(), &["config", "core.hooksPath", ".git/hooks"]);
     git(root.path(), &["config", "user.name", "WF Test"]);
     git(root.path(), &["config", "user.email", "wf@example.invalid"]);
     std::fs::write(root.path().join("file.txt"), "initial").unwrap();
