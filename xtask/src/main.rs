@@ -205,7 +205,11 @@ mod tests {
 
     #[test]
     fn external_target_dir_is_not_flagged() {
-        let repo = Path::new("C:/Users/me/OneDrive/Desktop/repo");
-        assert!(!target_dir_is_synced(Some("C:/cache/target"), repo));
+        let (repo, target) = if cfg!(windows) {
+            ("C:/Users/me/OneDrive/Desktop/repo", "C:/cache/target")
+        } else {
+            ("/home/me/OneDrive/Desktop/repo", "/var/cache/target")
+        };
+        assert!(!target_dir_is_synced(Some(target), Path::new(repo)));
     }
 }
