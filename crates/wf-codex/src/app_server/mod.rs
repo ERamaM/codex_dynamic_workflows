@@ -3,6 +3,7 @@ mod client;
 mod events;
 mod native;
 mod session;
+mod trace;
 
 use client::{Client, Subscription};
 use serde_json::{Value, json};
@@ -43,7 +44,7 @@ impl AppServerBackend {
         approvals: Option<Arc<dyn ApprovalHandler>>,
     ) -> Result<Self, String> {
         let (native, io) = native::Processes::launch(&exec).await?;
-        let client =
+        let mut client =
             match Client::connect_with_approvals(io, CancellationToken::new(), approvals).await {
                 Ok(client) => client,
                 Err(error) => {
@@ -54,6 +55,7 @@ impl AppServerBackend {
                     ));
                 }
             };
+        client.traces = Some(exec.run_dir.join("agents"));
         Ok(Self {
             client,
             native,
@@ -168,6 +170,8 @@ async fn run_agent(
     let input = AgentTurn {
         prompt: spec.prompt,
         schema: spec.schema,
+        model: None,
+        effort: None,
         agent_id: spec.agent_id,
     };
     let result = run_turn(
@@ -188,6 +192,7 @@ struct OpenThread {
     model: Option<String>,
     effort: Option<String>,
     requested_effort: Option<String>,
+    requested_model: Option<String>,
 }
 impl OpenThread {
     fn started(&self) -> AgentEvent {
@@ -259,6 +264,7 @@ async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<Op
         model: opened["model"].as_str().map(str::to_owned),
         effort: opened["reasoningEffort"].as_str().map(str::to_owned),
         requested_effort: spec.effort.clone(),
+        requested_model: spec.model.clone(),
     })
 }
 
@@ -282,6 +288,10 @@ async fn run_turn(
     if cancel.is_cancelled() {
         return Ok(AgentOutcome::Stopped);
     }
+    let trace = match (client.traces.as_deref(), input.agent_id.as_deref()) {
+        (Some(directory), Some(agent)) => Some(trace::Trace::open(directory, agent).await?),
+        _ => None,
+    };
     let subscription = client.subscribe(&thread.id)?;
     let response = client
         .call(
@@ -290,7 +300,8 @@ async fn run_turn(
                 "threadId":thread.id,
                 "input":[{"type":"text","text":input.prompt,"text_elements":[]}],
                 "outputSchema":input.schema,
-                "effort":thread.requested_effort,
+                "model":input.model,
+                "effort":input.effort,
             }),
         )
         .await?;
@@ -305,7 +316,7 @@ async fn run_turn(
         events,
         cancel,
     }
-    .observe(subscription, baseline)
+    .observe(subscription, baseline, trace)
     .await
 }
 
@@ -321,10 +332,11 @@ impl Turn<'_> {
         &self,
         mut subscription: Subscription,
         baseline: &mut TokenUsage,
+        mut trace: Option<trace::Trace>,
     ) -> Result<AgentOutcome, String> {
         let mut observed = Observation::default();
         let result = self
-            .receive(&mut subscription, &mut observed, *baseline)
+            .receive(&mut subscription, &mut observed, *baseline, &mut trace)
             .await;
         observed.deltas.flush(self.events).await;
         if let Some(total) = observed.usage {
@@ -336,6 +348,9 @@ impl Turn<'_> {
                 message: "Codex completed without token usage; budget cannot be measured for this agent".into(),
             }).await;
         }
+        if let Some(trace) = trace {
+            trace.finish().await?;
+        }
         result
     }
 
@@ -344,6 +359,7 @@ impl Turn<'_> {
         subscription: &mut Subscription,
         observed: &mut Observation,
         baseline: TokenUsage,
+        trace: &mut Option<trace::Trace>,
     ) -> Result<AgentOutcome, String> {
         let mut grace = None;
         loop {
@@ -372,6 +388,11 @@ impl Turn<'_> {
             let params = &frame["params"];
             let turn = &params["turn"];
             let id = params["turnId"].as_str().or_else(|| turn["id"].as_str());
+            if id == Some(self.id)
+                && let Some(trace) = trace
+            {
+                trace.write(&frame).await?;
+            }
             if frame.get("id").is_some() {
                 if id == Some(self.id) {
                     approvals::review(self.client, &frame, self.agent, self.events, self.cancel)

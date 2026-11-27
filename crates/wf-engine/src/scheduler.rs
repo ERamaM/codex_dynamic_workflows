@@ -56,8 +56,9 @@ pub struct Scheduler {
     repo: tokio::sync::Mutex<crate::repo::RepoReads>,
     repo_provider: Option<Arc<dyn crate::RepoProvider>>,
     repository_state: Option<String>,
+    rerun_override: Option<(AgentKey, wf_core::ModelDefaults)>,
     worktrees: Mutex<BTreeMap<std::path::PathBuf, wf_core::WorktreeInfo>>,
-    controls: Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
+    controls: Mutex<BTreeMap<String, AgentControl>>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -70,6 +71,11 @@ enum Attempt {
     Outcome(AgentOutcome),
     Restart,
 }
+struct AgentControl {
+    directive: watch::Sender<AgentDirective>,
+    next_overrides: Option<wf_core::ModelDefaults>,
+}
+
 struct AgentExecution {
     scope: CancellationToken,
     deadline: Option<tokio::time::Instant>,
@@ -127,6 +133,8 @@ impl Dispatch<'_> {
                         wf_core::AgentTurn {
                             prompt: spec.prompt,
                             schema: spec.schema,
+                            model: spec.model,
+                            effort: spec.effort,
                             agent_id: spec.agent_id,
                         },
                         events,
@@ -201,7 +209,7 @@ enum Reservation {
 }
 struct ControlLease<'a> {
     id: &'a str,
-    controls: &'a Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
+    controls: &'a Mutex<BTreeMap<String, AgentControl>>,
 }
 impl Drop for ControlLease<'_> {
     fn drop(&mut self) {
@@ -430,6 +438,7 @@ impl Scheduler {
             repo: tokio::sync::Mutex::default(),
             repo_provider: None,
             repository_state: None,
+            rerun_override: None,
             worktrees: Mutex::new(BTreeMap::new()),
             controls: Mutex::new(BTreeMap::new()),
         })
@@ -457,6 +466,23 @@ impl Scheduler {
         Ok(self)
     }
 
+    /// # Errors
+    /// Rejects an unknown prior agent or invalid model overrides.
+    pub fn with_rerun_override(
+        mut self,
+        agent_id: &str,
+        overrides: wf_core::ModelDefaults,
+    ) -> Result<Self, String> {
+        overrides.validate()?;
+        let policy = self.reuse.get_mut().map_err(|_| "reuse lock poisoned")?;
+        let key = policy
+            .as_ref()
+            .and_then(|policy| policy.start_key(agent_id))
+            .ok_or_else(|| format!("resume agent not found: {agent_id}"))?;
+        self.rerun_override = Some((key.clone(), overrides));
+        Ok(self)
+    }
+
     pub fn pause(&self) {
         self.set_paused(true);
     }
@@ -479,24 +505,55 @@ impl Scheduler {
     /// # Errors
     /// Reports an inactive agent or unavailable scheduler state.
     pub fn stop_agent(&self, id: &str) -> Result<(), String> {
-        self.direct_agent(id, AgentDirective::Stop)
+        self.direct_agent(id, AgentDirective::Stop, None)
     }
+
     /// # Errors
     /// Reports an inactive agent or unavailable scheduler state.
     pub fn restart_agent(&self, id: &str) -> Result<(), String> {
-        self.direct_agent(id, AgentDirective::Restart)
+        self.restart_agent_with(id, wf_core::ModelDefaults::default())
     }
-    fn direct_agent(&self, id: &str, directive: AgentDirective) -> Result<(), String> {
-        let controls = self
+
+    /// # Errors
+    /// Reports an inactive agent, invalid overrides or unavailable scheduler state.
+    pub fn restart_agent_with(
+        &self,
+        id: &str,
+        overrides: wf_core::ModelDefaults,
+    ) -> Result<(), String> {
+        overrides.validate()?;
+        let overrides = (!overrides.is_empty()).then_some(overrides);
+        self.direct_agent(id, AgentDirective::Restart, overrides)
+    }
+
+    fn direct_agent(
+        &self,
+        id: &str,
+        directive: AgentDirective,
+        overrides: Option<wf_core::ModelDefaults>,
+    ) -> Result<(), String> {
+        let mut controls = self
             .controls
             .lock()
             .map_err(|_| "agent control lock poisoned")?;
-        let sender = controls
-            .get(id)
+        let control = controls
+            .get_mut(id)
             .ok_or_else(|| format!("agent is not active: {id}"))?;
-        sender.send_replace(directive);
+        control.next_overrides = overrides;
+        control.directive.send_replace(directive);
         Ok(())
     }
+
+    fn take_overrides(&self, id: &str) -> Result<Option<wf_core::ModelDefaults>, String> {
+        let mut controls = self
+            .controls
+            .lock()
+            .map_err(|_| "agent control lock poisoned")?;
+        Ok(controls
+            .get_mut(id)
+            .and_then(|control| control.next_overrides.take()))
+    }
+
     pub fn stop(&self) {
         self.cancel.cancel();
     }
@@ -750,7 +807,13 @@ impl Scheduler {
         self.controls
             .lock()
             .map_err(|_| "agent control lock poisoned")?
-            .insert(id.into(), control);
+            .insert(
+                id.into(),
+                AgentControl {
+                    directive: control,
+                    next_overrides: None,
+                },
+            );
         Ok((
             ControlLease {
                 id,
@@ -780,6 +843,14 @@ impl Scheduler {
             };
             if let Some(outcome) = self.exhausted_attempt()? {
                 break outcome;
+            }
+            if let Some(overrides) = self.take_overrides(id)? {
+                overrides.apply(&mut spec);
+                self.persist_event(RunEvent::AgentUpdate {
+                    id: id.into(),
+                    event: AgentEvent::Configured { overrides },
+                })
+                .await?;
             }
             if let Some(reason) = retry_reason.take() {
                 attempt += 1;
@@ -1107,6 +1178,11 @@ impl Scheduler {
             }
             Reservation::Started { id, key } => (id, key),
         };
+        if let Some((target, overrides)) = &self.rerun_override
+            && *target == key
+        {
+            overrides.apply(&mut spec);
+        }
         spec.agent_id = Some(id.clone());
         self.persist_event(RunEvent::AgentStarted {
             id: id.clone(),

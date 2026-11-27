@@ -148,7 +148,9 @@ fn x_on_agent_row_stops_agent_without_confirmation() {
     assert_eq!(
         press(&mut app, 'r'),
         Some(ControlCommand::RestartAgent {
-            id: "agent-1".into()
+            id: "agent-1".into(),
+            model_override: None,
+            effort_override: None,
         })
     );
 }
@@ -246,7 +248,9 @@ fn r_restarts_selected_active_agent() {
     assert_eq!(
         press(&mut app, 'r'),
         Some(ControlCommand::RestartAgent {
-            id: "agent-1".into()
+            id: "agent-1".into(),
+            model_override: None,
+            effort_override: None,
         })
     );
     app.handle_key(key(KeyCode::Down));

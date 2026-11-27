@@ -166,8 +166,18 @@ fn handle_command(
                 scheduler.stop_agent(&id)?;
                 false
             }
-            ControlCommand::RestartAgent { id } => {
-                scheduler.restart_agent(&id)?;
+            ControlCommand::RestartAgent {
+                id,
+                model_override,
+                effort_override,
+            } => {
+                scheduler.restart_agent_with(
+                    &id,
+                    wf_core::ModelDefaults {
+                        model: model_override,
+                        effort: effort_override,
+                    },
+                )?;
                 false
             }
             ControlCommand::Status => false,

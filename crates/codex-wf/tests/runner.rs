@@ -391,6 +391,8 @@ async fn pause_continue_stop_and_restart_work_over_control_channel() {
                 &dir,
                 &ControlCommand::RestartAgent {
                     id: "agent-1".into(),
+                    model_override: None,
+                    effort_override: None,
                 },
             )
             .await
@@ -552,6 +554,8 @@ async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
                 &dir,
                 &ControlCommand::RestartAgent {
                     id: "agent-1".into(),
+                    model_override: Some("override-fixture".into()),
+                    effort_override: Some("low".into()),
                 },
             )
             .await
@@ -562,7 +566,10 @@ async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-            assert_eq!(backend.requests().unwrap().len(), 2);
+            let requests = backend.requests().unwrap();
+            assert_eq!(requests.len(), 2);
+            assert_eq!(requests[1].model.as_deref(), Some("override-fixture"));
+            assert_eq!(requests[1].effort.as_deref(), Some("low"));
             control::send(
                 &dir,
                 &ControlCommand::StopAgent {
@@ -718,15 +725,24 @@ async fn resume_with_rerun_and_from_phase_recomputes_only_selected_scope() {
         from_phase: phase.map(str::to_owned),
         ..Default::default()
     };
-    let prepared = codex_wf::mcp::inspect_workflow(root.path(), request("agent-3", None)).unwrap();
+    let mut selected = request("agent-3", None);
+    selected.rerun_override = wf_core::ModelDefaults {
+        model: Some("fixture-model".into()),
+        effort: Some("low".into()),
+    };
+    let prepared = codex_wf::mcp::inspect_workflow(root.path(), selected).unwrap();
     assert!(prepared.preview.contains("at most 2 cached agents"));
+    assert!(prepared.preview.contains("fixture-model"));
     prepared.launch(|_| Ok(1)).unwrap();
     let second = Arc::new(FakeBackend::new(vec![plan("C")]));
     assert_eq!(
         execute(dir.clone(), second.clone()).await.unwrap().result,
         serde_json::json!(["a", "b", "C"])
     );
-    assert_eq!(second.requests().unwrap().len(), 1);
+    let dispatched = second.requests().unwrap();
+    assert_eq!(dispatched.len(), 1);
+    assert_eq!(dispatched[0].model.as_deref(), Some("fixture-model"));
+    assert_eq!(dispatched[0].effort.as_deref(), Some("low"));
     let entries = wf_store::read_journal(dir.journal_path()).unwrap();
     let last = entries
         .iter()

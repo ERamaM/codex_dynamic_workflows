@@ -30,6 +30,7 @@ pub(super) struct Client {
     stop: CancellationToken,
     driver: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     pub(super) approvals: Option<Arc<dyn ApprovalHandler>>,
+    pub(super) traces: Option<std::path::PathBuf>,
 }
 
 struct Remove<K: std::hash::Hash + Eq, V> {
@@ -79,6 +80,7 @@ impl Client {
             stop,
             driver: Arc::default(),
             approvals,
+            traces: None,
         };
         let task = tokio::spawn(drive(
             socket,

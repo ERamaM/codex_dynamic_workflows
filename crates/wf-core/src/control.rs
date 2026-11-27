@@ -11,6 +11,10 @@ pub enum ControlCommand {
     },
     RestartAgent {
         id: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        model_override: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effort_override: Option<String>,
     },
     Status,
     RespondApproval {

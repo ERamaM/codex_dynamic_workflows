@@ -3,7 +3,8 @@ source: crates/wf-tui/tests/views.rs
 expression: "draw(data, &view, width, 20, false)"
 ---
 ✗ interrupted · no live runner · audit-endpoints
-7290 known tokens + ? · time ? · ! 1 warning
+time ? · 1/? slots · 2/4 done · ! 1 warning
+7200 fresh · 0 cached · 90 out + ?
 ┌auth.ts───────────────────────────────────────────────────┐
 │✓ completed auth.ts · default · 0 tools · tokens 1230     │
 │Attempt 1                                                 │
@@ -16,9 +17,8 @@ expression: "draw(data, &view, width, 20, false)"
 │0                                                         │
 │Activity (latest 0 of 0; 0 dropped)                       │
 │No activity recorded                                      │
-│Full trace: agents/agent-1.jsonl                          │
-│Tools (0)                                                 │
-│Result                                                    │
+│Full trace [t]: agents/agent-1.jsonl                      │
 └──────────────────────────────────────────────────────────┘
-j/k scroll  Enter expand  Esc back  f filter
+j/k scroll  Enter expand  t trace  / search  c copy
 p pause  x stop  r restart  s save  q close panel
+l logs  o result  R model/effort  c copy

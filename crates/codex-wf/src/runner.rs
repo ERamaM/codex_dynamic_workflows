@@ -42,6 +42,8 @@ pub struct RunConfig {
     pub(crate) invalidate_repo: bool,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub(crate) rerun_agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "wf_core::ModelDefaults::is_empty")]
+    pub(crate) rerun_override: wf_core::ModelDefaults,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub(crate) from_phase: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
@@ -92,6 +94,7 @@ impl RunConfig {
             source_origin: None,
             invalidate_repo: false,
             rerun_agents: vec![],
+            rerun_override: wf_core::ModelDefaults::default(),
             from_phase: None,
             invalidate_on_git_change: false,
             typescript: false,
@@ -305,6 +308,12 @@ async fn prepare_scheduler(
     }
     if !entries.is_empty() {
         scheduler = scheduler.with_reuse(reuse_policy(dir, entries, config)?)?;
+    }
+    if !config.rerun_override.is_empty() {
+        let [target] = config.rerun_agents.as_slice() else {
+            return Err("model or effort override requires exactly one selected agent".into());
+        };
+        scheduler = scheduler.with_rerun_override(target, config.rerun_override.clone())?;
     }
     if config.invalidate_repo {
         scheduler = scheduler.with_invalidated_repo();

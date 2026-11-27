@@ -3,7 +3,8 @@ source: crates/wf-tui/tests/views.rs
 expression: "draw(data, &view, width, 20, false)"
 ---
 ✗ interrupted · no live runner · audit-endpoints
-7290 known tokens + ? · time ? · ! 1 warning
+time ? · 1/? slots · 2/4 done · ! 1 warning
+7200 fresh · 0 cached · 90 out + ?
 ┌Review · all──────────────────────────────────────────────────────────────────────────────────────────────────────────┐
 │› ● running users.ts · default · 1 tool · tokens 2430                                                                 │
 │  ✓ read users.ts                                                                                                     │
@@ -17,8 +18,7 @@ expression: "draw(data, &view, width, 20, false)"
 │                                                                                                                      │
 │                                                                                                                      │
 │                                                                                                                      │
-│                                                                                                                      │
-│                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ↑↓ move  Enter/→ open  Esc/← back  f filter
 p pause  x stop  r restart  s save  q close panel
+l logs  o result  R model/effort  c copy

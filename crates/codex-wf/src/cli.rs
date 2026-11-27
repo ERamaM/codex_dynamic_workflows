@@ -143,6 +143,12 @@ pub struct ResumeOptions {
     /// Re-run these agents and the dependent suffix of the journal.
     #[arg(long = "rerun", value_delimiter = ',')]
     rerun_agents: Vec<String>,
+    /// Model override for the selected --rerun agent.
+    #[arg(long = "model")]
+    model_override: Option<String>,
+    /// Reasoning effort override for the selected --rerun agent.
+    #[arg(long = "effort")]
+    effort_override: Option<String>,
     /// Re-run this phase and later work.
     #[arg(long)]
     from_phase: Option<String>,
@@ -339,6 +345,10 @@ fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), Str
         force: options.force,
         invalidate_repo: options.invalidate_repo,
         rerun_agents: options.rerun_agents.clone(),
+        rerun_override: wf_core::ModelDefaults {
+            model: options.model_override.clone(),
+            effort: options.effort_override.clone(),
+        },
         from_phase: options.from_phase.clone(),
         budget_mode: options.budget_mode.map(Into::into),
         invalidate_on_git_change: options.invalidate_on_git_change,

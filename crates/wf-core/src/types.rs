@@ -51,6 +51,7 @@ impl From<ScriptAgentOptions> for AgentSpec {
             timeout_ms: options.timeout_ms,
             agent_type: options.agent_type,
             agent_id: None,
+            workflow_child: None,
             resolved_type: None,
         }
     }
@@ -61,6 +62,8 @@ pub struct AgentSpec {
     /// Internal trace identity; scripts cannot choose filesystem names.
     #[serde(skip)]
     pub agent_id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub workflow_child: Option<String>,
     pub prompt: String,
     pub label: Option<String>,
     pub phase: Option<String>,
@@ -87,6 +90,7 @@ impl AgentSpec {
     pub fn new(prompt: impl Into<String>) -> Self {
         Self {
             agent_id: None,
+            workflow_child: None,
             prompt: prompt.into(),
             label: None,
             phase: None,
@@ -146,6 +150,41 @@ pub struct ToolDetail {
 pub struct ModelDefaults {
     pub model: Option<String>,
     pub effort: Option<String>,
+}
+
+impl ModelDefaults {
+    #[must_use]
+    pub const fn is_empty(&self) -> bool {
+        self.model.is_none() && self.effort.is_none()
+    }
+
+    /// # Errors
+    /// Rejects invalid model or effort overrides.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.model.as_ref().is_some_and(|model| {
+            model.trim().is_empty() || model.len() > 128 || model.chars().any(char::is_control)
+        }) {
+            return Err("model must be nonempty and contain at most 128 bytes".into());
+        }
+        if self.effort.as_deref().is_some_and(|effort| {
+            !matches!(
+                effort,
+                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+            )
+        }) {
+            return Err("invalid reasoning effort".into());
+        }
+        Ok(())
+    }
+
+    pub fn apply(&self, spec: &mut AgentSpec) {
+        if self.model.is_some() {
+            spec.model.clone_from(&self.model);
+        }
+        if self.effort.is_some() {
+            spec.effort.clone_from(&self.effort);
+        }
+    }
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -237,6 +276,9 @@ pub enum AgentEvent {
         message: String,
     },
     Heartbeat,
+    Configured {
+        overrides: ModelDefaults,
+    },
     ApprovalWait {
         pending: bool,
     },

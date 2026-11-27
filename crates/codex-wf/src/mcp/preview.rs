@@ -29,6 +29,9 @@ pub struct RunWorkflowRequest {
     pub invalidate_repo: bool,
     #[serde(default)]
     pub rerun_agents: Vec<String>,
+    #[serde(skip)]
+    #[schemars(skip)]
+    pub rerun_override: wf_core::ModelDefaults,
     pub from_phase: Option<String>,
     #[serde(default)]
     pub invalidate_on_git_change: bool,
@@ -216,6 +219,7 @@ fn apply_resume_options(
 ) {
     config.invalidate_repo = request.invalidate_repo;
     config.rerun_agents = std::mem::take(&mut request.rerun_agents);
+    config.rerun_override = std::mem::take(&mut request.rerun_override);
     config.from_phase = request.from_phase.take();
     config.invalidate_on_git_change = request.invalidate_on_git_change
         || previous.is_some_and(|config| config.invalidate_on_git_change);
@@ -226,6 +230,10 @@ fn resolve_resume(
     request: &RunWorkflowRequest,
     owner: Option<&WorkflowOwner>,
 ) -> Result<Option<wf_store::RunDir>, String> {
+    request.rerun_override.validate()?;
+    if !request.rerun_override.is_empty() && request.rerun_agents.len() != 1 {
+        return Err("model or effort override requires exactly one --rerun agent ID".into());
+    }
     let Some(id) = request.resume_from.as_deref() else {
         return if request.invalidate_repo
             || !request.rerun_agents.is_empty()
@@ -339,6 +347,15 @@ fn append_resume_preview(
         reuse.cached_count()
     )
     .map_err(|e| e.to_string())?;
+    if !config.rerun_override.is_empty() {
+        writeln!(
+            preview,
+            "Agent override: model {} · effort {}",
+            config.rerun_override.model.as_deref().unwrap_or("inherit"),
+            config.rerun_override.effort.as_deref().unwrap_or("inherit"),
+        )
+        .map_err(|error| error.to_string())?;
+    }
     if let Some(warning) = commands::resume_warning(original)? {
         writeln!(preview, "WARNING: {warning}").map_err(|e| e.to_string())?;
     }

@@ -1,0 +1,24 @@
+---
+source: crates/wf-tui/tests/views.rs
+expression: "draw(&approval, &View::Progress, width, 20, false)"
+---
+● running · audit-endpoints · ! 1 approval
+time ? · 1/? slots · 2/4 done · ! 1 warning
+7200 fresh · 0 cached · 90 out + ?
+┌Approval · agent-2 · command──────────────────────────────┐
+│a approve once · A approve for agent · d deny             │
+│git status --short                                        │
+│Directory: /workspace                                     │
+│                                                          │
+│                                                          │
+└──────────────────────────────────────────────────────────┘
+┌Phases────────────────────────────────────────────────────┐
+│› ✓ Scan 1/1 · ✓ 1  ● 0  ✗ 0                              │
+│    ✓ completed auth.ts · default · 0 tools · tokens 1230 │
+│  ● Review 0/3 · ✓ 0  ● 2  ✗ 1                            │
+│    ● running users.ts · default · 1 tool · tokens 2430   │
+│    ✓ read users.ts                                       │
+└──────────────────────────────────────────────────────────┘
+↑↓ move  Enter/→ open  Esc/← back  f filter
+p pause  x stop  r restart  s save  q close panel
+l logs  o result  R model/effort  c copy

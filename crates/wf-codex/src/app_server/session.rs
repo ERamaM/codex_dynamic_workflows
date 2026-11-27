@@ -45,7 +45,18 @@ impl AgentSession for Session {
             if state.closed {
                 return failure("app-server session is closed".into());
             }
-            let _ = events.send(self.thread.started()).await;
+            let start = if turn.model == self.thread.requested_model
+                && turn.effort == self.thread.requested_effort
+            {
+                self.thread.started()
+            } else {
+                AgentEvent::Started {
+                    session_id: Some(self.thread.id.clone()),
+                    effective_model: None,
+                    effective_effort: None,
+                }
+            };
+            let _ = events.send(start).await;
             run_turn(
                 &self.client,
                 &self.thread,

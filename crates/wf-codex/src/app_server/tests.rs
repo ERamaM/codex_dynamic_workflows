@@ -293,6 +293,8 @@ async fn app_server_session_charges_only_the_increment_for_each_turn() {
                 wf_core::AgentTurn {
                     prompt: prompt.into(),
                     schema: None,
+                    model: None,
+                    effort: None,
                     agent_id: None,
                 },
                 tx,
@@ -395,10 +397,12 @@ async fn no_approval_path_ever_enables_danger_full_access() {
         reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
     });
     let handler = Arc::new(Approve::default());
-    let client =
+    let mut client =
         Client::connect_with_approvals(transport, CancellationToken::new(), Some(handler.clone()))
             .await
             .unwrap();
+    let trace_dir = tempfile::tempdir().unwrap();
+    client.traces = Some(trace_dir.path().into());
     let mut spec = AgentSpec::new("git status");
     spec.agent_id = Some("agent-14".into());
     let (tx, mut rx) = mpsc::channel(32);
@@ -408,6 +412,9 @@ async fn no_approval_path_ever_enables_danger_full_access() {
     ));
     client.shutdown().await;
     fixture.await.unwrap();
+    let trace = std::fs::read_to_string(trace_dir.path().join("agent-14.jsonl")).unwrap();
+    assert!(trace.contains("turn/completed") && trace.contains("requestApproval"));
+    assert!(!trace.contains("other-turn"));
     let mut waits = vec![];
     while let Some(event) = rx.recv().await {
         if let AgentEvent::ApprovalWait { pending } = event {

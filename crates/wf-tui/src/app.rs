@@ -1,7 +1,10 @@
+#[path = "advanced.rs"]
+mod advanced;
 use crate::{
     AgentFilter, AgentModel, AgentState, Dialog, ProgressRow, RenderState, RunModel, View,
     input::{self, Action},
 };
+pub use advanced::RetryRequest;
 use crossterm::event::KeyEvent;
 use wf_core::ControlCommand;
 
@@ -25,6 +28,7 @@ pub struct App {
     scroll_limit: Option<usize>,
     save_target: Option<String>,
     save_request: Option<(String, wf_store::Scope)>,
+    advanced: advanced::State,
 }
 #[derive(Debug, Clone)]
 struct ProgressCursor {
@@ -60,6 +64,7 @@ impl App {
             scroll_limit: None,
             save_target: None,
             save_request: None,
+            advanced: advanced::State::default(),
         };
         app.remember_progress_selection();
         app
@@ -142,13 +147,13 @@ impl App {
     }
     fn selected_agent(&self) -> Option<&AgentModel> {
         let id = match &self.view {
-            View::Detail { agent } => Some(agent.clone()),
+            View::Detail { agent } | View::Trace { agent } => Some(agent.clone()),
             View::Agents { .. } => self.visible_agent_ids().get(self.selected).cloned(),
             View::Progress => match self.progress_rows().get(self.selected) {
                 Some(ProgressRow::Agent(id)) => Some(id.clone()),
                 _ => None,
             },
-            View::Runs => None,
+            View::Runs | View::Logs | View::Result | View::Approval { .. } => None,
         }?;
         self.model()?.agents.get(&id)
     }
@@ -165,7 +170,11 @@ impl App {
             View::Runs => self.run_indices().len(),
             View::Progress => self.progress_rows().len(),
             View::Agents { .. } => self.visible_agent_ids().len(),
-            View::Detail { .. } => {
+            View::Detail { .. }
+            | View::Trace { .. }
+            | View::Logs
+            | View::Result
+            | View::Approval { .. } => {
                 self.scroll_by(down);
                 return;
             }
@@ -213,18 +222,20 @@ impl App {
             View::Runs => self.run_indices().len(),
             View::Progress => self.progress_rows().len(),
             View::Agents { .. } => self.visible_agent_ids().len(),
-            View::Detail { .. } => return,
+            View::Detail { .. }
+            | View::Trace { .. }
+            | View::Logs
+            | View::Result
+            | View::Approval { .. } => return,
         };
         self.selected = self.selected.min(count.saturating_sub(1));
     }
     pub fn set_viewport(&mut self, width: u16, height: u16) {
         let at_bottom = self.scroll_limit.is_some_and(|limit| self.scroll >= limit);
-        self.scroll_limit = if matches!(self.view, View::Detail { .. }) {
-            self.selected_agent()
-                .map(|agent| crate::views::detail_scroll_limit(agent, self.expanded, width, height))
-        } else {
-            None
-        };
+        self.advanced.dimensions = (width, height);
+        self.scroll_limit = self
+            .text_rows()
+            .map(|rows| rows.len().saturating_sub(self.visible_lines()));
         if let Some(limit) = self.scroll_limit {
             self.scroll = if at_bottom {
                 limit
@@ -258,6 +269,10 @@ impl App {
                 Some(ProgressRow::Agent(agent)) => View::Detail {
                     agent: agent.clone(),
                 },
+                Some(ProgressRow::Child(child)) => {
+                    self.toggle_child(child.clone());
+                    return;
+                }
                 None => return,
             },
             View::Agents { .. } => {
@@ -266,19 +281,24 @@ impl App {
                 };
                 View::Detail { agent }
             }
-            View::Detail { .. } => {
+            View::Result | View::Detail { .. } => {
                 self.expanded = !self.expanded;
                 self.scroll = 0;
                 self.scroll_limit = None;
                 return;
             }
+            View::Trace { .. } | View::Logs | View::Approval { .. } => return,
         };
+        self.open(next);
+    }
+    fn open(&mut self, next: View) {
         self.history.push((
             self.view.clone(),
             self.selected,
             self.progress_cursor.clone(),
         ));
         self.view = next;
+        self.advanced.clear_view();
         self.selected = 0;
         self.scroll = 0;
         self.expanded = false;
@@ -286,6 +306,7 @@ impl App {
         self.remember_progress_selection();
     }
     fn back(&mut self) {
+        self.advanced.clear_view();
         if let Some((view, selected, cursor)) = self.history.pop() {
             self.view = view;
             self.selected = selected;
@@ -324,26 +345,18 @@ impl App {
         }
         None
     }
-    fn restart(&mut self) -> Option<ControlCommand> {
-        if !self.writable() {
-            return None;
-        }
-        if let Some(agent) = self.selected_agent()
-            && agent.state == AgentState::Running
-        {
-            return Some(ControlCommand::RestartAgent {
-                id: agent.id.clone(),
-            });
-        }
-        self.notice = Some("Select an active agent to restart it.".into());
-        None
-    }
     /// Translate input without terminal, filesystem, process or network access.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
+        self.command_target = None;
+        if let advanced::KeyResult::Handled(command) = self.extended_key(key) {
+            if command.is_some() {
+                self.command_target = self.selected_run_id().map(str::to_owned);
+            }
+            return command;
+        }
         let action = input::action(key)?;
         self.reconcile_selection();
         self.notice = None;
-        self.command_target = None;
         if action == Action::Quit {
             self.quit = true;
             self.dialog = Dialog::None;
@@ -435,7 +448,7 @@ impl App {
                 }
             }
             Action::Stop => return self.stop(),
-            Action::Restart => return self.restart(),
+            Action::Restart => return self.retry(false),
             Action::Save => {
                 self.save_target = self.selected_run_id().map(str::to_owned);
                 if self.save_target.is_some() {
@@ -458,6 +471,15 @@ impl App {
         state.dialog = self.dialog;
         state.confirm_target = self.confirm_target.as_deref();
         state.notice = self.notice.as_deref();
+        state.detail = Some(&self.advanced.detail);
+        state.input = self.advanced.prompt.as_deref();
+        state.search = (!self.advanced.search.folded.is_empty())
+            .then_some(self.advanced.search.folded.as_str());
+        state.trace = self.advanced.trace.as_ref();
+        state.now_ms = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+            .and_then(|duration| u64::try_from(duration.as_millis()).ok());
         state
     }
 }

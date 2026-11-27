@@ -34,12 +34,45 @@ fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
     } else {
         counts.total.to_string()
     };
+    let completed = counts
+        .finished
+        .saturating_sub(counts.failed + counts.stopped);
+    let tally = format!(
+        "{completed}/{total} · ✓ {completed}  ● {}  ✗ {}",
+        counts.running, counts.failed
+    );
     ListItem::new(Line::raw(format!(
-        "{symbol} {} {}/{total}",
-        theme::line(phase),
-        counts.finished
+        "{symbol} {} {tally}",
+        theme::line(phase)
     )))
 }
+fn child_item(model: &RunModel, id: &str) -> Option<ListItem<'static>> {
+    {
+        model
+            .children
+            .iter()
+            .find(|child| child.id == id)
+            .map(|child| {
+                let indent = "  ".repeat(child.depth.saturating_sub(1).min(3));
+                let open = if model.collapsed_children.contains(id) {
+                    "▸"
+                } else {
+                    "▾"
+                };
+                let status = match &child.status {
+                    Some(RunStatus::Completed) => "completed",
+                    Some(RunStatus::Failed { .. }) => "failed",
+                    Some(RunStatus::Stopped | RunStatus::Interrupted) => "stopped",
+                    None => "running",
+                };
+                ListItem::new(Line::raw(format!(
+                    "{indent}{open} {} · {status}",
+                    theme::line(&child.name)
+                )))
+            })
+    }
+}
+
 pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>, model: &RunModel) {
     let limits = model.distinct_limits();
     let mut messages: Vec<_> = model
@@ -75,11 +108,13 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
         .into_iter()
         .filter_map(|row| match row {
             ProgressRow::Phase(phase) => Some(phase_item(model, &phase)),
+            ProgressRow::Child(id) => child_item(model, &id),
             ProgressRow::Agent(id) => model.agents.get(&id).map(|agent| {
                 let mut lines = theme::agent_lines(
                     agent,
                     state.monochrome,
                     usize::from(layout[0].width.saturating_sub(6)),
+                    state.now_ms,
                 );
                 for line in &mut lines {
                     line.spans.insert(0, Span::raw("  "));

@@ -4,6 +4,7 @@ expression: "draw(data, &view, width, 20, false)"
 ---
 Runs (2)
 Selected: no live runner
+
 ┌Runs──────────────────────────────────────────────────────┐
 │› ✗ interrupted audit-endpoints                           │
 │    run-audit · 4 agents · 7290 known tokens              │
@@ -17,8 +18,7 @@ Selected: no live runner
 │                                                          │
 │                                                          │
 │                                                          │
-│                                                          │
-│                                                          │
 └──────────────────────────────────────────────────────────┘
 ↑↓ move  Enter/→ open  Esc/← back  f filter
 p pause  x stop  r restart  s save  q close panel
+l logs  o result  R model/effort  c copy

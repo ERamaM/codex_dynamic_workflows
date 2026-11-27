@@ -121,9 +121,29 @@ fn repair_tail(path: &Path, file: &mut File) -> Result<(), StoreError> {
 }
 
 fn write_event(path: &Path, file: &mut File, event: &RunEvent) -> Result<(), StoreError> {
-    let mut bytes = serde_json::to_vec(event).map_err(|error| StoreError::Corrupt {
-        line: 0,
-        message: error.to_string(),
+    #[derive(serde::Serialize)]
+    struct Record<'a> {
+        #[serde(flatten)]
+        event: &'a RunEvent,
+        #[serde(skip_serializing_if = "Option::is_none")]
+        observed_ms: Option<u64>,
+    }
+    let observed_ms = matches!(
+        event,
+        RunEvent::AgentStarted { .. } | RunEvent::AgentFinished { .. } | RunEvent::Retry { .. }
+    )
+    .then(|| {
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .ok()
+    })
+    .flatten()
+    .and_then(|duration| u64::try_from(duration.as_millis()).ok());
+    let mut bytes = serde_json::to_vec(&Record { event, observed_ms }).map_err(|error| {
+        StoreError::Corrupt {
+            line: 0,
+            message: error.to_string(),
+        }
     })?;
     bytes.push(b'\n');
     file.write_all(&bytes)

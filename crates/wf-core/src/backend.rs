@@ -86,6 +86,8 @@ pub struct BackendCapabilities {
 #[derive(Debug, Clone)]
 pub struct AgentTurn {
     pub prompt: String,
+    pub model: Option<String>,
+    pub effort: Option<String>,
     pub schema: Option<serde_json::Value>,
     pub agent_id: Option<String>,
 }

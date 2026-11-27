@@ -6,6 +6,14 @@ use std::{
 use wf_core::RunEvent;
 use wf_store::StoreError;
 
+#[derive(Debug, serde::Deserialize)]
+pub struct ObservedEvent {
+    #[serde(flatten)]
+    pub event: RunEvent,
+    #[serde(default)]
+    pub observed_ms: Option<u64>,
+}
+
 #[derive(Debug)]
 pub struct EventReader {
     path: PathBuf,
@@ -27,6 +35,13 @@ impl EventReader {
     /// Reports complete corrupt lines, truncation and filesystem failures. An
     /// incomplete tail is reread from disk at the next poll.
     pub fn poll(&mut self) -> Result<Vec<RunEvent>, StoreError> {
+        self.poll_observed()
+            .map(|records| records.into_iter().map(|record| record.event).collect())
+    }
+
+    /// # Errors
+    /// Reports complete corrupt lines, truncation and filesystem failures.
+    pub fn poll_observed(&mut self) -> Result<Vec<ObservedEvent>, StoreError> {
         let path = self.path.clone();
         let io_error = |source| StoreError::Io {
             path: path.clone(),

@@ -104,6 +104,7 @@ pub(crate) fn reference(value: Value) -> Result<WorkflowRef, String> {
 }
 
 struct ChildHost {
+    id: String,
     parent: Arc<dyn EngineHost>,
     name: String,
     phase: Mutex<Option<String>>,
@@ -127,6 +128,7 @@ impl ChildHost {
             || format!("▸ {}", self.name),
             |phase| format!("▸ {} · {phase}", self.name),
         ));
+        spec.workflow_child = Some(self.id.clone());
         Ok(spec)
     }
 }
@@ -354,6 +356,7 @@ async fn run_child(
         })
         .await?;
     let host = Arc::new(ChildHost {
+        id: id.clone(),
         parent: parent.clone(),
         name: name.clone(),
         phase: Mutex::new(None),

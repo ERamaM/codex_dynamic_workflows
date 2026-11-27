@@ -276,6 +276,9 @@ impl ReusePolicy {
     pub(crate) fn next_agent_id(&self) -> usize {
         self.next_id
     }
+    pub(crate) fn start_key(&self, id: &str) -> Option<&AgentKey> {
+        self.starts.get(id).map(|started| &started.key)
+    }
     pub(crate) fn source_id(&self, key: &AgentKey) -> Option<String> {
         self.completed.get(key).map(|entry| entry.id.clone())
     }

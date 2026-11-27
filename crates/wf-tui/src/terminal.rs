@@ -103,8 +103,65 @@ impl Session {
         }
     }
     /// # Errors
+    /// Reports an unavailable clipboard sink or a payload too large to submit.
+    pub fn copy(&self, text: &str) -> io::Result<&'static str> {
+        if text.len() > 64 * 1024 {
+            return Err(io::Error::other(
+                "Selection exceeds the 64 KiB clipboard limit.",
+            ));
+        }
+        #[cfg(windows)]
+        if windows_clipboard(text).is_ok() {
+            return Ok("Copied to clipboard.");
+        }
+        execute!(
+            io::stdout(),
+            crossterm::clipboard::CopyToClipboard::to_clipboard_from(text),
+        )?;
+        Ok("Sent to the terminal clipboard.")
+    }
+
+    /// # Errors
     /// Reports failures restoring the screen, cursor or input mode.
     pub fn finish(self) -> io::Result<()> {
         restore_terminal()
+    }
+}
+
+#[cfg(windows)]
+fn windows_clipboard(text: &str) -> io::Result<()> {
+    use std::{
+        io::Write,
+        os::windows::process::CommandExt,
+        path::PathBuf,
+        process::{Command, Stdio},
+    };
+    let program = PathBuf::from(
+        std::env::var_os("SystemRoot").ok_or_else(|| io::Error::other("SystemRoot unavailable"))?,
+    )
+    .join("System32/clip.exe");
+    let mut child = Command::new(program)
+        .creation_flags(0x0800_0000)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()?;
+    let write = (|| {
+        let mut input = child
+            .stdin
+            .take()
+            .ok_or_else(|| io::Error::other("clipboard stdin unavailable"))?;
+        let bytes: Vec<u8> = std::iter::once(0xfeff)
+            .chain(text.encode_utf16())
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        input.write_all(&bytes)
+    })();
+    let status = child.wait()?;
+    write?;
+    if status.success() {
+        Ok(())
+    } else {
+        Err(io::Error::other("native clipboard process failed"))
     }
 }

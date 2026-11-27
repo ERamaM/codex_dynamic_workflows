@@ -1,11 +1,6 @@
 use super::RenderState;
 use crate::{AgentModel, RunModel, theme};
-use ratatui::{
-    Frame,
-    layout::Rect,
-    text::Line,
-    widgets::{Block, Borders, Paragraph},
-};
+use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 use wf_core::AgentOutcome;
 fn preview(text: &str, expanded: bool) -> String {
     let text = theme::safe(text);
@@ -58,18 +53,21 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
                 )
             },
         ))),
-        Line::raw(theme::line(&agent.spec.effort.as_ref().map_or_else(
-            || {
-                inherited(
-                    "Effort",
-                    agent.defaults.as_ref().and_then(|d| d.effort.as_deref()),
-                )
-            },
-            |effort| format!("Requested effort: {effort}"),
-        ))),
-        Line::raw(""),
-        Line::raw("Prompt"),
     ];
+    if agent.spec.model.is_none() {
+        lines.push(Line::raw(theme::line(
+            &agent.spec.effort.as_ref().map_or_else(
+                || {
+                    inherited(
+                        "Effort",
+                        agent.defaults.as_ref().and_then(|d| d.effort.as_deref()),
+                    )
+                },
+                |effort| format!("Requested effort: {effort}"),
+            ),
+        )));
+    }
+    lines.extend([Line::raw(""), Line::raw("Prompt")]);
     lines.extend(
         preview(&agent.spec.prompt, expanded)
             .lines()
@@ -130,12 +128,13 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
 fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
     let mut lines = vec![];
     let count = agent.tools.len();
-    lines.push(Line::raw(if count <= 10 {
+    let shown = if expanded { count } else { 10 };
+    lines.push(Line::raw(if count <= shown {
         format!("Tools ({count})")
     } else {
-        format!("Tools (latest 10 of {count})")
+        format!("Tools (latest {shown} of {count})")
     }));
-    for call in agent.tools.iter().rev().take(10).rev() {
+    for call in agent.tools.iter().rev().take(shown).rev() {
         lines.push(Line::raw(theme::tool_line(
             &call.name,
             call.status,
@@ -155,9 +154,10 @@ fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
 }
 fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
     let mut lines = vec![];
+    let shown = if expanded { 200 } else { 20 };
     lines.push(Line::raw(format!(
         "Activity (latest {} of {}; {} dropped)",
-        agent.activity.len().min(20),
+        agent.activity.len().min(shown),
         agent.activity.len(),
         agent.activity_dropped
     )));
@@ -168,15 +168,21 @@ fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
             "No activity recorded"
         }));
     }
-    for entry in agent.activity.iter().rev().take(20).rev() {
+    for entry in agent.activity.iter().rev().take(shown).rev() {
+        let mut label = theme::activity_text(entry);
+        if matches!(entry, wf_core::AgentEvent::ActivityDelta { .. })
+            && agent.state == crate::AgentState::Running
+        {
+            label.push_str("  · streaming…");
+        }
         lines.extend(
-            preview(&theme::activity_text(entry), expanded)
+            preview(&label, expanded)
                 .lines()
                 .map(|s| Line::raw(s.to_owned())),
         );
     }
     lines.push(Line::raw(theme::line(&format!(
-        "Full trace: agents/{}.jsonl",
+        "Full trace [t]: agents/{}.jsonl",
         agent.id
     ))));
     lines
@@ -185,6 +191,8 @@ fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> 
     let mut output = vec![];
     let options = textwrap::Options::new(usize::from(width.max(1)))
         .break_words(true)
+        .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit)
+        .word_separator(textwrap::WordSeparator::AsciiSpace)
         .word_splitter(textwrap::WordSplitter::NoHyphenation);
     for (index, line) in content(agent, expanded, monochrome).into_iter().enumerate() {
         let text = line.to_string();
@@ -210,15 +218,51 @@ fn inherited(label: &str, hint: Option<&str>) -> String {
         |hint| format!("{label}: default (configured: {hint}, unconfirmed)"),
     )
 }
-pub(super) fn max_scroll(agent: &AgentModel, expanded: bool, width: u16, height: u16) -> usize {
-    let footer = if height > 5 && width >= 60 { 2 } else { 1 };
-    let visible = usize::from(height.saturating_sub(2 + footer + 2));
-    if visible == 0 {
-        return 0;
+#[derive(Debug, Default)]
+pub(crate) struct DetailCache {
+    cached: std::cell::RefCell<Option<(DetailKey, std::sync::Arc<[Line<'static>]>)>>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DetailKey {
+    run: String,
+    agent: String,
+    revision: u64,
+    expanded: bool,
+    width: u16,
+}
+
+impl DetailCache {
+    pub(crate) fn lines(
+        &self,
+        run: &str,
+        agent: &AgentModel,
+        expanded: bool,
+        width: u16,
+    ) -> std::sync::Arc<[Line<'static>]> {
+        let mut cached = self.cached.borrow_mut();
+        if let Some((key, lines)) = cached.as_ref()
+            && key.run == run
+            && key.agent == agent.id
+            && key.revision == agent.revision
+            && key.expanded == expanded
+            && key.width == width
+        {
+            return lines.clone();
+        }
+        let lines: std::sync::Arc<[Line<'static>]> = wrapped(agent, expanded, true, width).into();
+        *cached = Some((
+            DetailKey {
+                run: run.into(),
+                agent: agent.id.clone(),
+                revision: agent.revision,
+                expanded,
+                width,
+            },
+            lines.clone(),
+        ));
+        lines
     }
-    wrapped(agent, expanded, true, width.saturating_sub(2))
-        .len()
-        .saturating_sub(visible)
 }
 pub(super) fn render(
     frame: &mut Frame<'_>,
@@ -234,18 +278,48 @@ pub(super) fn render(
         frame.render_widget(Paragraph::new("Agent unavailable"), area);
         return;
     };
-    let block = Block::default()
-        .borders(Borders::ALL)
-        .title(theme::line(agent.label()));
-    let inner = block.inner(area);
-    if inner.is_empty() {
-        frame.render_widget(block, area);
-        return;
+    let width = area.width.saturating_sub(2);
+    let lines = state.detail.map_or_else(
+        || wrapped(agent, state.expanded, true, width).into(),
+        |cache| cache.lines(&model.run_id, agent, state.expanded, width),
+    );
+    super::text_view(
+        frame,
+        area,
+        state,
+        theme::line(agent.label()),
+        &lines,
+        Some(theme::style(theme::agent_tag(agent).1, state.monochrome)),
+    );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use wf_core::{AgentKey, AgentSpec, RunEvent};
+
+    #[test]
+    fn detail_wrap_cache_avoids_recompute_on_unchanged_revision() {
+        let mut run = RunModel::default();
+        run.apply(&RunEvent::AgentStarted {
+            id: "a".into(),
+            key: AgentKey("a".into()),
+            spec: Box::new(AgentSpec::new("input")),
+            attempt: 1,
+            defaults: None,
+        });
+        let cache = DetailCache::default();
+        let initial = cache.lines("run", &run.agents["a"], false, 58);
+        let redraw = cache.lines("run", &run.agents["a"], false, 58);
+        assert!(std::sync::Arc::ptr_eq(&initial, &redraw));
+        run.apply(&RunEvent::AgentUpdate {
+            id: "a".into(),
+            event: wf_core::AgentEvent::Diagnostic {
+                message: "changed".into(),
+            },
+        });
+        let changed = cache.lines("run", &run.agents["a"], false, 58);
+        assert!(!std::sync::Arc::ptr_eq(&initial, &changed));
+        assert!(changed.iter().any(|row| row.to_string() == "changed"));
     }
-    let lines = wrapped(agent, state.expanded, state.monochrome, inner.width)
-        .into_iter()
-        .skip(state.scroll)
-        .take(usize::from(inner.height))
-        .collect::<Vec<_>>();
-    frame.render_widget(Paragraph::new(lines).block(block), area);
 }

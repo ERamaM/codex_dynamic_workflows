@@ -1,5 +1,5 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
-use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
+use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, TokenUsage, ToolStatus};
 
 const HISTORY_LIMIT: usize = 500;
 const TOOL_TAIL_LIMIT: usize = 50;
@@ -32,6 +32,9 @@ pub struct ToolCall {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AgentModel {
     pub id: String,
+    pub revision: u64,
+    pub started_ms: Option<u64>,
+    pub finished_ms: Option<u64>,
     pub spec: AgentSpec,
     pub phase: String,
     pub state: AgentState,
@@ -55,6 +58,9 @@ impl AgentModel {
     fn new(id: &str, phase: String) -> Self {
         Self {
             id: id.into(),
+            revision: 0,
+            started_ms: None,
+            finished_ms: None,
             spec: AgentSpec::default(),
             phase,
             state: AgentState::Running,
@@ -83,13 +89,58 @@ impl AgentModel {
     pub fn tokens(&self) -> u64 {
         self.usage.gross_total()
     }
+    pub(crate) fn live_usage(&self) -> TokenUsage {
+        let mut usage = self.usage;
+        usage.accumulate(self.pending_usage.unwrap_or_default());
+        usage
+    }
+
+    pub(crate) fn runtime_seconds(&self, now_ms: Option<u64>) -> Option<u64> {
+        Some(
+            self.finished_ms
+                .or(now_ms)?
+                .saturating_sub(self.started_ms?)
+                / 1000,
+        )
+    }
+
+    fn append_stream(&mut self, event: &AgentEvent) -> bool {
+        let AgentEvent::ActivityDelta {
+            kind,
+            item_id,
+            delta,
+        } = event
+        else {
+            return false;
+        };
+        for entry in self.activity.iter_mut().rev() {
+            if let AgentEvent::ActivityDelta {
+                kind: previous,
+                item_id: id,
+                delta: text,
+            } = entry
+                && id == item_id
+                && previous == kind
+            {
+                let available = 4096usize.saturating_sub(text.len());
+                text.push_str(&delta[..delta.floor_char_boundary(delta.len().min(available))]);
+                return true;
+            }
+        }
+        false
+    }
+
     fn observe(&mut self, event: &AgentEvent) {
-        if matches!(
-            event,
-            AgentEvent::Activity { .. }
-                | AgentEvent::ActivityDelta { .. }
-                | AgentEvent::ToolCall { .. }
-        ) {
+        self.revision = self.revision.saturating_add(1);
+        let appended = self.append_stream(event);
+        if !appended
+            && matches!(
+                event,
+                AgentEvent::Activity { .. }
+                    | AgentEvent::ActivityDelta { .. }
+                    | AgentEvent::ToolCall { .. }
+            )
+        {
             if self.activity.len() == 200 {
                 self.activity.pop_front();
                 self.activity_dropped = self.activity_dropped.saturating_add(1);
@@ -162,6 +213,7 @@ impl AgentModel {
                 self.confirmed_model.clone_from(effective_model);
                 self.confirmed_effort.clone_from(effective_effort);
             }
+            AgentEvent::Configured { overrides } => overrides.apply(&mut self.spec),
             AgentEvent::UsageUpdate { usage } => self.pending_usage = Some(*usage),
             AgentEvent::ApprovalWait { .. }
             | AgentEvent::Heartbeat
@@ -189,9 +241,40 @@ pub struct PhaseCounts {
     pub stopped: usize,
 }
 
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PendingApproval {
+    pub id: String,
+    pub agent: String,
+    pub kind: String,
+    pub summary: String,
+    pub expires_in_secs: u64,
+    pub allow_for_agent: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ChildModel {
+    pub id: String,
+    pub parent: Option<String>,
+    pub name: String,
+    pub depth: usize,
+    pub status: Option<RunStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LogEntry {
+    pub warning: bool,
+    pub message: String,
+}
+
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct RunModel {
     pub watcher: bool,
+    pub max_concurrent: Option<usize>,
+    pub approvals: BTreeMap<String, PendingApproval>,
+    pub children: Vec<ChildModel>,
+    pub collapsed_children: BTreeSet<String>,
+    pub transcript: VecDeque<LogEntry>,
+    pub transcript_dropped: usize,
     pub started: bool,
     pub run_id: String,
     pub name: String,
@@ -240,6 +323,10 @@ impl RunModel {
             .or_insert_with(|| AgentModel::new(id, phase))
     }
     pub fn apply(&mut self, event: &RunEvent) {
+        self.apply_observed(event, None);
+    }
+
+    pub fn apply_observed(&mut self, event: &RunEvent, observed_ms: Option<u64>) {
         match event {
             RunEvent::RunStarted {
                 run_id,
@@ -257,6 +344,9 @@ impl RunModel {
                 self.current_phase = None;
                 self.result = None;
                 self.paused = false;
+                self.approvals.clear();
+                self.children.clear();
+                self.collapsed_children.clear();
             }
             RunEvent::Phase { title } => {
                 self.ensure_phase(title);
@@ -278,6 +368,9 @@ impl RunModel {
                 self.ensure_phase(&phase);
                 let agent = self.agent_in_phase(id, phase.clone());
                 agent.spec = spec.as_ref().clone();
+                agent.revision = agent.revision.saturating_add(1);
+                agent.started_ms = observed_ms;
+                agent.finished_ms = None;
                 agent.defaults.clone_from(defaults);
                 agent.phase = phase;
                 agent.attempt = *attempt;
@@ -286,9 +379,15 @@ impl RunModel {
                 agent.outcome = None;
             }
             RunEvent::AgentUpdate { id, event } => self.agent(id).observe(event),
-            RunEvent::AgentFinished { id, outcome } => self.agent(id).finish(outcome),
+            RunEvent::AgentFinished { id, outcome } => {
+                let agent = self.agent(id);
+                agent.revision = agent.revision.saturating_add(1);
+                agent.finished_ms = observed_ms;
+                agent.finish(outcome);
+            }
             RunEvent::AgentReused { id, outcome, .. } => {
                 let agent = self.agent(id);
+                agent.revision = agent.revision.saturating_add(1);
                 agent.finish(outcome);
                 agent.reused = true;
             }
@@ -300,6 +399,8 @@ impl RunModel {
                 let agent = self.agent(id);
                 agent.attempt = *attempt;
                 agent.state = AgentState::Running;
+                agent.revision = agent.revision.saturating_add(1);
+                agent.started_ms = observed_ms.or(agent.started_ms);
                 remember(
                     &mut agent.diagnostics,
                     &mut agent.diagnostics_dropped,
@@ -307,22 +408,87 @@ impl RunModel {
                 );
             }
             RunEvent::Paused { paused } => self.paused = *paused,
-            RunEvent::ChildStarted { .. }
-            | RunEvent::ChildFinished { .. }
-            | RunEvent::ApprovalRequested { .. }
-            | RunEvent::ApprovalResolved { .. } => {}
             RunEvent::Log { message } => {
                 remember(&mut self.logs, &mut self.logs_dropped, message.clone());
+                self.note(false, message);
             }
             RunEvent::Limit { message } => {
                 remember(&mut self.limits, &mut self.limits_dropped, message.clone());
+                self.note(true, message);
             }
             RunEvent::RunFinished { status, result } => {
                 self.terminal = Some(status.clone());
                 self.result.clone_from(result);
                 self.paused = false;
+                self.approvals.clear();
             }
+            other => self.apply_workflow_event(other),
         }
+    }
+    fn note(&mut self, warning: bool, message: &str) {
+        if self.transcript.len() >= 12_000 {
+            self.transcript.pop_front();
+            self.transcript_dropped = self.transcript_dropped.saturating_add(1);
+        }
+        self.transcript.push_back(LogEntry {
+            warning,
+            message: message.into(),
+        });
+    }
+
+    fn apply_workflow_event(&mut self, event: &RunEvent) {
+        match event {
+            RunEvent::ChildStarted {
+                id,
+                parent_child_id,
+                name,
+                depth,
+            } => self.children.push(ChildModel {
+                id: id.clone(),
+                parent: parent_child_id.clone(),
+                name: name.clone(),
+                depth: *depth,
+                status: None,
+            }),
+            RunEvent::ChildFinished { id, status, .. } => {
+                if let Some(child) = self.children.iter_mut().find(|child| child.id == *id) {
+                    child.status = Some(status.clone());
+                }
+            }
+            RunEvent::ApprovalRequested {
+                request_id,
+                agent_id,
+                kind,
+                summary,
+                expires_in_secs,
+                allow_for_agent,
+            } if *expires_in_secs > 0 => {
+                self.approvals.insert(
+                    request_id.clone(),
+                    PendingApproval {
+                        id: request_id.clone(),
+                        agent: agent_id.clone(),
+                        kind: kind.clone(),
+                        summary: summary.clone(),
+                        expires_in_secs: *expires_in_secs,
+                        allow_for_agent: *allow_for_agent,
+                    },
+                );
+            }
+            RunEvent::ApprovalResolved { request_id, .. } => {
+                self.approvals.remove(request_id);
+            }
+            _ => {}
+        }
+    }
+
+    pub(crate) fn usage(&self) -> TokenUsage {
+        self.agents
+            .values()
+            .fold(TokenUsage::default(), |mut total, agent| {
+                total.accumulate(agent.live_usage());
+                total
+            })
     }
     #[must_use]
     pub(crate) fn result_incomplete(&self) -> bool {

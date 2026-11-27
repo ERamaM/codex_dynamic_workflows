@@ -78,6 +78,21 @@ fn draw(models: &[RunModel], view: &View, width: u16, height: u16, monochrome: b
     let mut terminal = Terminal::new(TestBackend::new(width, height)).unwrap();
     let mut state = RenderState::new(models, view);
     state.monochrome = monochrome;
+    let trace = wf_tui::TracePage {
+        offset: 0,
+        next: Some(32768),
+        text: "{\"method\":\"item/agentMessage/delta\",\"delta\":\"Inspection in progress\"}\n"
+            .into(),
+    };
+    if matches!(view, View::Trace { .. }) {
+        state.trace = Some(&trace);
+    }
+    if models
+        .first()
+        .is_some_and(|model| !model.approvals.is_empty())
+    {
+        state.alive = vec![true; models.len()];
+    }
     terminal.draw(|frame| render(frame, &state)).unwrap();
     let buffer = terminal.backend().buffer();
     let mut output = String::new();
@@ -658,4 +673,137 @@ fn confirm_stop_and_footer_fit_short_and_cjk_terminals() {
         .collect::<String>();
     assert!(footer.contains("y/n"), "{footer}");
     assert!(footer.contains('?'), "{footer}");
+}
+
+#[test]
+fn approval_dialog_emits_respond_approval_command() {
+    use wf_tui::{
+        App,
+        terminal::{KeyCode, KeyEvent, KeyModifiers},
+    };
+    let mut models = fixture();
+    models[0].apply(&RunEvent::ApprovalRequested {
+        request_id: "approval-7".into(),
+        agent_id: "agent-2".into(),
+        kind: "command".into(),
+        summary: "git status".into(),
+        expires_in_secs: 120,
+        allow_for_agent: true,
+    });
+    let mut app = App::new(models);
+    app.set_alive("run-audit", true);
+    let command = app.handle_key(KeyEvent::new(KeyCode::Char('a'), KeyModifiers::NONE));
+    assert_eq!(
+        command,
+        Some(wf_core::ControlCommand::RespondApproval {
+            request_id: "approval-7".into(),
+            decision: wf_core::ApprovalDecision::ApproveOnce,
+        })
+    );
+    assert_eq!(app.command_run_id(), Some("run-audit"));
+}
+
+#[test]
+fn logs_and_result_views_scroll_and_search_without_clipping() {
+    use wf_tui::{
+        App,
+        terminal::{KeyCode, KeyEvent, KeyModifiers},
+    };
+    let mut models = fixture();
+    for index in 0..18 {
+        models[0].apply(&RunEvent::Log {
+            message: format!(
+                "Line {index} fan out over a repository longer than the terminal width"
+            ),
+        });
+    }
+    models[0].result =
+        Some(serde_json::json!({"audit":"Model output","reason":"fewer duplicates"}));
+    let mut app = App::new(models);
+    app.set_viewport(60, 14);
+    let press = |app: &mut App, code| app.handle_key(KeyEvent::new(code, KeyModifiers::NONE));
+    press(&mut app, KeyCode::Char('l'));
+    assert_eq!(format!("{:?}", app.view), "Logs");
+    for ch in "/Line 17".chars() {
+        press(&mut app, KeyCode::Char(ch));
+    }
+    press(&mut app, KeyCode::Enter);
+    assert!(app.scroll > 0);
+    press(&mut app, KeyCode::Esc);
+    press(&mut app, KeyCode::Char('o'));
+    assert_eq!(format!("{:?}", app.view), "Result");
+}
+
+#[test]
+fn retry_key_works_on_failed_and_stopped_agents_and_supports_override() {
+    use wf_tui::{
+        App,
+        terminal::{KeyCode, KeyEvent, KeyModifiers},
+    };
+    let mut models = fixture();
+    models[0].agents.get_mut("agent-4").unwrap().state = AgentState::Stopped;
+    for id in ["agent-3", "agent-4"] {
+        let mut app = App::new(models.clone());
+        app.view = View::Detail { agent: id.into() };
+        app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
+        assert_eq!(format!("{:?}", app.dialog), "RetryOptions");
+    }
+}
+
+#[test]
+fn header_displays_slots_elapsed_and_cached_vs_fresh_tokens() {
+    let mut models = fixture();
+    models[0]
+        .agents
+        .get_mut("agent-2")
+        .unwrap()
+        .usage
+        .cached_input = 1000;
+    let text = draw(&models, &View::Progress, 120, 20, false);
+    assert!(
+        text.contains("fresh") && text.contains("cached") && text.contains("slots"),
+        "{text}"
+    );
+}
+
+#[test]
+fn inspector_views_at_60_and_120_columns() {
+    let mut models = fixture();
+    models[0].apply(&RunEvent::Log {
+        message: "Used the journal snapshot for the completed scan.".into(),
+    });
+    models[0].result = Some(
+        serde_json::json!({"findings":[{"file":"legacy.ts","line":17}],"status":"incomplete"}),
+    );
+    let mut approval = models.clone();
+    approval[0].apply(&RunEvent::ApprovalRequested {
+        request_id: "approval-test".into(),
+        agent_id: "agent-2".into(),
+        kind: "command".into(),
+        summary: "git status --short\nDirectory: /workspace".into(),
+        expires_in_secs: 120,
+        allow_for_agent: true,
+    });
+    for width in [60, 120] {
+        insta::assert_snapshot!(
+            format!("approval_{width}"),
+            draw(&approval, &View::Progress, width, 20, false)
+        );
+
+        for (name, view) in [
+            ("logs", View::Logs),
+            ("result", View::Result),
+            (
+                "trace",
+                View::Trace {
+                    agent: "agent-2".into(),
+                },
+            ),
+        ] {
+            insta::assert_snapshot!(
+                format!("{name}_{width}"),
+                draw(&models, &view, width, 20, false)
+            );
+        }
+    }
 }

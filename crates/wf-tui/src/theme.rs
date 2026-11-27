@@ -98,8 +98,15 @@ pub(crate) fn agent_lines(
     agent: &AgentModel,
     monochrome: bool,
     width: usize,
+    now_ms: Option<u64>,
 ) -> Vec<Line<'static>> {
-    let mut lines = vec![agent_line(agent, monochrome)];
+    let mut heading = agent_line(agent, monochrome);
+    if let Some(seconds) = agent.runtime_seconds(now_ms) {
+        heading
+            .spans
+            .push(Span::raw(format!(" · {}", duration(seconds))));
+    }
+    let mut lines = vec![heading];
     if agent.state == AgentState::Running {
         let preview = agent
             .activity
@@ -108,6 +115,10 @@ pub(crate) fn agent_lines(
         lines.push(Line::raw(clipped(&line(&preview), width)));
     }
     lines
+}
+
+pub(crate) fn duration(seconds: u64) -> String {
+    format!("{:02}:{:02}", seconds / 60, seconds % 60)
 }
 
 pub(crate) fn style(color: Color, monochrome: bool) -> Style {

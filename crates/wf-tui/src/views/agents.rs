@@ -22,6 +22,7 @@ pub(super) fn render(
                 agent,
                 state.monochrome,
                 usize::from(area.width.saturating_sub(4)),
+                state.now_ms,
             ))
         })
         .collect();

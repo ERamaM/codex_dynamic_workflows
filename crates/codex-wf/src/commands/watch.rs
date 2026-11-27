@@ -6,6 +6,8 @@ use std::{
 use wf_core::{ControlCommand, RunEvent, RunStatus};
 use wf_store::RunDir;
 use wf_tui::{App, EventReader, RunModel, terminal::Session};
+#[path = "watch/actions.rs"]
+mod actions;
 mod watches;
 
 #[derive(Debug)]
@@ -63,6 +65,7 @@ impl WatchState {
             let mut model = RunModel {
                 run_id: id.clone(),
                 name: id.clone(),
+                max_concurrent: actions::slots(&dir)?,
                 ..RunModel::default()
             };
             let meta = dir.path().join("meta.json");
@@ -122,13 +125,14 @@ impl WatchState {
             if !discover && model.terminal.is_some() {
                 continue;
             }
-            for event in entry.reader.poll().map_err(|e| e.to_string())? {
+            for observed in entry.reader.poll_observed().map_err(|e| e.to_string())? {
+                let event = observed.event;
                 if let RunEvent::RunStarted { run_id, .. } = &event
                     && *run_id != entry.id
                 {
                     return Err("event log run id does not match selected directory".into());
                 }
-                model.apply(&event);
+                model.apply_observed(&event, observed.observed_ms);
             }
             if entry.created.is_none() {
                 entry.created = std::fs::metadata(entry.dir.events_path())
@@ -165,6 +169,12 @@ impl WatchState {
                     }),
                     _ => None,
                 };
+            }
+            if model.result.is_none()
+                && model.terminal.is_some()
+                && entry.dir.result_path().is_file()
+            {
+                model.result = actions::result(&entry.dir)?;
             }
             let controls_ready = alive && model.terminal.is_none();
             self.app.set_alive(&entry.id, controls_ready);
@@ -272,6 +282,23 @@ async fn watch_loop(
             true
         });
         let (width, height) = session.viewport().map_err(|e| e.to_string())?;
+        if let Some((id, offset)) = watch.app.trace_request() {
+            let selected = watch.app.selected_run_id().unwrap_or_default();
+            let page = watch
+                .entries
+                .iter()
+                .find(|entry| entry.id == selected)
+                .map_or_else(
+                    || Err("Trace unavailable for this run.".into()),
+                    |entry| actions::trace(&entry.dir, id, offset),
+                )
+                .unwrap_or_else(|text| wf_tui::TracePage {
+                    offset,
+                    next: None,
+                    text,
+                });
+            watch.app.set_trace_page(page);
+        }
         watch.app.set_viewport(width, height);
         let mut state = watch.app.render_state();
         state.elapsed = watch.elapsed();
@@ -286,6 +313,19 @@ async fn watch_loop(
             watch.app.notice = Some(error);
         }
         watch.save_requested();
+        if let Some(copy) = watch.app.take_copy_request() {
+            watch.app.notice = Some(
+                session
+                    .copy(&copy)
+                    .map_or_else(|error| error.to_string(), Into::into),
+            );
+        }
+        if let Some(retry) = watch.app.take_retry_request() {
+            watch.app.notice = Some(actions::retry(&watch.root, retry).await.map_or_else(
+                |error| format!("Could not resume: {error}"),
+                |id| format!("Resuming {id}"),
+            ));
+        }
     }
     Ok(())
 }
