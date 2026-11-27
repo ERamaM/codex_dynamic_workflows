@@ -1,10 +1,14 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
-use crate::{AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy};
+use crate::{
+    AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy,
+    adaptive::{AdaptiveLimiter, Permit},
+};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
     fmt,
     future::Future,
+    hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     sync::{
         Arc, Mutex,
@@ -12,10 +16,11 @@ use std::{
     },
     time::Duration,
 };
-use tokio::sync::{Semaphore, mpsc, watch};
+use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
-    AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSpec, Limits, RunEvent, agent_key,
+    AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSpec, FailureKind, Limits, RunEvent,
+    agent_key,
 };
 
 pub use wf_core::EventSink;
@@ -38,7 +43,7 @@ pub struct Scheduler {
     limits: Limits,
     budget: Option<u64>,
     spent: AtomicU64,
-    permits: Arc<Semaphore>,
+    permits: Arc<AdaptiveLimiter>,
     paused: watch::Sender<bool>,
     cancel: CancellationToken,
     state: Mutex<State>,
@@ -66,6 +71,7 @@ struct AgentExecution {
     scope: CancellationToken,
     deadline: Option<tokio::time::Instant>,
     tokens: Option<u64>,
+    first_permit: Option<Permit>,
 }
 
 impl AgentExecution {
@@ -80,10 +86,35 @@ impl AgentExecution {
     fn timeout() -> AgentOutcome {
         AgentOutcome::Failed {
             reason: "agent wall timeout".into(),
+            kind: FailureKind::Timeout,
             retryable: false,
         }
     }
 }
+#[derive(Default)]
+struct RetryCounts {
+    generic: u32,
+    rate_limit: usize,
+    schema: u32,
+}
+
+enum AttemptResult {
+    Finish(AgentOutcome),
+    Retry { reason: String, delay: Duration },
+}
+
+const RATE_LIMIT_DELAYS: [u64; 5] = [2000, 4000, 8000, 16000, 30000];
+
+fn rate_delay(id: &str, index: usize, retry_after_ms: Option<u64>) -> Duration {
+    if let Some(ms) = retry_after_ms {
+        return Duration::from_millis(ms.clamp(1, 86_400_000));
+    }
+    let mut hash = DefaultHasher::new();
+    (id, index).hash(&mut hash);
+    let percentage = 80 + hash.finish() % 41;
+    Duration::from_millis((RATE_LIMIT_DELAYS[index] * percentage / 100).min(30_000))
+}
+
 enum Reservation {
     Stopped,
     Reused {
@@ -239,7 +270,7 @@ impl Scheduler {
             ceiling: wf_core::SandboxMode::WorkspaceWrite,
             workflows: None,
             backend,
-            permits: Arc::new(Semaphore::new(limits.max_concurrent)),
+            permits: AdaptiveLimiter::new(limits.max_concurrent),
             limits,
             budget,
             spent: AtomicU64::new(0),
@@ -439,7 +470,7 @@ impl Scheduler {
                     while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens)?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
-                ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true})),
+                ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true,kind:FailureKind::Timeout})),
             }
         };
         cancel.cancel();
@@ -474,6 +505,7 @@ impl Scheduler {
             })?;
             return Ok(Attempt::Outcome(AgentOutcome::Failed {
                 reason: "backend did not finish cleanup before the deadline".into(),
+                kind: FailureKind::Timeout,
                 retryable: false,
             }));
         }
@@ -563,20 +595,14 @@ impl Scheduler {
     ) -> Result<AgentOutcome, String> {
         let (_lease, mut directive) = self.register_control(id)?;
         let original_prompt = spec.prompt.clone();
-        let mut retryable_failures = 0_u32;
-        let mut schema_failures = 0_u32;
+        let mut retries = RetryCounts::default();
         let mut attempt = 1;
         let mut retry_reason = None;
         Ok(loop {
-            let ready = tokio::select! {
-                biased;
-                () = AgentExecution::deadline(execution.deadline) => break AgentExecution::timeout(),
-                () = execution.scope.cancelled() => false,
-                ready = self.unpaused() => ready,
+            let permit = match self.permit_for_attempt(execution, &mut directive).await? {
+                Ok(permit) => permit,
+                Err(outcome) => break outcome,
             };
-            if !ready || *directive.borrow() == AgentDirective::Stop {
-                break AgentOutcome::Stopped;
-            }
             if let Some(outcome) = self.exhausted_attempt()? {
                 break outcome;
             }
@@ -598,65 +624,176 @@ impl Scheduler {
                     continue;
                 }
             };
-            let reason = match outcome {
-                AgentOutcome::Completed {
-                    text,
-                    value,
-                    worktree,
-                } => {
-                    match validator
-                        .map(|validator| validate_output(validator, &text, value))
-                        .transpose()
-                    {
-                        Ok(value) => {
-                            break AgentOutcome::Completed {
-                                text,
-                                value,
-                                worktree,
-                            };
-                        }
-                        Err(error) => {
-                            let reason = format!("JSON validation failed: {error}");
-                            if schema_failures >= 3 {
-                                break AgentOutcome::Failed {
-                                    reason,
-                                    retryable: false,
-                                };
-                            }
-                            schema_failures += 1;
-                            spec.prompt = format!(
-                                "{original_prompt}\n{reason}\nReturn a JSON result matching the requested schema."
-                            );
-                            reason
-                        }
-                    }
-                }
-                AgentOutcome::Failed {
-                    reason,
-                    retryable: true,
-                } if retryable_failures < 2 => {
-                    retryable_failures += 1;
-                    if self.budget_exhausted() {
-                        reason
-                    } else {
-                        let delay = Duration::from_secs(1 << (retryable_failures - 1));
-                        let Some(directive) = self
-                            .scoped_retry_delay(&mut directive, delay, execution)
-                            .await?
-                        else {
-                            break AgentExecution::timeout();
-                        };
-                        match directive {
-                            AgentDirective::None => reason,
-                            AgentDirective::Stop => break AgentOutcome::Stopped,
-                            AgentDirective::Restart => "restart requested by user".into(),
-                        }
-                    }
-                }
-                other => break other,
+            let step = self.next_attempt(
+                id,
+                outcome,
+                &mut spec,
+                &original_prompt,
+                validator,
+                &mut retries,
+            )?;
+            drop(permit);
+            let (reason, delay) = match step {
+                AttemptResult::Finish(outcome) => break outcome,
+                AttemptResult::Retry { reason, delay } => (reason, delay),
             };
-            retry_reason = Some(reason);
+            if delay.is_zero() || self.budget_exhausted() {
+                retry_reason = Some(reason);
+                continue;
+            }
+            retry_reason = match self
+                .scoped_retry_delay(&mut directive, delay, execution)
+                .await?
+            {
+                Some(AgentDirective::None) => Some(reason),
+                Some(AgentDirective::Stop) => break AgentOutcome::Stopped,
+                Some(AgentDirective::Restart) => Some("restart requested by user".into()),
+                None => break AgentExecution::timeout(),
+            };
         })
+    }
+
+    fn next_attempt(
+        &self,
+        id: &str,
+        outcome: AgentOutcome,
+        spec: &mut AgentSpec,
+        original_prompt: &str,
+        validator: Option<&jsonschema::JSONSchema>,
+        retries: &mut RetryCounts,
+    ) -> Result<AttemptResult, String> {
+        match outcome {
+            AgentOutcome::Completed {
+                text,
+                value,
+                worktree,
+            } => {
+                match validator
+                    .map(|schema| validate_output(schema, &text, value))
+                    .transpose()
+                {
+                    Ok(value) => {
+                        if let Some((from, to)) = self.permits.complete()? {
+                            self.record(RunEvent::Limit {
+                                message: format!("AIMD concurrency increased from {from} to {to}"),
+                            })?;
+                        }
+                        return Ok(AttemptResult::Finish(AgentOutcome::Completed {
+                            text,
+                            value,
+                            worktree,
+                        }));
+                    }
+                    Err(error) => {
+                        let reason = format!("JSON validation failed: {error}");
+                        if retries.schema >= 3 {
+                            return Ok(AttemptResult::Finish(AgentOutcome::Failed {
+                                reason,
+                                kind: FailureKind::SchemaInvalid,
+                                retryable: false,
+                            }));
+                        }
+                        retries.schema += 1;
+                        spec.prompt = format!(
+                            "{original_prompt}\n{reason}\nReturn a JSON result matching the requested schema."
+                        );
+                        return Ok(AttemptResult::Retry {
+                            reason,
+                            delay: Duration::ZERO,
+                        });
+                    }
+                }
+            }
+            AgentOutcome::Failed {
+                ref reason,
+                kind: FailureKind::RateLimit { retry_after_ms },
+                retryable,
+            } => {
+                let (from, to) = self.permits.reduce()?;
+                let message = if from == to {
+                    format!("AIMD concurrency remains at {to} after rate limit")
+                } else {
+                    format!("AIMD concurrency reduced from {from} to {to} after rate limit")
+                };
+                self.record(RunEvent::Limit { message })?;
+                if retryable && retries.rate_limit < RATE_LIMIT_DELAYS.len() {
+                    let delay = rate_delay(id, retries.rate_limit, retry_after_ms);
+                    retries.rate_limit += 1;
+                    return Ok(AttemptResult::Retry {
+                        reason: reason.clone(),
+                        delay,
+                    });
+                }
+            }
+            AgentOutcome::Failed {
+                kind: FailureKind::QuotaExhausted,
+                ..
+            } => {
+                self.pause();
+                self.record(RunEvent::Limit {
+                    message: "API quota exhausted; run paused automatically".into(),
+                })?;
+            }
+            AgentOutcome::Failed {
+                ref reason,
+                retryable: true,
+                ..
+            } if retries.generic < 2 => {
+                let delay = Duration::from_secs(1 << retries.generic);
+                retries.generic += 1;
+                return Ok(AttemptResult::Retry {
+                    reason: reason.clone(),
+                    delay,
+                });
+            }
+            _ => {}
+        }
+        Ok(AttemptResult::Finish(outcome))
+    }
+
+    async fn acquire_allowed(&self, scope: &CancellationToken) -> Result<Option<Permit>, String> {
+        loop {
+            if !tokio::select! { () = scope.cancelled() => false, ready = self.unpaused() => ready }
+            {
+                return Ok(None);
+            }
+            let permit = tokio::select! {
+                biased;
+                () = scope.cancelled() => return Ok(None),
+                () = self.cancel.cancelled() => return Ok(None),
+                permit = self.permits.acquire() => permit?,
+            };
+            if !self.is_paused() {
+                return Ok(Some(permit));
+            }
+        }
+    }
+
+    async fn permit_for_attempt(
+        &self,
+        execution: &mut AgentExecution,
+        directive: &mut watch::Receiver<AgentDirective>,
+    ) -> Result<Result<Permit, AgentOutcome>, String> {
+        if let Some(permit) = execution.first_permit.take()
+            && !self.is_paused()
+            && !self.cancel.is_cancelled()
+            && !execution.scope.is_cancelled()
+        {
+            return Ok(Ok(permit));
+        }
+        let acquire = self.acquire_allowed(&execution.scope);
+        tokio::pin!(acquire);
+        loop {
+            if *directive.borrow_and_update() == AgentDirective::Stop {
+                return Ok(Err(AgentOutcome::Stopped));
+            }
+            tokio::select! {
+                biased;
+                () = AgentExecution::deadline(execution.deadline) => return Ok(Err(AgentExecution::timeout())),
+                changed = directive.changed() => changed.map_err(|_| "agent control closed")?,
+                permit = &mut acquire => return Ok(permit?.ok_or(AgentOutcome::Stopped)),
+            }
+        }
     }
 
     async fn scoped_retry_delay(
@@ -686,6 +823,7 @@ impl Scheduler {
         })?;
         Ok(Some(AgentOutcome::Failed {
             reason: "token budget exhausted".into(),
+            kind: FailureKind::Generic,
             retryable: false,
         }))
     }
@@ -730,17 +868,9 @@ impl Scheduler {
                     .phase,
             );
         }
-        let permit = loop {
-            if !tokio::select! { () = scope.cancelled() => false, ready = self.unpaused() => ready }
-            {
-                return Ok(AgentReport::stopped());
-            }
-            let acquired = tokio::select! {biased; ()=scope.cancelled()=>return Ok(AgentReport::stopped()), ()=self.cancel.cancelled()=>return Ok(AgentReport::stopped()),permit=self.permits.clone().acquire_owned()=>permit.map_err(|error|error.to_string())?};
-            if !*self.paused.borrow() {
-                break acquired;
-            }
+        let Some(permit) = self.acquire_allowed(&scope).await? else {
+            return Ok(AgentReport::stopped());
         };
-        let _permit = permit;
         let (id, key) = match self.reserve(&spec)? {
             Reservation::Stopped => return Ok(AgentReport::stopped()),
             Reservation::Reused { id, key, outcome } => {
@@ -764,6 +894,7 @@ impl Scheduler {
                 .timeout_ms
                 .and_then(|ms| tokio::time::Instant::now().checked_add(Duration::from_millis(ms))),
             tokens: None,
+            first_permit: Some(permit),
         };
         let final_outcome = self
             .run_attempts(&id, spec, validator.as_ref(), &mut execution)

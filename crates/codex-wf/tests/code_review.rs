@@ -82,6 +82,7 @@ impl AgentBackend for Backend {
             response.map_or_else(
                 || AgentOutcome::Failed {
                     reason: "Fixture backend failure".into(),
+                    kind: wf_core::FailureKind::Generic,
                     retryable: false,
                 },
                 |response| AgentOutcome::Completed {

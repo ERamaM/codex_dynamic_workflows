@@ -56,7 +56,7 @@ mod activity_tests {
 struct Output {
     final_text: Option<String>,
     completed: bool,
-    failure: Option<(String, bool)>,
+    failure: Option<AgentOutcome>,
 }
 
 async fn report_io_error<T>(
@@ -103,8 +103,16 @@ async fn stdout(
                         let event = tokens.map_or_else(|| AgentEvent::Diagnostic { message: "Codex completed without token usage; budget cannot be measured for this agent".into() }, |(input,output)| AgentEvent::Tokens { input, output });
                         let _ = events.send(event).await;
                     }
-                    ParsedLine::Failure { reason, retryable } => {
-                        output.failure = Some((reason, retryable));
+                    ParsedLine::Failure {
+                        reason,
+                        retryable,
+                        kind,
+                    } => {
+                        output.failure = Some(AgentOutcome::Failed {
+                            reason,
+                            retryable,
+                            kind,
+                        });
                     }
                     ParsedLine::Ignored(reason) => {
                         let _ = events
@@ -245,8 +253,8 @@ fn completion(
     errors: &[u8],
     status: std::process::ExitStatus,
 ) -> Result<AgentOutcome, String> {
-    if let Some((reason, retryable)) = output.failure {
-        return Ok(AgentOutcome::Failed { reason, retryable });
+    if let Some(outcome) = output.failure {
+        return Ok(outcome);
     }
     if let Some(text) = output.final_text
         && status.success()
@@ -312,6 +320,7 @@ impl AgentBackend for CodexBackend {
                 .await
                 .unwrap_or_else(|reason| AgentOutcome::Failed {
                     reason,
+                    kind: wf_core::FailureKind::Generic,
                     retryable: false,
                 })
         })

@@ -38,6 +38,7 @@ impl AgentBackend for Sessions {
         Box::pin(async {
             AgentOutcome::Failed {
                 reason: "agents forbidden in delivery tests".into(),
+                kind: wf_core::FailureKind::Generic,
                 retryable: false,
             }
         })

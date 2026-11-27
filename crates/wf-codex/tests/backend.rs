@@ -132,7 +132,7 @@ async fn crash_without_final_event_is_failed_with_stderr_tail() {
         .run(AgentSpec::new("crash"), tx, CancellationToken::new())
         .await;
     assert!(
-        matches!(result, AgentOutcome::Failed { reason, retryable: false } if reason.contains("test process crashed"))
+        matches!(result, AgentOutcome::Failed { reason, retryable: false, .. } if reason.contains("test process crashed"))
     );
 }
 
@@ -147,7 +147,7 @@ async fn broken_pipe_on_early_exit_preserves_turn_failed_and_stderr() {
         .run(spec, tx, CancellationToken::new())
         .await;
     assert!(
-        matches!(result, AgentOutcome::Failed { reason, retryable: true } if reason == "fixture refused before reading stdin")
+        matches!(result, AgentOutcome::Failed { reason, retryable: true, .. } if reason == "fixture refused before reading stdin")
     );
     assert!(
         std::fs::read_to_string(root.path().join("agents/early-failure.stderr"))

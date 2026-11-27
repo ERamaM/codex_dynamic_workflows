@@ -31,6 +31,7 @@ fn history(specs: &[(AgentSpec, bool)], order: &[usize]) -> Vec<JournalEntry> {
         } else {
             AgentOutcome::Failed {
                 reason: "failure".into(),
+                kind: wf_core::FailureKind::Generic,
                 retryable: false,
             }
         };

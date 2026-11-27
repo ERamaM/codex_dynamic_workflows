@@ -25,6 +25,7 @@ fn app() -> App {
         id: "agent-2".into(),
         outcome: wf_core::AgentOutcome::Failed {
             reason: "test failure".into(),
+            kind: wf_core::FailureKind::Generic,
             retryable: false,
         },
     });

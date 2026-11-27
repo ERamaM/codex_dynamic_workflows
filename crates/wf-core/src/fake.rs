@@ -78,6 +78,7 @@ impl AgentBackend for FakeBackend {
             let Some(plan) = plan else {
                 return AgentOutcome::Failed {
                     reason: "fake plan missing or poisoned".into(),
+                    kind: crate::FailureKind::Generic,
                     retryable: false,
                 };
             };
@@ -86,6 +87,7 @@ impl AgentBackend for FakeBackend {
                 Err(_) => {
                     return AgentOutcome::Failed {
                         reason: "fake request lock poisoned".into(),
+                        kind: crate::FailureKind::Generic,
                         retryable: false,
                     };
                 }

@@ -55,17 +55,20 @@ fn failed_fixture_gives_failure() {
                 }
             ))
     );
-    assert!(include_str!("../tests/fixtures/linux/exec-simple.jsonl").lines().any(|line|matches!(parse_event_line(line),ParsedLine::Failure{ref reason,retryable:false} if reason.contains("token"))));
+    assert!(include_str!("../tests/fixtures/linux/exec-simple.jsonl").lines().any(|line|matches!(parse_event_line(line),ParsedLine::Failure{ref reason,retryable:false,..} if reason.contains("token"))));
 }
 
 #[test]
 fn structured_rate_limit_is_retryable() {
     // M0 did not observe a real 429; this is a synthetic protocol unit case.
-    let line = r#"{"type":"turn.failed","error":{"code":"rate_limit_exceeded","message":"rate limited","status":429}}"#;
+    let line = r#"{"type":"turn.failed","error":{"code":"rate_limit_exceeded","message":"rate limited","status":429,"retry_after":1.25}}"#;
     assert!(matches!(
         parse_event_line(line),
         ParsedLine::Failure {
             retryable: true,
+            kind: wf_core::FailureKind::RateLimit {
+                retry_after_ms: Some(1250)
+            },
             ..
         }
     ));
@@ -114,4 +117,16 @@ fn events_captures_mcp_error_detail_and_caps_command_name() {
     assert!(
         matches!(parsed, crate::ParsedLine::Event(wf_core::AgentEvent::ToolCall { name, .. }) if name.len() <= 1024)
     );
+}
+
+#[test]
+fn insufficient_quota_takes_precedence_over_transient_429() {
+    let line = r#"{"type":"turn.failed","error":{"code":"insufficient_quota","status":429,"message":"Quota exhausted"}}"#;
+    assert!(matches!(
+        parse_event_line(line),
+        ParsedLine::Failure {
+            retryable: false,
+            ..
+        }
+    ));
 }

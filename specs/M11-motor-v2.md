@@ -111,7 +111,7 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 - `repo_read_and_diff_enforce_max_bytes_with_explicit_truncation`.
 - `repo_invalidate_flag_re_reads_live_tree_and_propagates_changes`.
 
-**Progreso:** implementada. Las lecturas guardan un resultado acotado, su SHA-256 y el número de ocurrencia. `resume --invalidate-repo` y `workflow_run(invalidate_repo: true)` abren una nueva secuencia de lecturas; la reanudación posterior reproduce esa secuencia. Las lecturas de archivos usan un directorio abierto y rechazan enlaces por componente. El proveedor usa libgit2 para observar Git sin ejecutar filtros externos del repositorio y limita a cuatro las operaciones nativas simultáneas. La espera del host se acota a 20 segundos.
+**Progreso:** implementada. Las lecturas guardan un resultado acotado, su SHA-256 y el número de ocurrencia. `resume --invalidate-repo` y `workflow_run(invalidate_repo: true)` abren una nueva secuencia de lecturas. La reanudación posterior reproduce esa secuencia. Las lecturas de archivos usan un directorio abierto y rechazan enlaces por componente. El proveedor usa libgit2 para observar Git sin ejecutar filtros externos del repositorio y limita a cuatro las operaciones nativas simultáneas. La espera del host se acota a 20 segundos.
 
 **Commit:** `feat(engine): add deterministic journaled repo.* host primitives`
 
@@ -164,6 +164,8 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 - `rate_limit_triggers_exponential_backoff_and_reduces_concurrency`.
 - `sustained_success_recovers_aimd_concurrency_up_to_limit`.
 - `quota_exhausted_auto_pauses_scheduler_and_emits_limit`.
+
+**Progreso:** implementada. Los fallos tipados conservan la lectura de journals antiguos. El límite adaptativo mide intentos activos y suelta el permiso antes de esperar por el siguiente intento. El scheduler registra las reducciones, la recuperación y la pausa por cuota.
 
 **Commit:** `feat(engine): add AIMD rate-limit backoff and automatic pause on quota exhaustion`
 

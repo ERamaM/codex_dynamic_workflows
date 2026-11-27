@@ -90,3 +90,17 @@ fn sandbox_rejects_unknown_and_unrestricted_modes() {
         json!("read-only")
     );
 }
+
+#[test]
+fn legacy_agent_failure_deserializes_without_a_kind() {
+    let stored = serde_json::json!({"type":"failed","reason":"fixture","retryable":false});
+    let outcome: crate::AgentOutcome = serde_json::from_value(stored.clone()).unwrap();
+    assert!(matches!(
+        outcome,
+        crate::AgentOutcome::Failed {
+            kind: crate::FailureKind::Generic,
+            ..
+        }
+    ));
+    assert_eq!(serde_json::to_value(outcome).unwrap(), stored);
+}

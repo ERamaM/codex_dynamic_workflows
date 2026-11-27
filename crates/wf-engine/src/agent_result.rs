@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use wf_core::{AgentOutcome, WorktreeInfo};
+use wf_core::{AgentOutcome, FailureKind, WorktreeInfo};
 
 /// Fatal failures terminate the run even when the script handles operation errors.
 #[derive(Debug)]
@@ -26,6 +26,16 @@ enum FailureReason {
 }
 
 impl FailureReason {
+    fn from_kind(kind: FailureKind, message: &str) -> Self {
+        match kind {
+            FailureKind::Timeout => Self::Timeout,
+            FailureKind::SandboxDenied => Self::Sandbox,
+            FailureKind::SchemaInvalid => Self::Schema,
+            FailureKind::Generic => Self::from_message(message),
+            FailureKind::RateLimit { .. } | FailureKind::QuotaExhausted => Self::Failed,
+        }
+    }
+
     fn from_message(message: &str) -> Self {
         if message.contains("timeout") {
             Self::Timeout
@@ -95,10 +105,10 @@ impl AgentReport {
                 worktree.as_ref().map(worktree_output),
                 None,
             ),
-            AgentOutcome::Failed { reason, .. } => (
+            AgentOutcome::Failed { reason, kind, .. } => (
                 Value::Null,
                 None,
-                Some((FailureReason::from_message(reason), reason.clone())),
+                Some((FailureReason::from_kind(*kind, reason), reason.clone())),
             ),
             AgentOutcome::Stopped => (
                 Value::Null,

@@ -61,6 +61,7 @@ fn fixture() -> Vec<RunModel> {
                 id: id.clone(),
                 outcome: AgentOutcome::Failed {
                     reason: "sandbox denied write".into(),
+                    kind: wf_core::FailureKind::Generic,
                     retryable: false,
                 },
             });

@@ -224,6 +224,7 @@ fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path(
             id: "agent-2".into(),
             outcome: AgentOutcome::Failed {
                 reason: "failure detail".into(),
+                kind: wf_core::FailureKind::Generic,
                 retryable: false,
             },
         },

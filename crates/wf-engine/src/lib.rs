@@ -1,5 +1,6 @@
 //! Workflow scripts and scheduling, independent of processes and terminals.
 
+mod adaptive;
 mod agent_result;
 pub use agent_result::{AgentReport, HostError};
 mod meta;
@@ -43,3 +44,6 @@ mod reuse_tests;
 
 #[cfg(test)]
 mod repo_tests;
+
+#[cfg(test)]
+mod rate_limit_tests;

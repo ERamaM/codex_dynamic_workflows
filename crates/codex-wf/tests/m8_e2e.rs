@@ -44,6 +44,7 @@ impl AgentBackend for CappedBackend {
             return Box::pin(async {
                 AgentOutcome::Failed {
                     reason: "M8 E2E native call cap 20 reached".into(),
+                    kind: wf_core::FailureKind::Generic,
                     retryable: false,
                 }
             });

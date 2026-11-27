@@ -1,6 +1,6 @@
 //! Normalize exec JSONL observations (0.166/0.167) and optional 0.167 schema fields.
 use serde_json::Value;
-use wf_core::{ActivityKind, AgentEvent, ToolDetail, ToolStatus};
+use wf_core::{ActivityKind, AgentEvent, FailureKind, ToolDetail, ToolStatus};
 
 const TEXT_LIMIT: usize = 4096;
 const FILE_LIMIT: usize = 50;
@@ -89,33 +89,94 @@ pub enum IgnoreReason {
 pub enum ParsedLine {
     Event(AgentEvent),
     Final(String),
-    Completed { tokens: Option<(u64, u64)> },
-    Failure { reason: String, retryable: bool },
+    Completed {
+        tokens: Option<(u64, u64)>,
+    },
+    Failure {
+        reason: String,
+        retryable: bool,
+        kind: FailureKind,
+    },
     Ignored(IgnoreReason),
 }
 
-fn retryable(error: &Value, reason: &str) -> bool {
-    if let Some(status) = error.get("status").and_then(Value::as_u64)
-        && (status == 429 || (500..=599).contains(&status))
+fn retry_after_ms(error: &Value) -> Option<u64> {
+    fn number(value: &Value) -> Option<u64> {
+        value.as_u64().or_else(|| value.as_str()?.parse().ok())
+    }
+
+    error
+        .get("retry_after_ms")
+        .or_else(|| error.get("retryAfterMs"))
+        .and_then(number)
+        .or_else(|| {
+            let delay = error.get("retry_after")?;
+            let seconds = delay.as_f64().or_else(|| delay.as_str()?.parse().ok())?;
+            let delay = std::time::Duration::try_from_secs_f64(seconds).ok()?;
+            u64::try_from(delay.as_millis()).ok()
+        })
+}
+
+fn failure_kind(error: &Value, reason: &str) -> FailureKind {
+    let code = error
+        .get("code")
+        .and_then(Value::as_str)
+        .or_else(|| error.get("type").and_then(Value::as_str));
+    let status = error
+        .get("status")
+        .or_else(|| error.get("status_code"))
+        .and_then(|status| status.as_u64().or_else(|| status.as_str()?.parse().ok()));
+    let reason = reason.to_ascii_lowercase();
+    if matches!(
+        code,
+        Some("insufficient_quota" | "quota_exhausted" | "usage_limit_reached")
+    ) || reason.contains("insufficient_quota")
+        || reason.contains("quota exhausted")
+        || reason.contains("exceeded your current quota")
+    {
+        return FailureKind::QuotaExhausted;
+    }
+    if status == Some(429)
+        || code == Some("rate_limit_exceeded")
+        || reason.contains("too many requests")
+        || reason.contains("rate limit")
+        || reason.contains("http 429")
+    {
+        return FailureKind::RateLimit {
+            retry_after_ms: retry_after_ms(error),
+        };
+    }
+    match code {
+        Some("timeout") => FailureKind::Timeout,
+        Some("sandbox_denied") => FailureKind::SandboxDenied,
+        Some("schema_invalid") => FailureKind::SchemaInvalid,
+        _ => FailureKind::Generic,
+    }
+}
+
+fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool {
+    match kind {
+        FailureKind::QuotaExhausted | FailureKind::SandboxDenied | FailureKind::SchemaInvalid => {
+            return false;
+        }
+        FailureKind::RateLimit { .. } | FailureKind::Timeout => return true,
+        FailureKind::Generic => {}
+    }
+    if error
+        .get("status")
+        .and_then(Value::as_u64)
+        .is_some_and(|status| (500..=599).contains(&status))
     {
         return true;
     }
-    if let Some(code) = error.get("code").and_then(Value::as_str)
-        && matches!(
-            code,
-            "rate_limit_exceeded"
-                | "server_error"
-                | "temporarily_unavailable"
-                | "timeout"
-                | "overloaded"
-        )
-    {
+    if matches!(
+        error.get("code").and_then(Value::as_str),
+        Some("server_error" | "temporarily_unavailable" | "overloaded")
+    ) {
         return true;
     }
     let reason = reason.to_ascii_lowercase();
-    reason.contains("rate limit")
-        || reason.contains("too many requests")
-        || reason.contains("overloaded")
+    reason.contains("overloaded")
         || reason.contains("connection reset")
         || reason.contains("connection timed out")
 }
@@ -232,9 +293,11 @@ pub fn parse_event_line(line: &str) -> ParsedLine {
         "turn.failed" => {
             let error = value.get("error").unwrap_or(&Value::Null);
             let reason = message(error);
+            let kind = failure_kind(error, &reason);
             ParsedLine::Failure {
-                retryable: retryable(error, &reason),
+                retryable: retryable(error, &reason, kind),
                 reason,
+                kind,
             }
         }
         "error" => ParsedLine::Ignored(IgnoreReason::Diagnostic(message(&value))),

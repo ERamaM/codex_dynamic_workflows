@@ -67,6 +67,7 @@ async fn schema_and_retryable_retries_respect_exhausted_budget() {
             None,
             AgentOutcome::Failed {
                 reason: "retry".into(),
+                kind: wf_core::FailureKind::Generic,
                 retryable: true,
             },
         ),
@@ -290,6 +291,7 @@ async fn retries_retryable_failures_then_gives_null() {
         events: vec![],
         outcome: AgentOutcome::Failed {
             reason: "rate limit".into(),
+            kind: wf_core::FailureKind::Generic,
             retryable: true,
         },
     };

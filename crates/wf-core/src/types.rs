@@ -224,6 +224,26 @@ pub enum AgentEvent {
     Heartbeat,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum FailureKind {
+    #[default]
+    Generic,
+    RateLimit {
+        retry_after_ms: Option<u64>,
+    },
+    QuotaExhausted,
+    SandboxDenied,
+    Timeout,
+    SchemaInvalid,
+}
+
+impl FailureKind {
+    fn is_generic(&self) -> bool {
+        *self == Self::Generic
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum AgentOutcome {
@@ -235,6 +255,8 @@ pub enum AgentOutcome {
     Failed {
         reason: String,
         retryable: bool,
+        #[serde(default, skip_serializing_if = "FailureKind::is_generic")]
+        kind: FailureKind,
     },
     Stopped,
 }

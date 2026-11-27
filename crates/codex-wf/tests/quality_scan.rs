@@ -15,6 +15,7 @@ async fn run(args: Value, fails: bool) -> (RunOutput, Vec<AgentSpec>) {
     let outcome = if fails {
         AgentOutcome::Failed {
             reason: "test failure".into(),
+            kind: wf_core::FailureKind::Generic,
             retryable: false,
         }
     } else {
