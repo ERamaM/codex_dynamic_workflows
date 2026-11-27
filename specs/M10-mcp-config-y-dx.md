@@ -191,6 +191,12 @@ un nuevo proceso vuelve a ocho. La prueba de protocolo envía pausa, continuaci�
 
 ## Tarea 5: Adelgazamiento de skills y limpieza estructural del workspace
 
+**Progreso:** workflow y su referencia quedan en 49 y 99 líneas. Las cuatro skills pasaron
+quick_validate.py con Python de WSL. Dos pruebas dieron RED por longitud y pertenencia al workspace.
+El prototipo M0 conserva sus fuentes como workspace independiente. Se retiraron dos archivos
+.pyc regenerables de spikes/m0/private y se conservaron sus fuentes y evidencias.
+
+
 **Archivos:** modifica `skills/workflow/SKILL.md`, `skills/workflow/references/api.md`, `skills/code-review/SKILL.md`, `Cargo.toml`, `README.md`; archiva o retira `spikes/m0/mcp` de `[workspace] members` y limpia artefactos desechables de `spikes/m0/private/`.
 
 **Comportamiento:**

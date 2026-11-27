@@ -1,90 +1,49 @@
 ---
 name: workflow
-description: Write and launch codex-wf workflows with background agents, a dashboard, and resume support when the user explicitly requests a workflow.
+description: Launch and monitor a codex-wf workflow when the user explicitly requests workflow execution.
 ---
 
 # Workflow
 
-Use this skill when the user asks for a workflow. An ordinary analysis or
-implementation request does not by itself authorize background agents or
-additional model usage.
+An explicit workflow request authorizes execution. An ordinary analysis or
+implementation request does not authorize background agents.
 
-Read the [API and patterns](references/api.md) when writing a script. Explore
-the repository as needed to choose concrete inputs and completion criteria. The
-script directs task distribution; agents perform file operations. Preserve the
-requested scope and choose the least permissive sandbox: `read-only` for
-analysis; `workspace-write` only for authorized changes, preferably in
-worktrees when multiple agents may write. Set scale to fit the task.
+Read the [script API](references/api.md) when writing a workflow. Map the
+requested outcome to concrete inputs, evidence, dependencies and a stopping
+condition. Preserve the requested agent distribution. For broad code review,
+inspect complete functions, critical dependencies and relevant tests. Report
+gaps and label any sampled coverage.
 
-Token budgets are **disabled by default**. Omit `budget` from preparation unless
-the user explicitly requests a token limit. Do not invent a token ceiling that
-prevents requested agents or verification from starting. A user-requested budget
-remains an optional control; it is never a hard cap on an active agent.
+Use the least permissive sandbox for the request. Choose `read-only` for
+analysis and `workspace-write` for authorized changes. Use separate worktrees
+for concurrent writers where needed. Include `budget` only if the user requests
+a token limit.
 
-Before preparing, map the requested outcome to the evidence needed and each
-agent's concrete inputs. For broad tasks, check that relevant areas have sources
-and verifiable outputs; a simple task needs only a proportionate plan. Choose the
-distribution after checking coverage. Follow multi-agent orchestration requested
-or agreed in the conversation: encode real responsibilities and dependencies in
-the script. Do not reduce it to one call to save usage or add filler agents. For
-code evaluation, headers alone do not establish behavior: include complete
-functions and relevant tests, or state what remains unevaluated. Do not silently
-substitute sampling for a global evaluation.
+## Launch
 
-Control cost by removing redundant context, grouping reads, or supplying
-evidence from identified sources. Do not impose arbitrary call or line limits
-that make the requested outcome infeasible. The engine budget limits new starts;
-**it is not a hard cap for an active agent**. Review scope, evidence, permissions,
-and a useful stopping criterion before preparing the workflow. `workflow_run`
-validates the script and parameters, not whether the plan is sufficient. Read
-[preparation and coverage](references/api.md#preparation-and-coverage) for broad
-inspections or when inputs are not yet clear.
+Call `workflow_run` with one of `script_path`, `script`, or a saved `name`,
+plus absolute `cwd` and actual JSON `args`. Use `dry_run: true` to inspect the
+origin, sandbox, references and warnings without launching. A normal call
+validates and starts directly. If its response is lost, check existing runs
+before retrying.
 
-Save the script in the project and call `workflow_run` with `script_path`,
-absolute `cwd` and `args`. Inline `script` is also supported. Include `budget`
-only when the user explicitly requests a token limit. Use `dry_run: true` for a
-read-only preview. An explicit execution request authorizes the call to start
-directly. Preserve the requested inputs, caller and sandbox. If a launch
-response is lost or fails, inspect existing runs before retrying.
-Pass args as JSON values. Check the Args (JSON) line when needed.
+To resume, pass `resume_from`. Include `force: true` only for an authorized
+rerun of a completed workflow. Persist a reusable script with `workflow_save`
+only when requested. `workflow_control` accepts `pause`, `continue`, or `stop`
+for a live run. Continuing a pause stays in the existing run.
 
-If the user wants to reuse it, `workflow_save` saves the script from a run this
-caller has started, with `scope: "project"` or `"personal"`. The panel's `s` key offers 1 for
-project or 2 for personal. The name comes from `meta.name`: letters, numbers,
-hyphens, or underscores, with no paths or periods. Names are never overwritten;
-choose a different one for a new version. `workflow_run` with `name`, `cwd`,
-and `args` looks first for the nearest project workflow, then personal, then
-workflows bundled in the binary. `code-review` is bundled; its skill activates
-only when explicitly requested. Preview origins are `builtin`, `project`, and
-`personal`; `incluido` is accepted for legacy compatibility. A project or
-personal override shows its origin and sandbox in the prepared preview. Every
-execution validates its inputs; no additional human confirmation is requested.
+## Receive the result
 
-Explain the `runId`, whether the dashboard opened, and the manual command if it
-could not open. The dashboard can pause, stop/restart agents, and show details;
-quitting it with `q` leaves the runner active. Use `workflow_control` with action
-`pause`, `continue`, or `stop` on a live run. Continuing a pause
-does not replay the journal. To resume an interruption, call `workflow_run`
-with `resume_from`; it validates and starts directly. A completed run also requires
-explicit `force: true`.
+Report the `runId`, panel status and manual command when the panel stays closed.
+Closing the panel leaves the runner active. Use `workflow_status` to inspect it,
+`workflow_list` to find runs, and `workflow_open` to reopen the panel.
 
-Check `notification` in the `workflow_run` response. With `automatic: true`,
-the hosted session receives the id/status when it is free; then call
-`workflow_result` to report. With `automatic: false`, direct Codex has no idle
-notification: call `workflow_wait` to receive the result in this turn instead
-of asking the user to follow up. Each wait lasts 45 seconds by default (maximum
-50); if it times out while still running, repeat up to 20 times. Stop waiting if
-paused, prepared, the user asks, or the limit is reached; report the pending
-state and how to resume. Exhausting or cancelling a wait does not stop the
-runner. If the user explicitly asked to leave it disconnected, you may end the
-turn by stating that direct Codex will not send an automatic notification.
-`workflow_status` checks status, `workflow_list` locates runs, and
-`workflow_open` reopens the dashboard. Do not promise an idle notification
-without a hosted channel.
+A hosted session can receive an idle completion notice when
+`notification.automatic` is true. In direct Codex, use `workflow_wait` in the
+calling turn to receive the result. Waits do not control the runner. Stop waiting
+on pause, an unstarted run, an explicit detach, or after 20 consecutive timed-out
+waits. Report any outstanding state.
 
-Write the report from the `workflow_result` envelope: useful outcome, coverage,
-failures, applied limits, known/unknown usage, and retained worktrees with their
-paths. Do not dump complete logs or intermediate data. A result over 64 KiB on
-disk is referenced by `resultPath`; do not confuse its path with its contents.
-A completed script can contain failed agents, so distinguish the two statuses.
-Do not invent native checks, window focus, notification delivery, or costs.
+Summarize the result, coverage, failures, limits, known or unknown usage, and
+retained worktrees. A script can finish with failed agents. For a large result,
+`resultPath` points to the durable data. Report only verified checks and outcomes.

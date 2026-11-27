@@ -48,6 +48,8 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         budget: Option<u64>,
+        #[arg(long, value_parser = clap::value_parser!(u64).range(1..=16))]
+        max_concurrent: Option<u64>,
         /// Compatibility option; workflows always start directly without a prompt.
         #[arg(long)]
         yes: bool,
@@ -170,7 +172,8 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             args,
             cwd,
             budget,
-            yes,
+            max_concurrent,
+            yes: _,
         } => run_cli(
             &root,
             script.as_deref(),
@@ -178,7 +181,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             &args,
             cwd,
             budget,
-            yes,
+            max_concurrent,
         )?,
         Command::Runner { run_id } => {
             let dir = commands::select_run(&root, Some(&run_id))?;
@@ -285,7 +288,7 @@ fn run_cli(
     args: &str,
     cwd: Option<PathBuf>,
     budget: Option<u64>,
-    _yes: bool,
+    max_concurrent: Option<u64>,
 ) -> Result<(), String> {
     if script.is_none() && name.is_none() {
         return Err("provide a script or --name".into());
@@ -304,6 +307,10 @@ fn run_cli(
         ),
         cwd,
         budget,
+        max_concurrent: max_concurrent
+            .map(usize::try_from)
+            .transpose()
+            .map_err(|error| error.to_string())?,
         resume_from: None,
         ..crate::mcp::RunWorkflowRequest::default()
     };

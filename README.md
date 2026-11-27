@@ -21,7 +21,7 @@ and [verification record](specs/verificacion-final.md) before deploying.
 QuickJS scripts have no direct file, network or process access. Agents perform
 external operations through Codex under the declared sandbox ceiling. Workflows
 start directly on the user's explicit execution request, without a second
-confirmation. Preparation still validates the exact inputs and sandbox.
+confirmation. The server validates inputs, caller ownership and sandbox before launch.
 
 ## Install from the release ZIP
 
@@ -72,12 +72,17 @@ reviewers and a final critic. Use gpt-6-luna high and read-only access.
 Report areas that were not reviewed.
 ```
 
-The preview records agent roles, permissions and any explicitly requested budget.
-Execution starts directly on the user's request, without a confirmation form.
-Prepared inputs are bound to a single-use token and the calling session. On a
-lost response, check the existing run before retrying so it is not duplicated.
-The preview includes the origin and SHA-256 of resolved static references.
-If a reference changes before start, prepare the workflow again.
+The v2 source uses a single `workflow_run` call for execution. A `dry_run: true`
+call validates without creating a run. The preview reports origin, permissions,
+static reference identities and any requested budget. On a lost response, check
+existing runs before retrying. Use `workflow_control` for pause, continue and stop.
+
+Global `~/.codex-wf/config.toml` and project `.codex-wf/config.toml` set limits,
+default model and effort, and panel preferences. Explicit flags such as
+`--max-concurrent` take precedence. `codex-wf doctor` checks applied settings.
+Direct MCP exposes eight workflow tools. Hosted sessions also expose monitor
+and loop tools.
+
 `$code-review high` runs the included review workflow. Without an explicit target,
 it reviews working-tree changes against HEAD, including untracked files. That
 is not a whole-repository audit. It supports `low`, `medium`, `high`, `xhigh`

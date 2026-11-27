@@ -33,3 +33,41 @@ fn skill_mentions_only_existing_tools() {
     }
     assert!(count > 0);
 }
+
+#[test]
+fn embedded_skills_match_repo_and_pass_validation() {
+    for (skill, source, limit) in [
+        ("workflow", WORKFLOW_SKILL, 55),
+        ("code-review", CODE_REVIEW_SKILL, 55),
+        ("monitor", codex_wf::embedded::MONITOR_SKILL, usize::MAX),
+        ("loop", codex_wf::embedded::LOOP_SKILL, usize::MAX),
+    ] {
+        let source_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../skills")
+            .join(skill)
+            .join("SKILL.md");
+        assert_eq!(source, std::fs::read_to_string(source_path).unwrap());
+        assert!(
+            source.lines().count() <= limit,
+            "{skill} exceeds {limit} lines"
+        );
+        assert!(
+            source.starts_with(&format!("---\nname: {skill}\ndescription: ")),
+            "{skill}"
+        );
+    }
+    assert!(WORKFLOW_API.lines().count() <= 110);
+}
+
+#[test]
+fn workspace_ci_excludes_archived_m0_probe() {
+    let manifest = include_str!("../../../Cargo.toml")
+        .parse::<toml_edit::DocumentMut>()
+        .unwrap();
+    let members = manifest["workspace"]["members"].as_array().unwrap();
+    assert!(
+        !members
+            .iter()
+            .any(|member| member.as_str() == Some("spikes/m0/mcp"))
+    );
+}
