@@ -31,6 +31,7 @@ struct State {
 pub struct Scheduler {
     backend: Arc<dyn AgentBackend>,
     defaults: Option<wf_core::ModelDefaults>,
+    configured_defaults: wf_core::config::AgentDefaults,
     agent_types: Option<Arc<dyn wf_core::AgentTypeRegistry>>,
     ceiling: wf_core::SandboxMode,
     workflows: Option<Arc<dyn crate::WorkflowSource>>,
@@ -188,6 +189,11 @@ impl Scheduler {
         self.ceiling = ceiling;
         self
     }
+    #[must_use]
+    pub fn with_configured_defaults(mut self, defaults: wf_core::config::AgentDefaults) -> Self {
+        self.configured_defaults = defaults;
+        self
+    }
     /// Compatibility entry point for direct process-independent callers.
     pub fn start_agent(
         &self,
@@ -230,6 +236,12 @@ impl Scheduler {
         {
             return Err("agent type exceeds approved meta.sandbox".into());
         }
+        if spec.model.is_none() {
+            spec.model.clone_from(&self.configured_defaults.model);
+        }
+        if spec.effort.is_none() {
+            spec.effort.clone_from(&self.configured_defaults.effort);
+        }
         Ok(spec)
     }
     /// # Errors
@@ -248,6 +260,7 @@ impl Scheduler {
         let (paused, _) = watch::channel(false);
         Ok(Self {
             defaults: backend.model_defaults(),
+            configured_defaults: wf_core::config::AgentDefaults::default(),
             agent_types: None,
             ceiling: wf_core::SandboxMode::WorkspaceWrite,
             workflows: None,
@@ -412,7 +425,8 @@ impl Scheduler {
             AgentDirective::Stop => return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
             AgentDirective::Restart | AgentDirective::None => {}
         }
-        let stall = Duration::from_millis(spec.stall_ms.unwrap_or(600_000));
+        let stall =
+            Duration::from_millis(spec.stall_ms.unwrap_or(self.limits.default_agent_stall_ms));
         let cancel = self.cancel.child_token();
         let _guard = cancel.clone().drop_guard();
         let (tx, mut rx) = mpsc::channel(64);

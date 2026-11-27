@@ -377,7 +377,7 @@ impl McpServer {
         if let Err(error) = self.owned_run(&request.run_id, context.meta) {
             return reply(Err(error));
         }
-        reply(self.open_panel(request.run_id).await)
+        reply(self.open_panel(request.run_id, true).await)
     }
 }
 impl McpServer {
@@ -435,13 +435,22 @@ impl McpServer {
             json!({"id":id,"started":true,"statusCommand":format!("codex-wf status {id}"),"stopCommand":format!("codex-wf stop {id}")}),
         )
     }
-    async fn open_panel(&self, id: String) -> Result<serde_json::Value, String> {
+    async fn open_panel(&self, id: String, explicit: bool) -> Result<serde_json::Value, String> {
         let dir = commands::select_run(&self.root, Some(&id))?;
-        let cwd = crate::runner::RunConfig::load(&dir)?.cwd;
+        let config = crate::runner::RunConfig::load(&dir)?;
         let root = self.root.clone();
         let panel_id = id.clone();
-        match tokio::task::spawn_blocking(move || crate::terminal::open(&root, &panel_id, &cwd))
-            .await
+        let settings = config.settings.unwrap_or_default();
+        match tokio::task::spawn_blocking(move || {
+            crate::terminal::open_configured(
+                &root,
+                &panel_id,
+                &config.cwd,
+                &settings.panel,
+                explicit,
+            )
+        })
+        .await
         {
             Ok(outcome) => Ok(json!({"runId":id,"panel":outcome})),
             Err(error) => Ok(
@@ -473,7 +482,7 @@ impl McpServer {
         let id = tokio::task::spawn_blocking(move || pending.launch(commands::launch_runner))
             .await
             .map_err(|e| e.to_string())??;
-        let panel=self.open_panel(id.clone()).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
+        let panel=self.open_panel(id.clone(), false).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
         // A read failure after launching must not pretend the start failed;
         // keep the id so callers do not accidentally prepare a duplicate.
         let notification = commands::select_run(&self.root, Some(&id))

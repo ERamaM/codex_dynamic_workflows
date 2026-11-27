@@ -115,6 +115,8 @@ impl WorkflowService {
                 .budget
                 .or_else(|| previous.as_ref().and_then(|c| c.budget)),
         );
+        config.settings = previous.as_ref().and_then(|config| config.settings.clone());
+        config.max_concurrent = previous.as_ref().and_then(|config| config.max_concurrent);
         config.source_path = source_path.or_else(|| {
             previous
                 .as_ref()
@@ -137,6 +139,7 @@ impl WorkflowService {
         let staging = StagedRun(Some(candidate.clone()));
         let (mut preview, references) =
             commands::preview_with_references(&candidate, resume.as_ref())?;
+        let mut config = RunConfig::load(&candidate)?;
         config.prepared_references = references;
         crate::runner::write_json(&candidate.path().join("run.json"), &config)?;
         if let Some(session) = &config.notification_session {

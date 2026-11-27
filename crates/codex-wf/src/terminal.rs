@@ -6,6 +6,7 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use wf_core::config::{PanelConfig, PanelPreference};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Platform {
@@ -136,6 +137,16 @@ fn manual(env: &TerminalEnv, id: &str) -> String {
 }
 #[must_use]
 pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
+    plan_configured_panel(env, run_id, cwd, &PanelConfig::default())
+}
+
+#[must_use]
+pub fn plan_configured_panel(
+    env: &TerminalEnv,
+    run_id: &str,
+    cwd: &Path,
+    panel: &PanelConfig,
+) -> PanelPlan {
     let fallback = |reason: &str| PanelPlan::Manual {
         command: manual(env, run_id),
         reason: reason.into(),
@@ -145,7 +156,20 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
     }
     let displayed = display_path(cwd, env.platform);
     let cwd = displayed.as_ref();
-    if env.platform == Platform::Linux && env.tmux.is_some() {
+    let preferred = panel.preferred;
+    if preferred == PanelPreference::Manual {
+        return fallback("panel is configured for manual opening");
+    }
+    if !matches!(
+        preferred,
+        PanelPreference::Auto | PanelPreference::Tmux | PanelPreference::Wt
+    ) {
+        return fallback("configured terminal is not available in this version");
+    }
+    if matches!(preferred, PanelPreference::Auto | PanelPreference::Tmux)
+        && env.platform == Platform::Linux
+        && env.tmux.is_some()
+    {
         let (Some(program), Some(pane)) = (&env.tmux_program, &env.tmux_pane) else {
             return fallback("tmux executable or calling pane is unavailable");
         };
@@ -154,16 +178,22 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
             cwd,
             &["split-window", "-h", "-d", "-t", pane, "--"],
         );
+        command
+            .args
+            .insert(1, format!("{:.0}%", 100.0 * panel.split_size).into());
+        command.args.insert(1, "-l".into());
         command.args.extend(panel_args(env, run_id));
         return PanelPlan::Tmux(command);
     }
-    if env.wt_session.is_some()
+    if matches!(preferred, PanelPreference::Auto | PanelPreference::Wt)
+        && env.wt_session.is_some()
         && let Some(wt) = &env.wt
     {
+        let size = panel.split_size.to_string();
         let mut command = CommandSpec::new(
             wt.clone(),
             cwd,
-            &["-w", "0", "split-pane", "-V", "--size", "0.45"],
+            &["-w", "0", "split-pane", "-V", "--size", &size],
         );
         if env.platform == Platform::Linux {
             let Some(distro) = &env.distro else {
@@ -198,7 +228,8 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
             .extend([";", "move-focus", "previous"].map(OsString::from));
         return PanelPlan::WindowsTerminal(command);
     }
-    if env.platform == Platform::Windows
+    if preferred == PanelPreference::Auto
+        && env.platform == Platform::Windows
         && let Some(program) = &env.console_host
     {
         // Inbox conhost can launch a client directly, including without Windows Terminal:
@@ -220,10 +251,20 @@ pub fn open_with(
     env: &TerminalEnv,
     id: &str,
     cwd: &Path,
+    launch: impl FnMut(&CommandSpec) -> Result<(), String>,
+) -> PanelOutcome {
+    open_configured_with(env, id, cwd, &PanelConfig::default(), launch)
+}
+
+fn open_configured_with(
+    env: &TerminalEnv,
+    id: &str,
+    cwd: &Path,
+    panel: &PanelConfig,
     mut launch: impl FnMut(&CommandSpec) -> Result<(), String>,
 ) -> PanelOutcome {
     let command = manual(env, id);
-    let spec = match plan_panel(env, id, cwd) {
+    let spec = match plan_configured_panel(env, id, cwd, panel) {
         PanelPlan::Manual { reason, .. } => {
             return PanelOutcome {
                 opened: false,
@@ -353,8 +394,23 @@ fn launch_console(spec: &CommandSpec) -> Result<(), String> {
 /// Panel failures become visible fallback commands and never fail the workflow.
 #[must_use]
 pub fn open(root: &Path, id: &str, cwd: &Path) -> PanelOutcome {
+    open_configured(root, id, cwd, &PanelConfig::default(), true)
+}
+
+pub(crate) fn open_configured(
+    root: &Path,
+    id: &str,
+    cwd: &Path,
+    panel: &PanelConfig,
+    explicit: bool,
+) -> PanelOutcome {
     match TerminalEnv::current(root.into()) {
-        Ok(env) => open_with(&env, id, cwd, execute),
+        Ok(env) if !explicit && !panel.auto_open => PanelOutcome {
+            opened: false,
+            command: manual(&env, id),
+            warning: None,
+        },
+        Ok(env) => open_configured_with(&env, id, cwd, panel, execute),
         Err(error) => PanelOutcome {
             opened: false,
             command: format!("codex-wf watch {id}"),

@@ -10,6 +10,7 @@ pub struct Limits {
     pub large_warning: usize,
     pub script_memory: usize,
     pub script_stall: Duration,
+    pub default_agent_stall_ms: u64,
 }
 
 impl Default for Limits {
@@ -22,6 +23,7 @@ impl Default for Limits {
             large_warning: 25,
             script_memory: 64 * 1024 * 1024,
             script_stall: Duration::from_secs(30),
+            default_agent_stall_ms: 600_000,
         }
     }
 }

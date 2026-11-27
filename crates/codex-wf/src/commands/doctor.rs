@@ -65,6 +65,7 @@ fn inspect(
     cwd: &Path,
 ) -> DoctorReport {
     let mut report = DoctorReport::default();
+    check_workflow_config(&mut report, paths, cwd);
     match version.and_then(|s| install::minimum_version(&s)) {
         Ok(version) => report.add(
             "version",
@@ -220,5 +221,41 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
             },
             skill.display().to_string(),
         );
+    }
+}
+
+fn check_workflow_config(report: &mut DoctorReport, paths: &InstallPaths, cwd: &Path) {
+    match wf_store::config::load(&paths.state_root, cwd) {
+        Ok(config) => {
+            report.add(
+                "workflow_config",
+                "ok",
+                format!(
+                    "concurrency {}, backend {:?}, panel {:?}",
+                    config.limits.max_concurrent, config.backend.mode, config.panel.preferred
+                ),
+            );
+            if let Ok(global) = wf_store::config::load_global(&paths.state_root)
+                && let Some(seconds) = global
+                    .retention
+                    .clean_days()
+                    .and_then(|days| days.checked_mul(86_400))
+                && let Ok(cleanup) = super::clean_runs(
+                    &paths.state_root,
+                    &super::CleanOptions {
+                        older_than: std::time::Duration::from_secs(seconds),
+                        apply: false,
+                        now: std::time::SystemTime::now(),
+                    },
+                )
+            {
+                report.add(
+                    "workflow_retention",
+                    "ok",
+                    format!("{} eligible runs", cleanup.candidates.len()),
+                );
+            }
+        }
+        Err(error) => report.add("workflow_config", "error", error),
     }
 }

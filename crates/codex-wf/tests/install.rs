@@ -460,3 +460,17 @@ async fn install_recovers_ownership_when_manifest_commit_was_interrupted() {
     assert!(!pending.exists());
     uninstall(&paths).unwrap();
 }
+
+#[tokio::test]
+async fn doctor_reports_invalid_config_toml() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    std::fs::write(paths.state_root.join("config.toml"), "[limits\ninvalid").unwrap();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(report.checks.iter().any(|check| {
+        check.name == "workflow_config"
+            && check.level == "error"
+            && check.message.contains("config.toml")
+    }));
+}

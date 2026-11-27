@@ -86,7 +86,7 @@ fn cleanup_cli_defaults_to_preview_and_requires_apply() {
         cli.command,
         Command::Clean {
             apply: false,
-            older_than: 30,
+            older_than: None,
             ..
         }
     ));
@@ -96,7 +96,7 @@ fn cleanup_cli_defaults_to_preview_and_requires_apply() {
         cli.command,
         Command::Clean {
             apply: true,
-            older_than: 7,
+            older_than: Some(7),
             ..
         }
     ));

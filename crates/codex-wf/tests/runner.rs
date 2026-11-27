@@ -574,3 +574,39 @@ async fn busy_script_can_be_stopped_through_control() {
         })
         .await;
 }
+
+#[tokio::test]
+async fn prepared_execution_uses_saved_defaults_after_settings_change() {
+    let root = tempfile::tempdir().unwrap();
+    let global = root.path().join("config.toml");
+    std::fs::write(
+        &global,
+        "[limits]\nmax_concurrent=2\n[defaults]\nmodel='recorded-model'\neffort='medium'",
+    )
+    .unwrap();
+    let mut config = config(root.path());
+    config.max_concurrent = Some(1);
+    let dir = prepare_run(root.path(),
+        "export const meta={name:'settings',description:'Persist settings'}; return await agent('fixture');",
+        &config,
+    ).unwrap();
+    let saved = RunConfig::load(&dir).unwrap().settings.unwrap();
+    assert_eq!(saved.limits.max_concurrent, 1);
+    std::fs::write(&global, "[defaults]\nmodel='new-model'").unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![FakePlan {
+        delay: Duration::ZERO,
+        events: vec![],
+        outcome: AgentOutcome::Completed {
+            text: "ok".into(),
+            value: None,
+            worktree: None,
+        },
+    }]));
+    let output = codex_wf::runner::execute(dir, backend.clone())
+        .await
+        .unwrap();
+    assert_eq!(output.status, RunStatus::Completed);
+    let request = &backend.requests().unwrap()[0];
+    assert_eq!(request.model.as_deref(), Some("recorded-model"));
+    assert_eq!(request.effort.as_deref(), Some("medium"));
+}

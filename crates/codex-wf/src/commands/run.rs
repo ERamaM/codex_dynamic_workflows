@@ -24,6 +24,8 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
     {
         return Err("concurrency must be between 1 and 16".into());
     }
+    let mut config = config.clone();
+    config.resolve_settings(root)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_err(|e| e.to_string())?
@@ -33,7 +35,7 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
     fs::write(dir.script_path(), source).map_err(|e| e.to_string())?;
     write_json(&dir.path().join("meta.json"), &script.meta)?;
     write_json(&dir.path().join("args.json"), &config.args)?;
-    write_json(&dir.path().join("run.json"), config)?;
+    write_json(&dir.path().join("run.json"), &config)?;
     RunnerState {
         status: "prepared".into(),
         pid: None,

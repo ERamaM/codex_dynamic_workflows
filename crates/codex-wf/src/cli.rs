@@ -70,8 +70,8 @@ pub enum Command {
     List,
     /// Preview old runs; deletion requires --apply. Active runs and retained worktrees are preserved.
     Clean {
-        #[arg(long, default_value_t = 30)]
-        older_than: u64,
+        #[arg(long)]
+        older_than: Option<u64>,
         #[arg(long, conflicts_with = "apply")]
         dry_run: bool,
         #[arg(long)]
@@ -200,7 +200,15 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     }
     Ok(())
 }
-fn clean_cli(root: &std::path::Path, days: u64, apply: bool) -> Result<(), String> {
+fn clean_cli(root: &std::path::Path, days: Option<u64>, apply: bool) -> Result<(), String> {
+    let days = if let Some(days) = days {
+        days
+    } else {
+        wf_store::config::load_global(root)?
+            .retention
+            .clean_days()
+            .ok_or("retention is disabled; specify --older-than to clean runs")?
+    };
     let seconds = days.checked_mul(86400).ok_or("cleanup age overflows")?;
     let options = commands::CleanOptions {
         older_than: std::time::Duration::from_secs(seconds),

@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
     time::SystemTime,
 };
-use wf_core::{AgentBackend, EventSink, Limits, RunEvent, RunStatus, SourceIdentity};
+use wf_core::{AgentBackend, EventSink, RunEvent, RunStatus, SourceIdentity};
 use wf_engine::{
     ReusePolicy, RunInput, RunOutput, Scheduler, WorktreeVerifier, parse_script, run_workflow,
 };
@@ -23,6 +23,8 @@ pub struct RunConfig {
     #[serde(default)]
     pub source_origin: Option<String>,
     pub max_concurrent: Option<usize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub settings: Option<wf_core::config::WorkflowConfig>,
     #[serde(default)]
     pub notification_session: Option<wf_watch::SessionRef>,
     #[serde(default)]
@@ -59,6 +61,7 @@ impl RunConfig {
             source_path: None,
             source_origin: None,
             max_concurrent: None,
+            settings: None,
             notification_session: None,
             prepared_references: PreparedReferences::default(),
             owner: None,
@@ -70,6 +73,18 @@ impl RunConfig {
         read_json(&dir.path().join("run.json"))
     }
 
+    pub(crate) fn resolve_settings(&mut self, root: &Path) -> Result<(), String> {
+        let mut settings = match self.settings.take() {
+            Some(settings) => settings,
+            None => wf_store::config::load(root, &self.cwd)?,
+        };
+        if let Some(concurrency) = self.max_concurrent {
+            settings.limits.max_concurrent = concurrency;
+        }
+        settings.validate()?;
+        self.settings = Some(settings);
+        Ok(())
+    }
     pub(crate) fn is_owned_by(&self, caller: &WorkflowOwner) -> bool {
         if let Some(owner) = &self.owner {
             return owner == caller;
@@ -234,11 +249,14 @@ pub async fn execute_with_notifier(
     let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
     let script = parse_script(&source).map_err(|e| e.to_string())?;
     let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
-    let mut limits = Limits::default();
+    let settings = config.settings.clone().unwrap_or_default();
+    settings.validate()?;
+    let mut limits = settings.engine_limits();
     if let Some(concurrency) = config.max_concurrent {
         limits.max_concurrent = concurrency;
     }
     let mut scheduler = Scheduler::new(backend, limits.clone(), config.budget)?
+        .with_configured_defaults(settings.defaults)
         .with_sink(sink.clone())
         .with_agent_types(agent_registry(&dir, &config)?, script.meta.sandbox)
         .with_workflows(child_source(&dir, &config)?);
@@ -289,14 +307,12 @@ pub async fn execute_with_notifier(
         },
         scheduler.clone(),
     )?;
-    let workflow = async {
-        receiver.await.unwrap_or_else(|error| RunOutput {
-            result: Value::Null,
-            status: RunStatus::Failed {
-                message: format!("workflow worker stopped: {error}"),
-            },
-        })
-    };
+    let workflow = wait_vm(
+        receiver,
+        settings.limits.default_timeout_ms,
+        &scheduler,
+        sink.as_ref(),
+    );
     tokio::pin!(workflow);
     let closing = tokio_util::sync::CancellationToken::new();
     let control = control::serve(
@@ -325,6 +341,37 @@ pub async fn execute_with_notifier(
     state.save(&dir)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
+}
+
+async fn wait_vm(
+    mut receiver: tokio::sync::oneshot::Receiver<RunOutput>,
+    timeout: u64,
+    scheduler: &Scheduler,
+    sink: &RunSink,
+) -> RunOutput {
+    let exit = if timeout == 0 {
+        receiver.await
+    } else {
+        tokio::select! {
+            biased;
+            exit = &mut receiver => exit,
+            () = tokio::time::sleep(std::time::Duration::from_millis(timeout)) => {
+                let warning = sink.emit(&RunEvent::Limit { message: format!("workflow wall timeout ({timeout} ms)") });
+                scheduler.stop();
+                let _ = receiver.await;
+                return RunOutput {
+                    result: Value::Null,
+                    status: RunStatus::Failed { message: warning.err().unwrap_or_else(|| "workflow wall timeout".into()) },
+                };
+            }
+        }
+    };
+    exit.unwrap_or_else(|error| RunOutput {
+        result: Value::Null,
+        status: RunStatus::Failed {
+            message: format!("workflow worker stopped: {error}"),
+        },
+    })
 }
 
 fn agent_registry(dir: &RunDir, config: &RunConfig) -> Result<Arc<wf_store::AgentTypes>, String> {
