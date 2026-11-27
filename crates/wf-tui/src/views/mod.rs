@@ -241,7 +241,7 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
         || "time ?".into(),
         |d| format!("{:02}:{:02}", d.as_secs() / 60, d.as_secs() % 60),
     );
-    let warnings = match model.limits.len() + model.result_limits().len() {
+    let warnings = match model.distinct_limits().len() {
         0 => String::new(),
         1 => " · ! 1 warning".into(),
         n => format!(" · ! {n} warnings"),
@@ -254,12 +254,12 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
         Line::raw(format!("{usage} · {elapsed}{warnings}")),
     ]
 }
-fn footer(state: &RenderState<'_>, view: &View, width: u16) -> String {
+fn footer(state: &RenderState<'_>, view: &View, width: u16, compact: bool) -> String {
     if state.dialog == Dialog::SaveWorkflow {
         return "Save: 1 project · 2 personal · Esc cancel".into();
     }
     if state.dialog == Dialog::ConfirmStop {
-        if width < 60 {
+        if compact {
             return "Stop? y/n · q quit".into();
         }
         let name = state
@@ -267,13 +267,19 @@ fn footer(state: &RenderState<'_>, view: &View, width: u16) -> String {
             .iter()
             .find(|m| Some(m.run_id.as_str()) == state.confirm_target)
             .map_or("this run", |m| m.name.as_str());
-        let name = theme::line(name).chars().take(30).collect::<String>();
+        let name = theme::line(name);
+        if compact {
+            let suffix = "? y/n";
+            let name = theme::clipped(&name, usize::from(width).saturating_sub(5 + suffix.len()));
+            return format!("Stop {name}{suffix}");
+        }
+        let name = theme::clipped(&name, usize::from(width).saturating_sub(6));
         return format!("Stop {name}?\ny confirm · n/Esc cancel · q close panel");
     }
     if let Some(notice) = state.notice {
         return theme::line(notice);
     }
-    if width < 60 {
+    if compact {
         return "↑↓ move  q quit  ↵ open".into();
     }
     let first = if matches!(view, View::Detail { .. }) {
@@ -335,7 +341,13 @@ pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {
         frame.render_widget(Paragraph::new("No runs. Waiting for events…"), layout[1]);
     }
     frame.render_widget(
-        Paragraph::new(footer(state, effective, area.width)).wrap(Wrap { trim: false }),
+        Paragraph::new(footer(
+            state,
+            effective,
+            area.width,
+            area.width < 60 || footer_height == 1,
+        ))
+        .wrap(Wrap { trim: false }),
         layout[2],
     );
 }

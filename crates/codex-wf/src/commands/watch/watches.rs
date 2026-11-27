@@ -1,14 +1,15 @@
 use super::{EventReader, RunEvent, RunModel, RunStatus, WatchState, commands};
 use commands::watcher::{self, WatchDefinition, WatchPaths};
+use std::time::SystemTime;
 #[derive(Debug)]
 pub(super) struct WatchEntry {
     pub(super) paths: WatchPaths,
     reader: EventReader,
     index: usize,
+    pub(super) created: Option<SystemTime>,
 }
 impl WatchState {
-    pub(super) fn discover_watches(&mut self) -> Result<(), String> {
-        let mut models = vec![];
+    pub(super) fn discover_watches(&mut self, models: &mut Vec<RunModel>) -> Result<(), String> {
         for paths in watcher::list(&self.root)? {
             if self.only.as_ref().is_some_and(|id| id != paths.id())
                 || self
@@ -33,9 +34,9 @@ impl WatchState {
                 reader: EventReader::open(paths.events()),
                 paths,
                 index: self.app.models.len() + models.len() - 1,
+                created: None,
             });
         }
-        self.app.extend_runs(models);
         Ok(())
     }
     pub(super) fn poll_watches(&mut self, discover: bool) -> Result<(), String> {
@@ -63,6 +64,11 @@ impl WatchState {
                     return Err("watcher log id mismatch".into());
                 }
                 model.apply(&event);
+            }
+            if entry.created.is_none() {
+                entry.created = std::fs::metadata(entry.paths.events())
+                    .ok()
+                    .and_then(|metadata| metadata.created().ok());
             }
             let state = match watcher::status(&self.root, entry.paths.id()) {
                 Ok(state) => state,

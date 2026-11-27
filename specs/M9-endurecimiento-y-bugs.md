@@ -267,6 +267,11 @@ La validación de hito queda pendiente.
 
 ## Tarea 7: `wf-tui` — Lector de eventos, renderizado Unicode/Windows y UX básica
 
+**Progreso:** seis regresiones RED→GREEN cubren el lector, historial, Unicode, teclas y renderizado del panel.
+El lector confirma el offset por líneas completas. El panel conserva hasta 500 mensajes por historial y el
+texto de salida de las últimas 50 herramientas. Los avisos se muestran sin duplicados y el error queda visible.
+
+
 **Bugs cubiertos:** TUI #1 (`EventReader` crash-tail corruption), #2 (retención de memoria `pending` y colecciones sin cota), #3 (`\r\n` literal y Bidi), #4 (`Progress` oculta `Error:` y duplica límites), #5 (footer en `height <= 5` y ancho CJK en `ConfirmStop`), #6 (filtro invisible en `Runs` y `Agents` vacío), #7 (vista inicial 1 workflow + 1 watcher + `elapsed` de watchers), #8 (`current_phase` en resume), #9 (panic hook, `KeyEventKind::Release`, burst redraws), #10 (`Detail` `.take(height)`, `clipped()` sin asignaciones por char), #11 (texto watcher, CapsLock/Ctrl+Shift+C).
 
 **Archivos:** modifica `crates/wf-tui/src/{reader.rs,model.rs,theme.rs,terminal.rs,app.rs,input.rs}` y `crates/wf-tui/src/views/{mod.rs,progress.rs,detail.rs,runs.rs,agents.rs}`.

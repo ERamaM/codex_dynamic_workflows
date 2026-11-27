@@ -4,6 +4,8 @@ use ratatui::{
     text::{Line, Span},
 };
 use std::fmt::Write;
+use unicode_segmentation::UnicodeSegmentation;
+use unicode_width::UnicodeWidthStr;
 use wf_core::{ActivityKind, AgentEvent, RunStatus, ToolDetail, ToolStatus};
 
 pub(crate) fn tool_line(name: &str, status: ToolStatus, detail: Option<&ToolDetail>) -> String {
@@ -66,27 +68,25 @@ pub(crate) fn activity_text(event: &AgentEvent) -> String {
     }
 }
 
-fn clipped(text: &str, width: usize) -> String {
-    if Line::raw(text).width() <= width {
+pub(crate) fn clipped(text: &str, width: usize) -> String {
+    if UnicodeWidthStr::width(text) <= width {
         return text.to_owned();
     }
     if width == 0 {
         return String::new();
     }
-    let mut output = String::new();
+    let mut end = 0;
     let mut used = 0;
-    for ch in text.chars() {
-        let size = Span::raw(ch.to_string()).width();
-        if used + size > width - 1 {
+    for grapheme in text.graphemes(true) {
+        let size = grapheme.width();
+        if used + size >= width {
             break;
         }
         used += size;
-        output.push(ch);
+        end += grapheme.len();
     }
-    output.push('…');
-    output
+    format!("{}…", &text[..end])
 }
-
 pub(crate) fn agent_lines(
     agent: &AgentModel,
     monochrome: bool,
@@ -112,10 +112,16 @@ pub(crate) fn style(color: Color, monochrome: bool) -> Style {
 }
 pub(crate) fn safe(text: &str) -> String {
     let mut output = String::with_capacity(text.len());
-    for ch in text.chars() {
+    let mut chars = text.chars().peekable();
+    while let Some(ch) = chars.next() {
+        if ch == '\r' && chars.peek() == Some(&'\n') {
+            continue;
+        }
         if ch == '\t' {
             output.push_str("    ");
-        } else if ch.is_control() && ch != '\n' {
+        } else if (ch.is_control() && ch != '\n')
+            || matches!(ch, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}' | '\u{200e}' | '\u{200f}' | '\u{061c}')
+        {
             output.extend(ch.escape_default());
         } else {
             output.push(ch);
@@ -159,7 +165,7 @@ pub(crate) fn tokens(agent: &AgentModel) -> String {
 }
 pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> {
     let (tag, color) = agent_tag(agent);
-    let tools = if agent.tools.len() == 1 {
+    let tools = if agent.tools_total == 1 {
         "tool"
     } else {
         "tools"
@@ -170,7 +176,7 @@ pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> 
             " {} · {} · {} {tools} · tokens {}",
             line(agent.label()),
             line(&model_label(agent)),
-            agent.tools.len(),
+            agent.tools_total,
             tokens(agent)
         )),
     ])
@@ -183,5 +189,18 @@ fn model_label(agent: &AgentModel) -> String {
             model.as_deref().unwrap_or("default"),
             effort.as_deref().unwrap_or("default")
         ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::safe;
+
+    #[test]
+    fn safe_normalizes_crlf_and_escapes_bidi_controls() {
+        assert_eq!(
+            safe("first\r\nsecond\u{202e}\u{2066}\u{200f}\u{061c}\r"),
+            "first\nsecond\\u{202e}\\u{2066}\\u{200f}\\u{61c}\\r"
+        );
     }
 }

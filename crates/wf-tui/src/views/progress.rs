@@ -5,7 +5,7 @@ use ratatui::{
     layout::{Constraint, Layout, Rect},
     style::Color,
     text::{Line, Span},
-    widgets::{Block, Borders, ListItem, Paragraph, Wrap},
+    widgets::{Block, Borders, ListItem, Paragraph},
 };
 use wf_core::RunStatus;
 fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
@@ -41,22 +41,35 @@ fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
     )))
 }
 pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>, model: &RunModel) {
-    let mut messages = model
+    let limits = model.distinct_limits();
+    let mut messages: Vec<_> = model
         .logs
         .iter()
-        .map(|s| theme::line(s))
-        .collect::<Vec<_>>();
-    messages.extend(model.limits.iter().map(|s| format!("! {}", theme::line(s))));
+        .filter(|log| !limits.contains(&log.as_str()))
+        .map(|log| theme::line(log))
+        .collect();
     messages.extend(
-        model
-            .result_limits()
-            .iter()
-            .map(|s| format!("! {}", theme::line(s))),
+        limits
+            .into_iter()
+            .map(|limit| format!("! {}", theme::line(limit))),
     );
-    if let Some(RunStatus::Failed { message }) = &model.terminal {
-        messages.push(format!("Error: {}", theme::line(message)));
+    let dropped = model.logs_dropped.saturating_add(model.limits_dropped);
+    if dropped > 0 {
+        messages.insert(0, format!("{dropped} older messages omitted"));
     }
-    let log_height = if messages.is_empty() { 0 } else { 4 };
+    let failed = if let Some(RunStatus::Failed { message }) = &model.terminal {
+        messages.push(format!("Error: {}", theme::line(message)));
+        true
+    } else {
+        false
+    };
+    let log_height = if messages.is_empty() {
+        0
+    } else if area.height >= 8 {
+        area.height.saturating_sub(5).min(4)
+    } else {
+        u16::from(failed && area.height > 0)
+    };
     let layout = Layout::vertical([Constraint::Min(0), Constraint::Length(log_height)]).split(area);
     let items = progress_rows(model, state.filter)
         .into_iter()
@@ -89,25 +102,27 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
     );
     if log_height > 0 {
         let count = messages.len();
+        let bordered = log_height > 2;
+        let shown = usize::from(if bordered { log_height - 2 } else { log_height });
+        let width = usize::from(layout[1].width.saturating_sub(if bordered { 2 } else { 0 }));
         let visible = messages
             .into_iter()
             .rev()
-            .take(2)
+            .take(shown)
             .collect::<Vec<_>>()
             .into_iter()
             .rev()
-            .map(Line::raw)
+            .map(|line| Line::raw(theme::clipped(&line, width)))
             .collect::<Vec<_>>();
-        frame.render_widget(
-            Paragraph::new(visible)
-                .block(Block::default().borders(Borders::ALL).title(if count == 1 {
-                    "Notices and log (1 message)".into()
-                } else {
-                    format!("Notices and log (latest {} of {count})", count.min(2))
-                }))
-                .style(theme::style(Color::Yellow, state.monochrome))
-                .wrap(Wrap { trim: false }),
-            layout[1],
-        );
+        let mut log = Paragraph::new(visible).style(theme::style(Color::Yellow, state.monochrome));
+        if bordered {
+            let title: String = if count == 1 {
+                "Notices and log (1 message)".into()
+            } else {
+                format!("Notices and log (latest {} of {count})", count.min(shown))
+            };
+            log = log.block(Block::default().borders(Borders::ALL).title(title));
+        }
+        frame.render_widget(log, layout[1]);
     }
 }

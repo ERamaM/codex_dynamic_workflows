@@ -32,20 +32,18 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>)
             ])
         })
         .collect();
+    let title = if state.filter == super::AgentFilter::All {
+        "Runs".into()
+    } else {
+        format!("Runs · {}", state.filter.label())
+    };
     if items.is_empty() {
         frame.render_widget(
             Paragraph::new("No runs match this filter")
-                .block(Block::default().borders(Borders::ALL).title("Runs")),
+                .block(Block::default().borders(Borders::ALL).title(title)),
             area,
         );
         return;
     }
-    list(
-        frame,
-        area,
-        items,
-        state.selected,
-        "Runs".into(),
-        state.monochrome,
-    );
+    list(frame, area, items, state.selected, title, state.monochrome);
 }

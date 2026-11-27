@@ -222,6 +222,7 @@ pub(super) fn render(
     let lines = wrapped(agent, state.expanded, state.monochrome, inner.width)
         .into_iter()
         .skip(state.scroll)
+        .take(usize::from(inner.height))
         .collect::<Vec<_>>();
     frame.render_widget(Paragraph::new(lines).block(block), area);
 }

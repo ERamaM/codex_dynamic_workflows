@@ -1,6 +1,17 @@
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, ToolStatus};
 
+const HISTORY_LIMIT: usize = 500;
+const TOOL_TAIL_LIMIT: usize = 50;
+
+fn remember(history: &mut Vec<String>, dropped: &mut usize, message: String) {
+    if history.len() >= HISTORY_LIMIT {
+        history.remove(0);
+        *dropped = dropped.saturating_add(1);
+    }
+    history.push(message);
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum AgentState {
     #[default]
@@ -30,6 +41,8 @@ pub struct AgentModel {
     pub usage_known: bool,
     pub tools: Vec<ToolCall>,
     pub diagnostics: Vec<String>,
+    pub diagnostics_dropped: usize,
+    pub tools_total: usize,
     pub outcome: Option<AgentOutcome>,
     pub reused: bool,
     pub defaults: Option<wf_core::ModelDefaults>,
@@ -49,6 +62,8 @@ impl AgentModel {
             usage_known: false,
             tools: vec![],
             diagnostics: vec![],
+            diagnostics_dropped: 0,
+            tools_total: 0,
             outcome: None,
             reused: false,
             defaults: None,
@@ -73,7 +88,15 @@ impl AgentModel {
                 self.activity.pop_front();
                 self.activity_dropped = self.activity_dropped.saturating_add(1);
             }
-            self.activity.push_back(event.clone());
+            let mut event = event.clone();
+            if let AgentEvent::ToolCall {
+                detail: Some(detail),
+                ..
+            } = &mut event
+            {
+                detail.output_tail = None;
+            }
+            self.activity.push_back(event);
         }
         match event {
             AgentEvent::Tokens { input, output } => {
@@ -86,17 +109,31 @@ impl AgentModel {
                 status,
                 detail,
             } => {
-                if *status != ToolStatus::InProgress
-                    && let Some(call) =
-                        self.tools.iter_mut().rev().find(|call| {
-                            call.name == *name && call.status == ToolStatus::InProgress
-                        })
-                {
+                let cutoff = self.tools.len().saturating_sub(TOOL_TAIL_LIMIT);
+                let pending = if *status == ToolStatus::InProgress {
+                    None
+                } else {
+                    self.tools.iter().rposition(|call| {
+                        call.name == *name && call.status == ToolStatus::InProgress
+                    })
+                };
+                if let Some(index) = pending {
+                    let call = &mut self.tools[index];
                     call.status = *status;
-                    if detail.is_some() {
-                        call.detail.clone_from(detail);
+                    if let Some(detail) = detail {
+                        let mut detail = detail.clone();
+                        if index < cutoff {
+                            detail.output_tail = None;
+                        }
+                        call.detail = Some(detail);
                     }
                 } else {
+                    if let Some(index) = self.tools.len().checked_sub(TOOL_TAIL_LIMIT)
+                        && let Some(detail) = &mut self.tools[index].detail
+                    {
+                        detail.output_tail = None;
+                    }
+                    self.tools_total = self.tools_total.saturating_add(1);
                     self.tools.push(ToolCall {
                         name: name.clone(),
                         status: *status,
@@ -104,7 +141,13 @@ impl AgentModel {
                     });
                 }
             }
-            AgentEvent::Diagnostic { message } => self.diagnostics.push(message.clone()),
+            AgentEvent::Diagnostic { message } => {
+                remember(
+                    &mut self.diagnostics,
+                    &mut self.diagnostics_dropped,
+                    message.clone(),
+                );
+            }
             AgentEvent::Started { .. } | AgentEvent::Heartbeat | AgentEvent::Activity { .. } => {}
         }
     }
@@ -143,8 +186,19 @@ pub struct RunModel {
     pub result: Option<serde_json::Value>,
     pub logs: Vec<String>,
     pub limits: Vec<String>,
+    pub logs_dropped: usize,
+    pub limits_dropped: usize,
 }
 impl RunModel {
+    pub(crate) fn distinct_limits(&self) -> Vec<&str> {
+        let mut seen = BTreeSet::new();
+        self.limits
+            .iter()
+            .map(String::as_str)
+            .chain(self.result_limits())
+            .filter(|message| seen.insert(*message))
+            .collect()
+    }
     fn ensure_phase(&mut self, title: &str) {
         if !self.phases.iter().any(|p| p == title) {
             self.phases.push(title.into());
@@ -181,6 +235,7 @@ impl RunModel {
                 }
                 self.terminal = None;
                 self.entered_phases.clear();
+                self.current_phase = None;
                 self.result = None;
                 self.paused = false;
             }
@@ -226,11 +281,19 @@ impl RunModel {
                 let agent = self.agent(id);
                 agent.attempt = *attempt;
                 agent.state = AgentState::Running;
-                agent.diagnostics.push(format!("Retry {attempt}: {reason}"));
+                remember(
+                    &mut agent.diagnostics,
+                    &mut agent.diagnostics_dropped,
+                    format!("Retry {attempt}: {reason}"),
+                );
             }
             RunEvent::Paused { paused } => self.paused = *paused,
-            RunEvent::Log { message } => self.logs.push(message.clone()),
-            RunEvent::Limit { message } => self.limits.push(message.clone()),
+            RunEvent::Log { message } => {
+                remember(&mut self.logs, &mut self.logs_dropped, message.clone());
+            }
+            RunEvent::Limit { message } => {
+                remember(&mut self.limits, &mut self.limits_dropped, message.clone());
+            }
             RunEvent::RunFinished { status, result } => {
                 self.terminal = Some(status.clone());
                 self.result.clone_from(result);

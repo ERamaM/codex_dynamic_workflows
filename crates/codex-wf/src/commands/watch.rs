@@ -88,8 +88,8 @@ impl WatchState {
             });
             models.push(model);
         }
+        self.discover_watches(&mut models)?;
         self.app.extend_runs(models);
-        self.discover_watches()?;
         Ok(())
     }
     /// # Errors
@@ -182,7 +182,7 @@ impl WatchState {
             .ok_or("no control action selected")?;
         if self.watches.iter().any(|entry| entry.paths.id() == id) {
             if command != &ControlCommand::Stop {
-                return Err("monitor/loop supports stop only".into());
+                return Err("Monitors and loops only support Stop".into());
             }
             return commands::watcher::request_stop(&self.root, id);
         }
@@ -215,17 +215,19 @@ impl WatchState {
     #[must_use]
     pub fn elapsed(&self) -> Option<Duration> {
         let id = self.app.selected_run_id()?;
-        let entry = self.entries.iter().find(|e| e.id == id)?;
+        let (events, created) = if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
+            (entry.dir.events_path(), entry.created?)
+        } else {
+            let entry = self.watches.iter().find(|entry| entry.paths.id() == id)?;
+            (entry.paths.events(), entry.created?)
+        };
         let end = if self.app.read_only() {
             // The final event file timestamp stops archived durations from growing.
-            std::fs::metadata(entry.dir.events_path())
-                .ok()?
-                .modified()
-                .ok()?
+            std::fs::metadata(events).ok()?.modified().ok()?
         } else {
             SystemTime::now()
         };
-        end.duration_since(entry.created?).ok()
+        end.duration_since(created).ok()
     }
 }
 /// Follow persistent state and send explicitly requested control messages.

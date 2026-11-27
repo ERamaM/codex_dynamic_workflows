@@ -258,3 +258,58 @@ fn panel_reader_waits_for_an_in_progress_append() {
     );
     thread.join().unwrap();
 }
+
+#[test]
+fn event_reader_recovers_cleanly_after_crash_tail_truncation_shorter_or_longer() {
+    let root = tempfile::tempdir().unwrap();
+    let path = root.path().join("events.jsonl");
+    let record = |message: &str| {
+        serde_json::to_string(&RunEvent::Log {
+            message: message.into(),
+        })
+        .unwrap()
+            + "\n"
+    };
+    let base = record("original");
+    for crash_tail in [
+        "{",
+        "{unfinished JSON payload crossing the new end of the file",
+    ] {
+        fs::write(&path, format!("{base}{crash_tail}")).unwrap();
+        let mut reader = EventReader::open(&path);
+        assert_eq!(reader.poll().unwrap().len(), 1);
+        fs::write(&path, format!("{base}{}", record("recovered"))).unwrap();
+        assert_eq!(
+            reader.poll().unwrap(),
+            vec![RunEvent::Log {
+                message: "recovered".into()
+            }]
+        );
+        assert_eq!(reader.poll().unwrap(), Vec::<RunEvent>::new());
+    }
+}
+
+#[test]
+fn resumed_run_does_not_inherit_phase_and_bounds_message_history() {
+    let mut model = RunModel::default();
+    model.apply(&RunEvent::Phase {
+        title: "previous phase".into(),
+    });
+    model.apply(&RunEvent::RunStarted {
+        run_id: "run".into(),
+        name: "resumed".into(),
+        phases: vec![],
+    });
+    assert!(model.current_phase.is_none());
+    for index in 0..510 {
+        model.apply(&RunEvent::Log {
+            message: index.to_string(),
+        });
+        model.apply(&RunEvent::Limit {
+            message: index.to_string(),
+        });
+    }
+    assert_eq!(model.logs.len(), 500);
+    assert_eq!(model.limits.len(), 500);
+    assert_eq!(model.logs.last().unwrap(), "509");
+}

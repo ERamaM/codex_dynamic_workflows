@@ -619,3 +619,43 @@ fn same_terminal_resizes_repeatedly_without_losing_controls() {
         }
     }
 }
+
+#[test]
+fn progress_error_remains_visible_when_prior_log_wraps_and_limits_are_deduped() {
+    let mut models = fixture();
+    models[0].limits.clear();
+    let notice = "same notice ".repeat(20);
+    models[0].logs.push(notice.clone());
+    models[0].limits.push(notice);
+    models[0].terminal = Some(wf_core::RunStatus::Failed {
+        message: "inspect failure".into(),
+    });
+    let screen = draw(&models, &View::Progress, 45, 12, true);
+    assert!(screen.contains("Error: inspect failure"), "{screen}");
+    assert!(screen.contains("same notice"));
+    assert!(
+        screen.contains("latest 1 of 2") || screen.contains("latest 2 of 2"),
+        "{screen}"
+    );
+}
+
+#[test]
+fn confirm_stop_and_footer_fit_short_and_cjk_terminals() {
+    let mut models = fixture();
+    let screen = draw(&models, &View::Progress, 80, 5, true);
+    assert!(
+        screen.lines().last().unwrap().contains("q quit"),
+        "{screen}"
+    );
+    models[0].name = "稽古の音楽と楽譜".repeat(8);
+    let mut state = RenderState::new(&models, &View::Progress);
+    state.dialog = wf_tui::Dialog::ConfirmStop;
+    state.confirm_target = Some(&models[0].run_id);
+    let mut terminal = Terminal::new(TestBackend::new(28, 5)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let footer = (0..28)
+        .map(|x| terminal.backend().buffer().cell((x, 4)).unwrap().symbol())
+        .collect::<String>();
+    assert!(footer.contains("y/n"), "{footer}");
+    assert!(footer.contains('?'), "{footer}");
+}

@@ -425,3 +425,16 @@ fn run_filters_keep_commands_bound_to_the_visible_selection() {
     assert_eq!(app.selected_run_id(), Some("run-done"));
     assert_eq!(press(&mut app, 'p'), None);
 }
+
+#[test]
+fn uppercase_and_control_shift_c_work() {
+    let mut panel = app();
+    panel.handle_key(key(KeyCode::Char('Q')));
+    assert!(panel.quit);
+    let mut panel = app();
+    panel.handle_key(KeyEvent::new(
+        KeyCode::Char('C'),
+        KeyModifiers::CONTROL | KeyModifiers::SHIFT,
+    ));
+    assert!(panel.quit);
+}

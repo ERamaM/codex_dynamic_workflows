@@ -22,7 +22,11 @@ pub(crate) fn action(key: KeyEvent) -> Option<Action> {
     if key.kind == KeyEventKind::Release {
         return None;
     }
-    if key.modifiers.contains(KeyModifiers::CONTROL) && key.code == KeyCode::Char('c') {
+    let code = match key.code {
+        KeyCode::Char(ch) => KeyCode::Char(ch.to_ascii_lowercase()),
+        code => code,
+    };
+    if key.modifiers.contains(KeyModifiers::CONTROL) && code == KeyCode::Char('c') {
         return Some(Action::Quit);
     }
     if key
@@ -31,7 +35,7 @@ pub(crate) fn action(key: KeyEvent) -> Option<Action> {
     {
         return None;
     }
-    let action = match key.code {
+    let action = match code {
         KeyCode::Up => Action::Up,
         KeyCode::Down => Action::Down,
         KeyCode::Enter | KeyCode::Right => Action::Enter,
@@ -46,8 +50,8 @@ pub(crate) fn action(key: KeyEvent) -> Option<Action> {
         KeyCode::Char('1') => Action::SaveProject,
         KeyCode::Char('2') => Action::SavePersonal,
         KeyCode::Char('q') => Action::Quit,
-        KeyCode::Char('y' | 'Y') => Action::Confirm,
-        KeyCode::Char('n' | 'N') => Action::Cancel,
+        KeyCode::Char('y') => Action::Confirm,
+        KeyCode::Char('n') => Action::Cancel,
         _ => return None,
     };
     if key.kind == KeyEventKind::Repeat

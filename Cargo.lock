@@ -2841,6 +2841,8 @@ dependencies = [
  "serde_json",
  "tempfile",
  "textwrap",
+ "unicode-segmentation",
+ "unicode-width",
  "wf-core",
  "wf-store",
 ]
