@@ -6,6 +6,36 @@ Las secciones M9–M13 registran la verificación del código v2. A partir de
 «Endurecimiento tras la revisión de seguridad» se conserva el historial de
 v0.1.0. El prototipo de M0 queda fuera del workspace activo.
 
+## M12 — App-server, sesiones y contabilidad de tokens
+
+- Las cinco tareas se integraron en `78db29d`, `3f4df8f`, `bc60d2f`,
+  `998210c` y `0cbfbf5`. Cada tarea pasó el check y las pruebas del workspace
+  en Windows. El [plan de M12](M12-backend-app-server.md) recoge los casos
+  RED y GREEN y las decisiones de implementación.
+- Windows y Ubuntu/WSL pasaron `cargo xtask ci` sobre `4caa777`, con formato,
+  Clippy, pruebas, documentación y las cuatro políticas de `cargo-deny`.
+  Logs en `.test-homes/m12-4caa777-windows-ci-retry.log` y
+  `.test-homes/m12-4caa777-wsl-ci.log` en sus respectivas copias.
+- El primer gate de WSL falló en una segunda ejecución inmediata por un
+  candado aún ocupado. `4caa777` libera el candado explícitamente, con
+  regresión RED→GREEN en Linux sobre un descriptor duplicado. En Windows,
+  un fallo intermitente de arranque MCP no se reprodujo en 14 pasadas.
+  Dos pruebas de espera agotaron su plazo durante las compilaciones
+  simultáneas. La repetición secuencial de la CI pasó con los mismos plazos.
+- Las pruebas WebSocket en memoria verificaron el enrutamiento paralelo,
+  los deltas, el modelo y esfuerzo confirmados, la interrupción y el cierre.
+  El scheduler verificó corrección de esquema en el mismo hilo y reanudación
+  de una conversación desde el journal. Las pruebas comprobaron contabilidad
+  de tokens cacheados y de razonamiento con fixtures guardados.
+- El canal local verificó la decisión de aprobación, el timeout, la pérdida
+  del cliente y la pausa del temporizador de inactividad. La política granular
+  solo admite confirmaciones que conservan el sandbox. El control por teclas
+  y la interfaz web se integran en M13. Las pruebas E2E de cuota se omitieron
+  según el encargo. La aceptación de D8 en Codex real queda pendiente.
+- El monitor verifica sesión y entrega por el mismo proxy. Vuelve a comprobar
+  el candado del frontend antes del envío. El protocolo deja una ventana
+  entre lectura y encolado si otro cliente cambia el estado del hilo.
+
 ## M11 — Motor de scripts v2
 
 - Las seis tareas se integraron en `78426cb`, `7108f65`, `f4c82c8`, `832a28e`,

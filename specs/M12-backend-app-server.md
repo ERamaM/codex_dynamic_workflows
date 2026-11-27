@@ -1,6 +1,6 @@
 # M12: Backend `app-server` y contabilidad real de tokens
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M9, M11 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
+**Estado:** implementado · **Rama:** `main` · **Requiere:** M9, M11 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
 
 **Objetivo:** introducir un backend nativo basado en `codex app-server` compartido por ejecución (manteniendo `ExecBackend` como fallback), habilitando streaming real, modelo efectivo, agentes multi-turno y reintentos de JSON Schema en el mismo hilo, aprobaciones interactivas de herramientas (resolviendo el bloqueo estructural D8), y contabilidad desglosada de tokens cacheados y de razonamiento.
 
@@ -186,8 +186,15 @@ RegisterInteractive { client_id: String, ttl_secs: u64 }, // heartbeat desde TUI
 
 ## Aceptación de M12
 
-- [ ] `AppServerBackend` ejecuta workflows paralelos con streaming de deltas, modelo efectivo confirmado y fallback explícito a `ExecBackend`.
-- [ ] Un error de JSON Schema se corrige en el mismo hilo sin reenviar el prompt original.
-- [ ] `workflow_result` y el panel muestran el desglose `uncached_input` / `cached_input` / `output` / `reasoning`.
-- [ ] Una petición de aprobación de herramienta se resuelve por el canal de control o se deniega fail-closed sin bloqueo.
-- [ ] `cargo xtask ci` pasa en Windows y WSL sin llamadas reales a modelos (más una tanda E2E acotada opcional con `CODEX_WF_E2E=1` para capturar fixtures reales de `app-server` y validar el cierre de D8).
+- [x] `AppServerBackend` ejecuta workflows paralelos con streaming de deltas, modelo efectivo confirmado y fallback explícito a `ExecBackend`.
+- [x] Un error de JSON Schema se corrige en el mismo hilo sin reenviar el prompt original.
+- [x] `workflow_result` y el panel muestran el desglose `uncached_input` / `cached_input` / `output` / `reasoning`.
+- [x] Una petición de aprobación de herramienta se resuelve por el canal de control o se deniega fail-closed sin bloqueo.
+- [x] `cargo xtask ci` pasa en Windows y WSL sin llamadas reales a modelos (más una tanda E2E acotada opcional con `CODEX_WF_E2E=1` para capturar fixtures reales de `app-server` y validar el cierre de D8).
+
+**Verificación:** `cargo xtask ci` pasó en Windows y Ubuntu/WSL sobre `4caa777`.
+Los cinco casos de aceptación se verificaron con fixtures, backends falsos y
+pruebas de transporte local. La regresión de WSL comprobó que el candado se
+libera incluso si queda un descriptor duplicado. La tanda E2E de cuota era
+opcional y se omitió por encargo del usuario. La aceptación en una sesión
+Codex real de las aprobaciones de D8 sigue pendiente.
