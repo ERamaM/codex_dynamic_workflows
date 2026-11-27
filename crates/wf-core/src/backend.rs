@@ -82,6 +82,14 @@ pub trait AgentSession: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;
 
     fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+
+    /// Finalizes isolation after the host validates the last result.
+    fn finish(
+        &self,
+        _successful: bool,
+    ) -> BackendFuture<'_, Result<Option<crate::WorktreeInfo>, String>> {
+        Box::pin(async move { self.close().await.map(|()| None) })
+    }
 }
 
 pub trait AgentBackend: Send + Sync {

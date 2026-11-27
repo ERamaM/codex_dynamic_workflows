@@ -355,34 +355,10 @@ impl CodexBackend {
     where
         F: Future<Output = Result<AgentOutcome, String>> + Send,
     {
-        if spec.isolation.is_none() {
-            return Box::pin(execute(self.cwd.clone(), spec, events, cancel)).await;
-        }
-        let run_id = self
-            .run_dir
-            .file_name()
-            .and_then(std::ffi::OsStr::to_str)
-            .filter(|id| branch_component(id));
-        let agent_id = spec.agent_id.as_deref().filter(|id| branch_component(id));
-        let nonce = TRACE.fetch_add(1, Ordering::Relaxed);
-        let path = self
-            .run_dir
-            .join("worktrees")
-            .join(format!("tree-{}-{nonce}", std::process::id()));
-        let repo = self.cwd.clone();
-        let create_path = path.clone();
-        let branch = run_id
-            .zip(agent_id)
-            .map(|(run, agent)| format!("codex-wf/{run}/{agent}"));
-        let worktree = tokio::task::spawn_blocking(move || {
-            if let Some(branch) = branch {
-                crate::Worktree::create_attempt(&repo, &create_path, &branch)
-            } else {
-                crate::Worktree::create(&repo, &create_path)
-            }
-        })
-        .await
-        .map_err(|error| error.to_string())??;
+        let (path, worktree) = self.worktree_for(&spec).await?;
+        let Some(worktree) = worktree else {
+            return Box::pin(execute(path, spec, events, cancel)).await;
+        };
         let outcome = Box::pin(execute(path, spec, events.clone(), cancel)).await;
         let successful = matches!(&outcome, Ok(AgentOutcome::Completed { .. }));
         let inspected = tokio::task::spawn_blocking(move || worktree.finish_attempt(successful))
@@ -425,6 +401,41 @@ impl CodexBackend {
             },
             other => other,
         })
+    }
+
+    pub(crate) async fn worktree_for(
+        &self,
+        spec: &AgentSpec,
+    ) -> Result<(PathBuf, Option<crate::Worktree>), String> {
+        if spec.isolation.is_none() {
+            return Ok((self.cwd.clone(), None));
+        }
+        let run_id = self
+            .run_dir
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|id| branch_component(id));
+        let agent_id = spec.agent_id.as_deref().filter(|id| branch_component(id));
+        let nonce = TRACE.fetch_add(1, Ordering::Relaxed);
+        let path = self
+            .run_dir
+            .join("worktrees")
+            .join(format!("tree-{}-{nonce}", std::process::id()));
+        let repo = self.cwd.clone();
+        let create_path = path.clone();
+        let branch = run_id
+            .zip(agent_id)
+            .map(|(run, agent)| format!("codex-wf/{run}/{agent}"));
+        let worktree = tokio::task::spawn_blocking(move || {
+            if let Some(branch) = branch {
+                crate::Worktree::create_attempt(&repo, &create_path, &branch)
+            } else {
+                crate::Worktree::create(&repo, &create_path)
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())??;
+        Ok((path, Some(worktree)))
     }
 }
 

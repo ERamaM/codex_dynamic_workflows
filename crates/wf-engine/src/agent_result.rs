@@ -142,6 +142,10 @@ impl AgentReport {
         }
     }
 
+    pub(crate) fn conversation_reply(&self) -> (Option<&Value>, bool) {
+        (self.error.is_none().then_some(&self.value), self.reused)
+    }
+
     pub(crate) fn into_legacy(self) -> Value {
         match self.worktree {
             Some(worktree) => json!({"result":self.value,"worktree":worktree}),
@@ -162,6 +166,6 @@ impl AgentReport {
     }
 }
 
-fn worktree_output(tree: &WorktreeInfo) -> Value {
+pub(crate) fn worktree_output(tree: &WorktreeInfo) -> Value {
     json!({"path":tree.path,"branch":tree.branch,"changed":tree.changed})
 }

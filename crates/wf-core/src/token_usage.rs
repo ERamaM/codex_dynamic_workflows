@@ -55,6 +55,21 @@ impl TokenUsage {
         }
     }
 
+    #[must_use]
+    pub const fn since(self, baseline: Self) -> Self {
+        Self {
+            input: self.input.saturating_sub(baseline.input),
+            cached_input: self.cached_input.saturating_sub(baseline.cached_input),
+            cache_write_input: self
+                .cache_write_input
+                .saturating_sub(baseline.cache_write_input),
+            output: self.output.saturating_sub(baseline.output),
+            reasoning_output: self
+                .reasoning_output
+                .saturating_sub(baseline.reasoning_output),
+        }
+    }
+
     pub fn accumulate(&mut self, observed: Self) {
         self.input = self.input.saturating_add(observed.input);
         self.cached_input = self.cached_input.saturating_add(observed.cached_input);

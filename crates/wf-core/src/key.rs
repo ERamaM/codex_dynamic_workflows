@@ -49,6 +49,16 @@ pub fn agent_key_with_repo(
     occurrence: u32,
     repository_state: Option<&str>,
 ) -> AgentKey {
+    agent_key_with_context(spec, occurrence, repository_state, None)
+}
+
+#[must_use]
+pub fn agent_key_with_context(
+    spec: &AgentSpec,
+    occurrence: u32,
+    repository_state: Option<&str>,
+    session_turn: Option<&str>,
+) -> AgentKey {
     let mut value = serde_json::json!({
         "prompt": spec.prompt,
         "schema": spec.schema,
@@ -63,6 +73,9 @@ pub fn agent_key_with_repo(
     }
     if let Some(state) = repository_state {
         value["repository_state"] = Value::String(state.into());
+    }
+    if let Some(turn) = session_turn {
+        value["session_turn"] = Value::String(turn.into());
     }
     let mut hash = Sha256::new();
     canonical(&value, &mut hash);

@@ -18,7 +18,7 @@ pub use events::{EventSink, HostRead, PersistFuture, RunEvent, RunStatus};
 
 #[cfg(feature = "test-support")]
 pub mod fake;
-pub use key::{AgentKey, agent_key, agent_key_with_repo};
+pub use key::{AgentKey, agent_key, agent_key_with_context, agent_key_with_repo};
 pub use limits::{Limits, default_concurrency};
 pub use types::{
     ActivityKind, AgentEvent, AgentOutcome, AgentSpec, AgentTypeDef, AgentTypeRegistry,

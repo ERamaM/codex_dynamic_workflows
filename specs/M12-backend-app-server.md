@@ -120,6 +120,8 @@ await reviewer.close();
 - `agent_session_runs_multiturn_and_replays_from_journal_on_resume`.
 - `unclosed_agent_sessions_are_closed_when_script_finishes_or_fails`.
 
+**Progreso:** implementada. El motor mantiene el hilo y su worktree entre turnos y solo adquiere un slot durante cada env?o. Los fallos de validaci?n generan un turno con el error de JSON Schema y siguen usando el esquema original. En `exec` se reenv?a el prompt ampliado. La clave de journal incorpora la identidad de sesi?n, el ?ndice del turno y la huella de los turnos precedentes. Una reanudaci?n puede recuperar todo el di?logo del journal sin abrir un hilo. Si debe continuar despu?s de recuperar un prefijo, abre un hilo y a?ade la transcripci?n acotada al primer turno nuevo. La verificaci?n de worktrees sigue siendo conservadora. El monitor y el presupuesto contabilizan la diferencia entre los totales acumulados de turnos consecutivos. La VM cierra las sesiones pendientes al terminar o al fallar.
+
 **Commit:** `feat(engine,codex): add same-thread schema retries and multi-turn agent sessions`
 
 ---

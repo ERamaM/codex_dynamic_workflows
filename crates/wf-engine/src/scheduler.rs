@@ -1,4 +1,6 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
+#[path = "scheduler_session.rs"]
+mod conversation;
 use crate::{
     AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy,
     adaptive::{AdaptiveLimiter, Permit},
@@ -16,8 +18,8 @@ use std::{
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
-    AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSpec, FailureKind, Limits, RunEvent,
-    agent_key_with_repo,
+    AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSession, AgentSpec, FailureKind, Limits,
+    RunEvent, agent_key_with_context,
 };
 
 pub use wf_core::EventSink;
@@ -27,6 +29,7 @@ struct State {
     count: usize,
     next_id: usize,
     occurrences: BTreeMap<AgentKey, u32>,
+    session_occurrences: BTreeMap<AgentKey, u32>,
     phase: Option<String>,
 }
 
@@ -72,6 +75,63 @@ struct AgentExecution {
     deadline: Option<tokio::time::Instant>,
     tokens: Option<u64>,
     first_permit: Option<Permit>,
+}
+
+struct Dispatch<'a> {
+    session: &'a mut Option<Box<dyn AgentSession>>,
+    enabled: bool,
+    restore: Result<Option<String>, String>,
+}
+
+impl Dispatch<'_> {
+    async fn run(
+        &mut self,
+        backend: &dyn AgentBackend,
+        mut spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> AgentOutcome {
+        if !self.enabled {
+            return backend.run(spec, events, cancel).await;
+        }
+        if self.session.is_none() {
+            let context = match std::mem::replace(&mut self.restore, Ok(None)) {
+                Ok(context) => context,
+                Err(reason) => {
+                    return AgentOutcome::Failed {
+                        reason,
+                        kind: FailureKind::Generic,
+                        retryable: false,
+                    };
+                }
+            };
+            match backend.start_session(spec.clone(), cancel.clone()).await {
+                Ok(session) => *self.session = Some(session),
+                Err(_) if cancel.is_cancelled() => return AgentOutcome::Stopped,
+                Err(reason) => {
+                    return AgentOutcome::Failed {
+                        reason,
+                        kind: FailureKind::Generic,
+                        retryable: false,
+                    };
+                }
+            }
+            if let Some(context) = context {
+                spec.prompt = format!("{context}\n\nNext user message:\n{}", spec.prompt);
+            }
+        }
+        match self.session.as_ref() {
+            Some(session) => session.send(spec.prompt, spec.schema, events, cancel).await,
+            None => AgentOutcome::Stopped,
+        }
+    }
+}
+
+struct ConversationTurn<'a> {
+    key: &'a str,
+    session: &'a mut Option<Box<dyn AgentSession>>,
+    reusable: bool,
+    restore: Result<Option<String>, String>,
 }
 
 impl AgentExecution {
@@ -515,6 +575,7 @@ impl Scheduler {
         spec: AgentSpec,
         directive: &mut watch::Receiver<AgentDirective>,
         execution: &mut AgentExecution,
+        dispatch: &mut Dispatch<'_>,
     ) -> Result<Attempt, String> {
         match *directive.borrow_and_update() {
             AgentDirective::Stop => return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
@@ -525,7 +586,8 @@ impl Scheduler {
         let cancel = self.cancel.child_token();
         let _guard = cancel.clone().drop_guard();
         let (tx, mut rx) = mpsc::channel(64);
-        let mut future = self.backend.run(spec, tx, cancel.clone());
+        let future = dispatch.run(self.backend.as_ref(), spec, tx, cancel.clone());
+        tokio::pin!(future);
         let timeout = tokio::time::sleep(stall);
         tokio::pin!(timeout);
         let mut receiving = true;
@@ -597,7 +659,11 @@ impl Scheduler {
         Ok(status)
     }
 
-    fn reserve(&self, spec: &AgentSpec) -> Result<Reservation, String> {
+    fn reserve(
+        &self,
+        spec: &AgentSpec,
+        session_turn: Option<(&str, bool)>,
+    ) -> Result<Reservation, String> {
         let mut state = self.state.lock().map_err(|_| "scheduler lock poisoned")?;
         if self.cancel.is_cancelled() {
             return Ok(Reservation::Stopped);
@@ -613,12 +679,14 @@ impl Scheduler {
         } else {
             None
         };
-        let base = agent_key_with_repo(spec, 0, repository);
+        let context = session_turn.map(|(key, _)| key);
+        let base = agent_key_with_context(spec, 0, repository, context);
         let occurrence = state.occurrences.get(&base).copied().unwrap_or_default();
-        let key = agent_key_with_repo(spec, occurrence, repository);
+        let key = agent_key_with_context(spec, occurrence, repository, context);
         let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
         let cached = reuse
             .as_ref()
+            .filter(|_| session_turn.is_none_or(|(_, reusable)| reusable))
             .map_or(ReuseDecision::Run, |policy| policy.reusable(&key, spec));
         if cached == ReuseDecision::Run && self.budget_exhausted() {
             self.record(RunEvent::Limit {
@@ -682,6 +750,7 @@ impl Scheduler {
         mut spec: AgentSpec,
         validator: Option<&jsonschema::JSONSchema>,
         execution: &mut AgentExecution,
+        dispatch: &mut Dispatch<'_>,
     ) -> Result<AgentOutcome, String> {
         let (_lease, mut directive) = self.register_control(id)?;
         let original_prompt = spec.prompt.clone();
@@ -705,7 +774,7 @@ impl Scheduler {
                 })?;
             }
             let outcome = match self
-                .attempt(id, spec.clone(), &mut directive, execution)
+                .attempt(id, spec.clone(), &mut directive, execution, dispatch)
                 .await?
             {
                 Attempt::Outcome(outcome) => outcome,
@@ -718,7 +787,7 @@ impl Scheduler {
                 id,
                 outcome,
                 &mut spec,
-                &original_prompt,
+                (!dispatch.enabled).then_some(original_prompt.as_str()),
                 validator,
                 &mut retries,
             )?;
@@ -748,7 +817,7 @@ impl Scheduler {
         id: &str,
         outcome: AgentOutcome,
         spec: &mut AgentSpec,
-        original_prompt: &str,
+        original_prompt: Option<&str>,
         validator: Option<&jsonschema::JSONSchema>,
         retries: &mut RetryCounts,
     ) -> Result<AttemptResult, String> {
@@ -784,9 +853,13 @@ impl Scheduler {
                             }));
                         }
                         retries.schema += 1;
-                        spec.prompt = format!(
-                            "{original_prompt}\n{reason}\nReturn a JSON result matching the requested schema."
+                        let correction = format!(
+                            "{reason}\nReturn a JSON result matching the requested schema."
                         );
+                        spec.prompt = match original_prompt {
+                            Some(prompt) => format!("{prompt}\n{correction}"),
+                            None => correction,
+                        };
                         return Ok(AttemptResult::Retry {
                             reason,
                             delay: Duration::ZERO,
@@ -970,8 +1043,17 @@ impl Scheduler {
 
     async fn agent(
         &self,
+        spec: AgentSpec,
+        scope: CancellationToken,
+    ) -> Result<AgentReport, String> {
+        self.agent_turn(spec, scope, None).await
+    }
+
+    async fn agent_turn(
+        &self,
         mut spec: AgentSpec,
         scope: CancellationToken,
+        conversation: Option<ConversationTurn<'_>>,
     ) -> Result<AgentReport, String> {
         crate::runtime::validate_stall_ms(spec.stall_ms)?;
         crate::runtime::validate_timeout_ms(spec.timeout_ms)?;
@@ -995,7 +1077,10 @@ impl Scheduler {
         let Some(permit) = self.acquire_allowed(&scope).await? else {
             return Ok(AgentReport::stopped());
         };
-        let (id, key) = match self.reserve(&spec)? {
+        let (id, key) = match self.reserve(
+            &spec,
+            conversation.as_ref().map(|turn| (turn.key, turn.reusable)),
+        )? {
             Reservation::Stopped => return Ok(AgentReport::stopped()),
             Reservation::Reused { id, key, outcome } => {
                 self.remember_worktree(&outcome)?;
@@ -1023,9 +1108,25 @@ impl Scheduler {
             tokens: None,
             first_permit: Some(permit),
         };
-        let final_outcome = self
-            .run_attempts(&id, spec, validator.as_ref(), &mut execution)
-            .await?;
+        let mut standalone = None;
+        let supports_sessions = self.backend.capabilities().sessions;
+        let enabled = supports_sessions && (conversation.is_some() || validator.is_some());
+        let mut dispatch = match conversation {
+            Some(turn) => Dispatch {
+                session: turn.session,
+                enabled,
+                restore: turn.restore,
+            },
+            None => Dispatch {
+                session: &mut standalone,
+                enabled,
+                restore: Ok(None),
+            },
+        };
+        let outcome = self
+            .run_attempts(&id, spec, validator.as_ref(), &mut execution, &mut dispatch)
+            .await;
+        let final_outcome = self.finish_standalone(&id, standalone, outcome).await?;
         self.remember_worktree(&final_outcome)?;
         let report =
             AgentReport::from_outcome(&final_outcome, Some(id.clone()), execution.tokens, false);
@@ -1036,9 +1137,68 @@ impl Scheduler {
         .await?;
         Ok(report)
     }
+
+    async fn finish_standalone(
+        &self,
+        id: &str,
+        session: Option<Box<dyn AgentSession>>,
+        outcome: Result<AgentOutcome, String>,
+    ) -> Result<AgentOutcome, String> {
+        let Some(session) = session else {
+            return outcome;
+        };
+        let successful = matches!(outcome, Ok(AgentOutcome::Completed { .. }));
+        let finalized = session.finish(successful).await;
+        if let Err(reason) = &finalized {
+            self.persist_event(RunEvent::AgentUpdate {
+                id: id.into(),
+                event: AgentEvent::Diagnostic {
+                    message: reason.clone(),
+                },
+            })
+            .await?;
+            if successful {
+                return Ok(AgentOutcome::Failed {
+                    reason: reason.clone(),
+                    retryable: false,
+                    kind: FailureKind::Generic,
+                });
+            }
+        }
+        Ok(match (outcome?, finalized.ok().flatten()) {
+            (AgentOutcome::Completed { text, value, .. }, Some(worktree)) => {
+                AgentOutcome::Completed {
+                    text,
+                    value,
+                    worktree: Some(worktree),
+                }
+            }
+            (outcome, _) => outcome,
+        })
+    }
 }
 
 impl EngineHost for Scheduler {
+    fn open_session(
+        self: Arc<Self>,
+        request: AgentRequest,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn crate::EngineSession>, HostError>> {
+        Box::pin(async move {
+            let spec = self
+                .resolve_request(request)
+                .await
+                .map_err(HostError::Catchable)?;
+            self.open_resolved_session(spec).await
+        })
+    }
+
+    fn open_resolved_session(
+        self: Arc<Self>,
+        spec: AgentSpec,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn crate::EngineSession>, HostError>> {
+        Box::pin(async move { conversation::open(self, spec) })
+    }
+
     fn workflow_stop_token(&self) -> CancellationToken {
         self.cancel.clone()
     }

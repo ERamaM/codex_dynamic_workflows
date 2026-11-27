@@ -1,6 +1,7 @@
 mod client;
 mod events;
 mod native;
+mod session;
 
 use client::{Client, Subscription};
 use serde_json::{Value, json};
@@ -68,9 +69,28 @@ impl AgentBackend for AppServerBackend {
 
     fn capabilities(&self) -> BackendCapabilities {
         BackendCapabilities {
+            sessions: true,
             streaming: true,
             ..BackendCapabilities::default()
         }
+    }
+
+    fn start_session(
+        &self,
+        spec: AgentSpec,
+        cancel: CancellationToken,
+    ) -> BackendFuture<'_, Result<Box<dyn wf_core::AgentSession>, String>> {
+        Box::pin(async move {
+            if cancel.is_cancelled() {
+                return Err("agent session startup cancelled".into());
+            }
+            let (cwd, worktree) = self.exec.worktree_for(&spec).await?;
+            let thread = open_thread(&self.client, &cwd, &spec).await?;
+            Ok(
+                Box::new(session::Session::new(self.client.clone(), thread, worktree))
+                    as Box<dyn wf_core::AgentSession>,
+            )
+        })
     }
 
     fn run(
@@ -130,6 +150,53 @@ async fn run_agent(
     if cancel.is_cancelled() {
         return Ok(AgentOutcome::Stopped);
     }
+    let thread = open_thread(client, cwd, &spec).await?;
+    let _ = events.send(thread.started()).await;
+    let input = TurnInput {
+        prompt: spec.prompt,
+        schema: spec.schema,
+    };
+    let result = run_turn(
+        client,
+        &thread,
+        input,
+        &events,
+        &cancel,
+        &mut TokenUsage::default(),
+    )
+    .await;
+    unsubscribe(client, &thread.id).await?;
+    result
+}
+
+struct OpenThread {
+    id: String,
+    model: Option<String>,
+    effort: Option<String>,
+    requested_effort: Option<String>,
+}
+impl OpenThread {
+    fn started(&self) -> AgentEvent {
+        AgentEvent::Started {
+            session_id: Some(self.id.clone()),
+            effective_model: self.model.clone(),
+            effective_effort: self.effort.clone(),
+        }
+    }
+}
+
+async fn unsubscribe(client: &Client, id: &str) -> Result<(), String> {
+    tokio::time::timeout(
+        Duration::from_secs(2),
+        client.call("thread/unsubscribe", json!({"threadId":id})),
+    )
+    .await
+    .map_err(|_| "app-server thread cleanup timed out".to_string())?
+    .map(|_| ())
+    .map_err(|error| format!("app-server thread cleanup failed: {error}"))
+}
+
+async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<OpenThread, String> {
     let (sandbox, wire_sandbox) = match spec.sandbox {
         SandboxMode::ReadOnly => ("read-only", "readOnly"),
         SandboxMode::WorkspaceWrite => ("workspace-write", "workspaceWrite"),
@@ -159,25 +226,23 @@ async fn run_agent(
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or("app-server thread/start returned no thread ID")?;
-    let result = if opened["sandbox"]["type"].as_str() == Some(wire_sandbox)
-        || (spec.sandbox == SandboxMode::WorkspaceWrite && opened["sandbox"]["type"] == "readOnly")
+    if opened["sandbox"]["type"].as_str() != Some(wire_sandbox)
+        && !(spec.sandbox == SandboxMode::WorkspaceWrite && opened["sandbox"]["type"] == "readOnly")
     {
-        let _ = events
-            .send(AgentEvent::Started {
-                session_id: Some(id.into()),
-                effective_model: opened["model"].as_str().map(str::to_owned),
-                effective_effort: opened["reasoningEffort"].as_str().map(str::to_owned),
-            })
-            .await;
-        run_turn(client, id, spec, &events, &cancel).await
-    } else {
-        Err("app-server reported an invalid or broader sandbox".into())
-    };
-    let cleanup = client
-        .call("thread/unsubscribe", json!({"threadId":id}))
-        .await;
-    cleanup.map_err(|error| format!("app-server thread cleanup failed: {error}"))?;
-    result
+        unsubscribe(client, id).await?;
+        return Err("app-server reported an invalid or broader sandbox".into());
+    }
+    Ok(OpenThread {
+        id: id.into(),
+        model: opened["model"].as_str().map(str::to_owned),
+        effort: opened["reasoningEffort"].as_str().map(str::to_owned),
+        requested_effort: spec.effort.clone(),
+    })
+}
+
+struct TurnInput {
+    prompt: String,
+    schema: Option<Value>,
 }
 
 struct Turn<'a> {
@@ -190,23 +255,24 @@ struct Turn<'a> {
 
 async fn run_turn(
     client: &Client,
-    thread: &str,
-    spec: AgentSpec,
+    thread: &OpenThread,
+    input: TurnInput,
     events: &mpsc::Sender<AgentEvent>,
     cancel: &CancellationToken,
+    baseline: &mut TokenUsage,
 ) -> Result<AgentOutcome, String> {
     if cancel.is_cancelled() {
         return Ok(AgentOutcome::Stopped);
     }
-    let subscription = client.subscribe(thread)?;
+    let subscription = client.subscribe(&thread.id)?;
     let response = client
         .call(
             "turn/start",
             json!({
-                "threadId":thread,
-                "input":[{"type":"text","text":spec.prompt,"text_elements":[]}],
-                "outputSchema":spec.schema,
-                "effort":spec.effort,
+                "threadId":thread.id,
+                "input":[{"type":"text","text":input.prompt,"text_elements":[]}],
+                "outputSchema":input.schema,
+                "effort":thread.requested_effort,
             }),
         )
         .await?;
@@ -215,12 +281,12 @@ async fn run_turn(
         .ok_or("app-server turn/start returned no ID")?;
     Turn {
         client,
-        thread,
+        thread: &thread.id,
         id,
         events,
         cancel,
     }
-    .observe(subscription)
+    .observe(subscription, baseline)
     .await
 }
 
@@ -232,11 +298,19 @@ struct Observation {
 }
 
 impl Turn<'_> {
-    async fn observe(&self, mut subscription: Subscription) -> Result<AgentOutcome, String> {
+    async fn observe(
+        &self,
+        mut subscription: Subscription,
+        baseline: &mut TokenUsage,
+    ) -> Result<AgentOutcome, String> {
         let mut observed = Observation::default();
-        let result = self.receive(&mut subscription, &mut observed).await;
+        let result = self
+            .receive(&mut subscription, &mut observed, *baseline)
+            .await;
         observed.deltas.flush(self.events).await;
-        if let Some(usage) = observed.usage {
+        if let Some(total) = observed.usage {
+            let usage = total.since(*baseline);
+            *baseline = total;
             let _ = self.events.send(AgentEvent::Tokens { usage }).await;
         } else if matches!(result, Ok(AgentOutcome::Completed { .. })) {
             let _ = self.events.send(AgentEvent::Diagnostic {
@@ -250,6 +324,7 @@ impl Turn<'_> {
         &self,
         subscription: &mut Subscription,
         observed: &mut Observation,
+        baseline: TokenUsage,
     ) -> Result<AgentOutcome, String> {
         let mut grace = None;
         loop {
@@ -265,7 +340,7 @@ impl Turn<'_> {
                             message: "app-server did not acknowledge turn interrupt within the deadline".into(),
                         }).await;
                     }
-                    grace = Some(Instant::now() + Duration::from_secs(2));
+                    grace = Some(Instant::now() + Duration::from_secs(1));
                     continue;
                 }
                 () = wait_until(grace) => return Ok(AgentOutcome::Stopped),
@@ -295,7 +370,12 @@ impl Turn<'_> {
                 "thread/tokenUsage/updated" => {
                     if let Some(usage) = events::usage(params) {
                         observed.usage = Some(usage);
-                        let _ = self.events.send(AgentEvent::UsageUpdate { usage }).await;
+                        let _ = self
+                            .events
+                            .send(AgentEvent::UsageUpdate {
+                                usage: usage.since(baseline),
+                            })
+                            .await;
                     }
                 }
                 method => observed.deltas.push(method, params, self.events).await,

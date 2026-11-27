@@ -173,6 +173,20 @@ impl EngineHost for ChildHost {
         self.parent.repo_read(request)
     }
 
+    fn open_session(
+        self: Arc<Self>,
+        request: AgentRequest,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn crate::EngineSession>, crate::HostError>>
+    {
+        Box::pin(async move {
+            let spec = self
+                .prepare(request)
+                .await
+                .map_err(crate::HostError::Catchable)?;
+            self.parent.clone().open_resolved_session(spec).await
+        })
+    }
+
     fn start_agent(
         &self,
         request: AgentRequest,

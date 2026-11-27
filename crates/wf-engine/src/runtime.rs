@@ -1,6 +1,6 @@
 //! Memory-bounded `QuickJS` execution with a process-independent host API.
 
-use crate::{AgentReport, HostError, ParsedScript};
+use crate::{AgentReport, EngineSession, HostError, ParsedScript};
 use rquickjs::{AsyncContext, AsyncRuntime, CaughtError, Function, Promise, prelude::Async};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -92,6 +92,24 @@ pub trait EngineHost: Send + Sync {
         self.start_report(spec.into(), scope)
     }
 
+    fn open_session(
+        self: Arc<Self>,
+        _request: AgentRequest,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn EngineSession>, HostError>> {
+        Box::pin(async {
+            Err(HostError::Catchable(
+                "agent sessions are unavailable".into(),
+            ))
+        })
+    }
+
+    fn open_resolved_session(
+        self: Arc<Self>,
+        spec: AgentSpec,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn EngineSession>, HostError>> {
+        self.open_session(spec.into())
+    }
+
     fn repo_read(&self, _request: crate::RepoRequest) -> HostReadFuture<'_> {
         Box::pin(async { Err(HostError::Catchable("repo provider unavailable".into())) })
     }
@@ -136,7 +154,7 @@ pub struct RunOutput {
     pub status: RunStatus,
 }
 
-fn host_error(error: impl Into<String>) -> rquickjs::Error {
+pub(crate) fn host_error(error: impl Into<String>) -> rquickjs::Error {
     rquickjs::Error::new_from_js_message("workflow", "host", error.into())
 }
 
@@ -192,7 +210,7 @@ async fn metered<F: Future>(clock: &Mutex<ScriptClock>, future: F, active: bool)
     .await
 }
 
-async fn host_call(
+pub(crate) async fn host_call(
     errors: &AtomicUsize,
     call: impl Future<Output = rquickjs::Result<(Value, bool)>>,
 ) -> rquickjs::Result<String> {
@@ -240,7 +258,7 @@ pub(crate) fn validate_timeout_ms(value: Option<u64>) -> Result<(), String> {
     Ok(())
 }
 
-fn script_request(encoded: &str, ceiling: SandboxMode) -> Result<AgentRequest, String> {
+pub(crate) fn script_request(encoded: &str, ceiling: SandboxMode) -> Result<AgentRequest, String> {
     let options: ScriptAgentOptions =
         serde_json::from_str(encoded).map_err(|error| error.to_string())?;
     validate_stall_ms(options.stall_ms)?;
@@ -257,7 +275,7 @@ fn script_request(encoded: &str, ceiling: SandboxMode) -> Result<AgentRequest, S
         sandbox_explicit,
     })
 }
-fn fatal_host_error(
+pub(crate) fn fatal_host_error(
     host: &dyn EngineHost,
     fatal: &Mutex<Option<String>>,
     error: String,
@@ -306,7 +324,17 @@ fn bind_agent(
     scopes: Arc<crate::race::RaceScopes>,
     errors: Arc<AtomicUsize>,
     fatal: Arc<Mutex<Option<String>>>,
+    sessions: Arc<crate::sessions::Registry>,
 ) -> rquickjs::Result<()> {
+    crate::sessions::bind(
+        ctx,
+        host.clone(),
+        ceiling,
+        scopes.clone(),
+        errors.clone(),
+        fatal.clone(),
+        sessions,
+    )?;
     let agent = Function::new(
         ctx.clone(),
         Async(move |encoded: String, structured: bool, group: u32| {
@@ -385,6 +413,7 @@ pub(crate) async fn execute(
     let context = AsyncContext::full(&runtime)
         .await
         .map_err(|error| error.to_string())?;
+    let sessions = Arc::new(crate::sessions::Registry::default());
     let result = metered(
         &clock,
         context.async_with(async |ctx| {
@@ -400,6 +429,7 @@ pub(crate) async fn execute(
                 scopes.clone(),
                 errors.clone(),
                 fatal.clone(),
+                sessions.clone(),
             )
             .map_err(convert)?;
             bind_child(
@@ -421,6 +451,9 @@ pub(crate) async fn execute(
         true,
     )
     .await;
+    drop(context);
+    drop(runtime);
+    let result = sessions.finish(result).await;
     if let Some(error) = fatal
         .lock()
         .map_err(|_| "workflow failure lock poisoned")?

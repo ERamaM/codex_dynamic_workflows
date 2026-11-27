@@ -624,3 +624,256 @@ async fn agent_try_distinguishes_schema_budget_and_stopped() {
     .await;
     assert_eq!(out.result["reason"], "stopped");
 }
+
+#[derive(Default)]
+struct ConversationalBackend {
+    opened: std::sync::atomic::AtomicUsize,
+    closed: Arc<std::sync::atomic::AtomicUsize>,
+    prompts: Arc<std::sync::Mutex<Vec<String>>>,
+    direct: std::sync::atomic::AtomicUsize,
+}
+
+struct Conversation {
+    closed: Arc<std::sync::atomic::AtomicUsize>,
+    prompts: Arc<std::sync::Mutex<Vec<String>>>,
+}
+
+impl wf_core::AgentSession for Conversation {
+    fn send(
+        &self,
+        prompt: String,
+        _schema: Option<Value>,
+        events: tokio::sync::mpsc::Sender<AgentEvent>,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> wf_core::BackendFuture<'_, AgentOutcome> {
+        Box::pin(async move {
+            self.prompts.lock().unwrap().push(prompt.clone());
+            events
+                .send(AgentEvent::Tokens {
+                    usage: wf_core::TokenUsage::from_counts(5, 2),
+                })
+                .await
+                .unwrap();
+            if prompt == "original task with unique text" {
+                completed("wrong format").outcome
+            } else if prompt.contains("JSON validation failed") {
+                completed(r#"{"ok":true}"#).outcome
+            } else {
+                completed(&format!("answer for {prompt}")).outcome
+            }
+        })
+    }
+
+    fn close(&self) -> wf_core::BackendFuture<'_, Result<(), String>> {
+        Box::pin(async {
+            self.closed
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(())
+        })
+    }
+}
+
+impl wf_core::AgentBackend for ConversationalBackend {
+    fn capabilities(&self) -> wf_core::BackendCapabilities {
+        wf_core::BackendCapabilities {
+            sessions: true,
+            ..wf_core::BackendCapabilities::default()
+        }
+    }
+
+    fn run(
+        &self,
+        _spec: AgentSpec,
+        _events: tokio::sync::mpsc::Sender<AgentEvent>,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> wf_core::BackendFuture<'_, AgentOutcome> {
+        Box::pin(async {
+            self.direct
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            completed(r#"{"ok":true}"#).outcome
+        })
+    }
+
+    fn start_session(
+        &self,
+        _spec: AgentSpec,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> wf_core::BackendFuture<'_, Result<Box<dyn wf_core::AgentSession>, String>> {
+        Box::pin(async {
+            self.opened
+                .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+            Ok(Box::new(Conversation {
+                closed: self.closed.clone(),
+                prompts: self.prompts.clone(),
+            }) as Box<dyn wf_core::AgentSession>)
+        })
+    }
+}
+
+#[tokio::test]
+async fn schema_retry_reuses_existing_thread_when_backend_supports_sessions() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let backend = Arc::new(ConversationalBackend::default());
+    let scheduler = Scheduler::new(backend.clone(), Limits::default(), None).unwrap();
+    let mut request = AgentSpec::new("original task with unique text");
+    request.schema = Some(json!({"type":"object","required":["ok"]}));
+    assert_eq!(
+        scheduler.start_agent(request).await.unwrap(),
+        json!({"ok":true})
+    );
+    assert_eq!(backend.opened.load(Relaxed), 1);
+    assert_eq!(backend.closed.load(Relaxed), 1);
+    assert_eq!(backend.direct.load(Relaxed), 0);
+    assert_eq!(scheduler.spent(), 14);
+    let prompts = backend.prompts.lock().unwrap();
+    assert_eq!(prompts.len(), 2);
+    assert_eq!(prompts[0], "original task with unique text");
+    assert!(prompts[1].contains("JSON validation failed"));
+    assert!(!prompts[1].contains("original task with unique text"));
+}
+
+#[tokio::test]
+async fn schema_retry_falls_back_to_fresh_prompt_on_exec_backend() {
+    let (scheduler, backend) = setup(
+        vec![completed("wrong format"), completed(r#"{"ok":true}"#)],
+        Limits::default(),
+        None,
+    );
+    let mut request = AgentSpec::new("original task with unique text");
+    request.schema = Some(json!({"type":"object","required":["ok"]}));
+    assert_eq!(
+        scheduler.start_agent(request).await.unwrap(),
+        json!({"ok":true})
+    );
+    let requests = backend.requests().unwrap();
+    assert_eq!(requests.len(), 2);
+    assert!(
+        requests[1]
+            .prompt
+            .contains("original task with unique text")
+    );
+    assert!(requests[1].prompt.contains("JSON validation failed"));
+}
+
+#[tokio::test]
+async fn unclosed_agent_sessions_are_closed_when_script_finishes_or_fails() {
+    use std::sync::atomic::Ordering::Relaxed;
+    for ending in ["return result;", "throw new Error('expected failure');"] {
+        let backend = Arc::new(ConversationalBackend::default());
+        let limits = Limits {
+            max_concurrent: 1,
+            ..Limits::default()
+        };
+        let scheduler = Arc::new(Scheduler::new(backend.clone(), limits.clone(), None).unwrap());
+        let source = format!(
+            "export const meta = {{name:'session cleanup',description:'test'}};
+            const session = await agent.session({{label:'conversation'}});
+            await session.send('first');
+            await agent('other work while the session is idle');
+            const result = await session.send('second'); {ending}"
+        );
+        let result = run_workflow(
+            RunInput {
+                script: parse_script(&source).unwrap(),
+                args: Value::Null,
+                budget_total: None,
+                limits,
+            },
+            scheduler,
+        )
+        .await;
+        assert_eq!(backend.opened.load(Relaxed), 1, "{:?}", result.status);
+        assert_eq!(backend.closed.load(Relaxed), 1);
+        assert_eq!(backend.direct.load(Relaxed), 1);
+        assert_eq!(*backend.prompts.lock().unwrap(), ["first", "second"]);
+        if ending.starts_with("return") {
+            assert_eq!(result.result, json!("answer for second"));
+        } else {
+            assert!(
+                matches!(result.status, crate::RunStatus::Failed { message } if message.contains("expected failure"))
+            );
+        }
+    }
+}
+
+#[tokio::test]
+async fn agent_session_runs_multiturn_and_replays_from_journal_on_resume() {
+    use std::sync::atomic::Ordering::Relaxed;
+    let root = tempfile::tempdir().unwrap();
+    let dir = wf_store::RunDir::create(root.path(), "session-replay").unwrap();
+    let limits = Limits::default();
+    let input = RunInput {
+        script: parse_script(
+            "export const meta={name:'session replay',description:'test'};
+            const conversation = await agent.session();
+            const first = await conversation.send('first');
+            const second = await conversation.send('second');
+            const third = args.extend ? await conversation.send('third') : null;
+            await conversation.close();
+            return [first, second, third];",
+        )
+        .unwrap(),
+        args: json!({"extend":false}),
+        budget_total: Some(21),
+        limits: limits.clone(),
+    };
+    let backend = Arc::new(ConversationalBackend::default());
+    let sink = Arc::new(wf_store::RunSink::acquire(&dir).unwrap());
+    let scheduler = Arc::new(
+        Scheduler::new(backend.clone(), limits.clone(), Some(21))
+            .unwrap()
+            .with_sink(sink.clone()),
+    );
+    let first = run_workflow(input.clone(), scheduler.clone()).await;
+    assert_eq!(
+        first.result,
+        json!(["answer for first", "answer for second", null])
+    );
+    assert_eq!(scheduler.spent(), 14);
+    assert_eq!(backend.opened.load(Relaxed), 1);
+    assert_eq!(backend.closed.load(Relaxed), 1);
+    drop(scheduler);
+    drop(sink);
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    let policy = crate::ReusePolicy::from_journal(&entries).unwrap();
+    let resumed_backend = Arc::new(ConversationalBackend::default());
+    let resume = |backend, policy| {
+        Arc::new(
+            Scheduler::new(backend, limits.clone(), Some(21))
+                .unwrap()
+                .with_reuse(policy)
+                .unwrap(),
+        )
+    };
+    let replay = resume(resumed_backend.clone(), policy);
+    assert_eq!(run_workflow(input.clone(), replay.clone()).await, first);
+    assert_eq!(replay.spent(), 14);
+    assert_eq!(resumed_backend.opened.load(Relaxed), 0);
+
+    let appended_backend = Arc::new(ConversationalBackend::default());
+    let partial = resume(
+        appended_backend.clone(),
+        crate::ReusePolicy::from_journal(&entries).unwrap(),
+    );
+    let output = run_workflow(
+        RunInput {
+            args: json!({"extend":true}),
+            ..input
+        },
+        partial.clone(),
+    )
+    .await;
+    assert_eq!(output.status, crate::RunStatus::Completed);
+    assert_eq!(
+        &output.result.as_array().unwrap()[..2],
+        &first.result.as_array().unwrap()[..2]
+    );
+    assert_eq!(partial.spent(), 21);
+    assert_eq!(appended_backend.opened.load(Relaxed), 1);
+    assert_eq!(appended_backend.closed.load(Relaxed), 1);
+    let sends = appended_backend.prompts.lock().unwrap();
+    assert_eq!(sends.len(), 1);
+    assert!(sends[0].contains(r#"{"prompt":"first","reply":"answer for first"}"#));
+    assert!(sends[0].contains(r#"{"prompt":"second","reply":"answer for second"}"#));
+    assert!(sends[0].ends_with("Next user message:\nthird"));
+}

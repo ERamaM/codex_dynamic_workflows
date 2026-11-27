@@ -257,3 +257,50 @@ async fn app_server_refuses_a_thread_with_broader_sandbox_before_turn_start() {
     assert!(error.contains("broader sandbox"));
     fixture.await.unwrap();
 }
+
+#[tokio::test]
+async fn app_server_session_charges_only_the_increment_for_each_turn() {
+    use wf_core::AgentSession;
+
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        start(&mut ws, "same-thread").await;
+        for (id, input, total) in [("t1", "draft", 17), ("t2", "refine", 25)] {
+            let turn = recv(&mut ws, "turn/start").await;
+            assert_eq!(turn["params"]["threadId"], "same-thread");
+            assert_eq!(turn["params"]["input"][0]["text"], input);
+            reply(&mut ws, &turn, json!({"turn":{"id":id}})).await;
+            send(&mut ws,json!({"method":"thread/tokenUsage/updated","params":{"threadId":"same-thread","turnId":id,"tokenUsage":{"total":{"inputTokens":total,"cachedInputTokens":total-10,"outputTokens":5,"reasoningOutputTokens":2}}}})).await;
+            send(&mut ws,json!({"method":"item/completed","params":{"threadId":"same-thread","turnId":id,"item":{"id":"m","type":"agentMessage","text":input}}})).await;
+            send(&mut ws,json!({"method":"turn/completed","params":{"threadId":"same-thread","turn":{"id":id,"status":"completed"}}})).await;
+        }
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+    });
+    let client = Client::connect(transport, CancellationToken::new())
+        .await
+        .unwrap();
+    let thread = open_thread(&client, Path::new("."), &AgentSpec::new(""))
+        .await
+        .unwrap();
+    let session = session::Session::new(client.clone(), thread, None);
+    for (prompt, input, cached, output) in [("draft", 17, 7, 5), ("refine", 8, 8, 0)] {
+        let (tx, mut rx) = mpsc::channel(16);
+        let result = session
+            .send(prompt.into(), None, tx, CancellationToken::new())
+            .await;
+        assert!(matches!(result, AgentOutcome::Completed {text, ..} if text == prompt));
+        let mut deltas = Vec::new();
+        while let Some(event) = rx.recv().await {
+            if let AgentEvent::Tokens { usage } | AgentEvent::UsageUpdate { usage } = event {
+                deltas.push((usage.input, usage.cached_input, usage.output));
+            }
+        }
+        assert_eq!(deltas, [(input, cached, output); 2]);
+    }
+    session.close().await.unwrap();
+    client.shutdown().await;
+    fixture.await.unwrap();
+}

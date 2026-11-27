@@ -1,5 +1,7 @@
 const {agent, workflow, parallel, pipeline, race, repo, worktree, phase, log, args, budget, __wfEncode} = (() => {
 const __invoke = globalThis.__wfAgent;
+const __session = globalThis.__wfSession;
+delete globalThis.__wfSession;
 const __spent = globalThis.__wfSpent;
 const __usage = globalThis.__wfUsage;
 const __phase = globalThis.__wfPhase;
@@ -96,8 +98,21 @@ const __runAgent = async (prompt, opts, structured, scope) => {
   if (opts === null || typeof opts !== 'object' || __isArray(opts)) throw new __TypeError('agent options must be an object');
   return __parse(await __invoke(__json({...opts, prompt}, 'agent options'), structured, scope));
 };
+const __openSession = async (opts, group) => {
+  if (opts === null || typeof opts !== 'object' || __isArray(opts)) throw new __TypeError('agent options must be an object');
+  const id = __parse(await __session(0, group, __json({...opts, prompt: ''}, 'agent session options')));
+  return __freeze({
+    send: async (prompt, turn = {}) => {
+      if (typeof prompt !== 'string') throw new __TypeError('agent prompt must be a string');
+      if (turn === null || typeof turn !== 'object' || __isArray(turn)) throw new __TypeError('turn options must be an object');
+      return __parse(await __session(id, group, __json({...turn, prompt}, 'agent session turn')));
+    },
+    close: async () => __parse(await __session(id, group, 'null')),
+  });
+};
 const agent = (prompt, opts = {}) => __runAgent(prompt, opts, false, __scope);
 __define(agent, 'try', { value: (prompt, opts = {}) => __runAgent(prompt, opts, true, __scope) });
+__define(agent, 'session', { value: (opts = {}) => __openSession(opts, __scope) });
 const phase = title => __phase(__string(title));
 const log = message => __log(__string(message));
 const __listLimit = items => {
@@ -176,6 +191,7 @@ const race = async thunks => {
       groups[index] = group;
       const scopedAgent = (prompt, opts = {}) => __runAgent(prompt, opts, false, group);
       __define(scopedAgent, 'try', { value: (prompt, opts = {}) => __runAgent(prompt, opts, true, group) });
+      __define(scopedAgent, 'session', { value: (opts = {}) => __openSession(opts, group) });
       __scope = group;
       try {
         const thunk = thunks[index];
