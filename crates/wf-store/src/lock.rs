@@ -4,7 +4,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 
 #[derive(Debug)]
 pub struct RunLock {
-    _file: File,
+    file: File,
     dir: RunDir,
 }
 
@@ -28,11 +28,12 @@ impl RunLock {
         })?;
         // Cleanup claims the run under this lease before releasing Windows' open
         // file handle for rename. Recheck after locking to close the acquisition race.
-        refuse_cleanup(dir)?;
-        Ok(Self {
-            _file: file,
+        let lock = Self {
+            file,
             dir: dir.clone(),
-        })
+        };
+        refuse_cleanup(dir)?;
+        Ok(lock)
     }
 
     pub(crate) fn run_dir(&self) -> &RunDir {
@@ -50,12 +51,23 @@ impl RunLock {
             Err(error) => return Err(io_error(&path, error)),
         };
         match file.try_lock() {
-            Ok(()) => Ok(false),
+            Ok(()) => file
+                .unlock()
+                .map(|()| false)
+                .map_err(|error| io_error(&path, error)),
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(error)) => Err(io_error(&path, error)),
         }
     }
 }
+impl Drop for RunLock {
+    fn drop(&mut self) {
+        // On Unix a concurrently forked process can still have this file
+        // description until exec. Unlock explicitly before closing our handle.
+        let _ = self.file.unlock();
+    }
+}
+
 fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {
     let marker = dir.path().join(".cleaning");
     match std::fs::symlink_metadata(&marker) {
@@ -64,5 +76,25 @@ fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(io_error(&marker, e)),
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dropping_owner_releases_lease_even_if_a_fork_still_has_the_handle() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = RunDir::create(root.path(), "lease-drop").unwrap();
+        let owner = RunLock::acquire(&dir).unwrap();
+        let inherited = owner.file.try_clone().unwrap();
+        assert!(RunLock::is_held(&dir).unwrap());
+        drop(owner);
+        assert!(!RunLock::is_held(&dir).unwrap());
+        let next = RunLock::acquire(&dir).unwrap();
+        drop(inherited);
+        assert!(RunLock::is_held(&dir).unwrap());
+        drop(next);
     }
 }
