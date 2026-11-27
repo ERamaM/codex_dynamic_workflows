@@ -96,7 +96,9 @@ impl Job {
         let expires_at = add(due, LIFETIME)?;
         let next_at = match &schedule {
             Schedule::Every(duration) => Some(add(now, *duration)?),
-            Schedule::Cron(cron) => cron.next_in_timezone(now, expires_at, &chrono::Local)?,
+            Schedule::Cron(cron) => {
+                cron.next_in_timezone(now, expires_at, &jiff::tz::TimeZone::system())?
+            }
             Schedule::Once(_) => Some(due),
             Schedule::SelfPaced => Some(add(now, Duration::from_mins(1))?),
         };
@@ -216,7 +218,7 @@ impl Job {
             self.next_at = match &self.schedule {
                 Schedule::Every(duration) => Some(add(now, *duration)?),
                 Schedule::Cron(cron) => {
-                    cron.next_in_timezone(now, self.expires_at, &chrono::Local)?
+                    cron.next_in_timezone(now, self.expires_at, &jiff::tz::TimeZone::system())?
                 }
                 Schedule::SelfPaced => {
                     self.note("self-paced fallback 3600 seconds unless schedule_wakeup sets the next delay");

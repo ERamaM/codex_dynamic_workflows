@@ -1,5 +1,5 @@
 use crate::ScheduleError;
-use chrono::{DateTime, Datelike, TimeZone, Timelike, Utc};
+use jiff::{Timestamp, civil::DateTime, tz::TimeZone};
 use serde::{Deserialize, Serialize};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -132,14 +132,14 @@ impl CronExpr {
             ],
         })
     }
-    fn matches<T: TimeZone>(&self, date: &DateTime<T>) -> bool {
+    fn matches(&self, date: DateTime) -> bool {
         let [minute, hour, day, month, weekday] = &self.fields;
-        let dom = day.contains(date.day());
-        let dow = weekday.contains(date.weekday().num_days_from_sunday())
-            || (date.weekday().num_days_from_sunday() == 0 && weekday.contains(7));
-        minute.contains(date.minute())
-            && hour.contains(date.hour())
-            && month.contains(date.month())
+        let dom = day.contains(u32::from(date.day().unsigned_abs()));
+        let sunday_index = u32::from(date.weekday().to_sunday_zero_offset().unsigned_abs());
+        let dow = weekday.contains(sunday_index) || (sunday_index == 0 && weekday.contains(7));
+        minute.contains(u32::from(date.minute().unsigned_abs()))
+            && hour.contains(u32::from(date.hour().unsigned_abs()))
+            && month.contains(u32::from(date.month().unsigned_abs()))
             && if day.restricted && weekday.restricted {
                 dom || dow
             } else {
@@ -150,11 +150,11 @@ impl CronExpr {
     /// UTC-minute traversal naturally skips missing and includes repeated DST times.
     /// # Errors
     /// Rejects pre-epoch/out-of-range times and search windows exceeding eight days.
-    pub fn next_in_timezone<T: TimeZone>(
+    pub fn next_in_timezone(
         &self,
         after: SystemTime,
         until: SystemTime,
-        zone: &T,
+        zone: &TimeZone,
     ) -> Result<Option<SystemTime>, ScheduleError> {
         let start = after
             .duration_since(UNIX_EPOCH)
@@ -172,10 +172,9 @@ impl CronExpr {
             .ok_or_else(|| ScheduleError("cron time overflows".into()))?;
         while Duration::from_secs(candidate) < end {
             let seconds = i64::try_from(candidate).map_err(|e| ScheduleError(e.to_string()))?;
-            let date = DateTime::<Utc>::from_timestamp(seconds, 0)
-                .ok_or_else(|| ScheduleError("cron date out of range".into()))?
-                .with_timezone(zone);
-            if self.matches(&date) {
+            let instant = Timestamp::from_second(seconds)
+                .map_err(|error| ScheduleError(error.to_string()))?;
+            if self.matches(zone.to_datetime(instant)) {
                 return UNIX_EPOCH
                     .checked_add(Duration::from_secs(candidate))
                     .map(Some)

@@ -10,6 +10,6 @@ workspace = true
 
 [dependencies]
 rquickjs = "0.14"
-rmcp = { version = "3.9", features = ["server", "transport-io", "elicitation"] }
+rmcp = { version = "3.11", default-features = false, features = ["base64", "macros", "server", "transport-io", "elicitation"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
 

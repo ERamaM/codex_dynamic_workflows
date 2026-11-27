@@ -40,10 +40,8 @@ fn sub_minute_interval_rounds_up_and_reports_it() {
 }
 #[test]
 fn cron_fires_in_local_time_and_day_fields_follow_crontab_or() {
-    use chrono::{FixedOffset, TimeZone};
-    let zone = FixedOffset::east_opt(2 * 3600).unwrap();
-    let start = zone.with_ymd_and_hms(2026, 11, 7, 8, 59, 0).unwrap();
-    let after: SystemTime = start.into();
+    let zone = jiff::tz::offset(2).to_time_zone();
+    let after = timestamp("2026-11-07T08:59:00+02:00");
     let until = after + Duration::from_hours(24);
     let cron = CronExpr::parse("0 9 * * *").unwrap();
     assert_eq!(
@@ -68,28 +66,28 @@ fn cron_fires_in_local_time_and_day_fields_follow_crontab_or() {
 
 #[test]
 fn cron_weekday_step_does_not_hit_sunday_and_allows_mon_sun() {
-    use chrono::{TimeZone, Utc};
-    let saturday: SystemTime = Utc.with_ymd_and_hms(2026, 11, 7, 23, 59, 0).unwrap().into();
+    use jiff::tz::TimeZone;
+    let saturday = timestamp("2026-11-07T23:59:00Z");
     let sunday = saturday + Duration::from_mins(1);
     let monday = sunday + Duration::from_hours(24);
     assert_eq!(
         CronExpr::parse("0 0 * * 1/2")
             .unwrap()
-            .next_in_timezone(saturday, monday + Duration::from_mins(1), &Utc)
+            .next_in_timezone(saturday, monday + Duration::from_mins(1), &TimeZone::UTC)
             .unwrap(),
         Some(monday)
     );
     assert_eq!(
         CronExpr::parse("0 0 * * mon-sun")
             .unwrap()
-            .next_in_timezone(saturday, monday, &Utc)
+            .next_in_timezone(saturday, monday, &TimeZone::UTC)
             .unwrap(),
         Some(sunday)
     );
     assert_eq!(
         CronExpr::parse("0 0 * * sun")
             .unwrap()
-            .next_in_timezone(saturday, sunday, &Utc)
+            .next_in_timezone(saturday, sunday, &TimeZone::UTC)
             .unwrap(),
         None
     );
@@ -247,4 +245,39 @@ fn self_paced_delay_is_bounded_and_once_only_fires_once() {
     );
     once.delivered(time(10)).unwrap();
     assert_eq!(once.ended(), Some(JobEnd::OnceCompleted));
+}
+
+fn timestamp(iso: &str) -> SystemTime {
+    let instant = iso.parse::<jiff::Timestamp>().unwrap();
+    time(u64::try_from(instant.as_second()).unwrap())
+}
+
+#[test]
+fn cron_skips_missing_and_runs_both_repeated_minutes_at_dst_transitions() {
+    let eastern = jiff::tz::TimeZone::get("America/New_York").unwrap();
+    let spring = CronExpr::parse("30 2 * * *").unwrap();
+    assert_eq!(
+        spring
+            .next_in_timezone(
+                timestamp("2026-03-08T00:00:00-05:00"),
+                timestamp("2026-03-10T00:00:00-04:00"),
+                &eastern,
+            )
+            .unwrap(),
+        Some(timestamp("2026-03-09T02:30:00-04:00"))
+    );
+    let autumn = CronExpr::parse("30 1 * * *").unwrap();
+    let early = timestamp("2026-11-01T01:30:00-04:00");
+    let late = timestamp("2026-11-01T01:30:00-05:00");
+    let end = timestamp("2026-11-01T03:00:00-05:00");
+    assert_eq!(
+        autumn
+            .next_in_timezone(early - Duration::from_mins(1), end, &eastern)
+            .unwrap(),
+        Some(early)
+    );
+    assert_eq!(
+        autumn.next_in_timezone(early, end, &eastern).unwrap(),
+        Some(late)
+    );
 }

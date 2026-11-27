@@ -7,11 +7,17 @@ pub(crate) const LIFETIME: Duration = Duration::from_hours(7 * 24);
 #[must_use]
 pub fn format_utc(time: SystemTime) -> Option<String> {
     let duration = time.duration_since(SystemTime::UNIX_EPOCH).ok()?;
-    chrono::DateTime::from_timestamp(
+    let instant = jiff::Timestamp::new(
         i64::try_from(duration.as_secs()).ok()?,
-        duration.subsec_nanos(),
+        i32::try_from(duration.subsec_nanos()).ok()?,
     )
-    .map(|date| date.to_rfc3339())
+    .ok()?;
+    let timestamp = instant.to_string();
+    Some(
+        timestamp
+            .strip_suffix('Z')
+            .map_or_else(|| timestamp.clone(), |value| format!("{value}+00:00")),
+    )
 }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(tag = "type", content = "value", rename_all = "snake_case")]
