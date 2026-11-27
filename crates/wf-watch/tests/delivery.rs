@@ -16,6 +16,7 @@ struct Sessions {
     state: SessionStatus,
     calls: Mutex<Vec<SessionRequest>>,
     close_during_read: Mutex<Option<SessionHost>>,
+    fail_state: bool,
 }
 impl Sessions {
     fn new(state: SessionStatus) -> Self {
@@ -23,6 +24,7 @@ impl Sessions {
             state,
             calls: Mutex::new(vec![]),
             close_during_read: Mutex::new(None),
+            fail_state: false,
         }
     }
 }
@@ -49,6 +51,9 @@ impl AgentBackend for Sessions {
             match request {
                 SessionRequest::State { .. } => {
                     self.close_during_read.lock().unwrap().take();
+                    if self.fail_state {
+                        return Err("fixture transport closed".into());
+                    }
                     Ok(SessionResponse::State(self.state))
                 }
                 SessionRequest::Queue { .. } => Ok(SessionResponse::Queued),
@@ -151,4 +156,33 @@ fn session_guard_closes_with_host_without_pid_reuse_or_daemon_delay() {
         host_id: "../escape".into(),
     };
     assert!(SessionHost::is_alive(root.path(), &invalid).is_err());
+}
+
+#[test]
+fn concurrent_is_alive_probes_return_false_when_host_dead() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, session) = hosted(root.path());
+    let lock = host.path().join("host.lock");
+    drop(host);
+    let probe = std::fs::File::open(lock).unwrap();
+    probe.lock_shared().unwrap();
+    assert!(!SessionHost::is_alive(root.path(), &session).unwrap());
+}
+
+#[tokio::test]
+async fn delivery_maps_closed_race_to_session_closed_not_failed() {
+    let root = tempfile::tempdir().unwrap();
+    let (host, session) = hosted(root.path());
+    let backend = Arc::new(Sessions {
+        fail_state: true,
+        ..Sessions::new(SessionStatus::Idle)
+    });
+    *backend.close_during_read.lock().unwrap() = Some(host);
+    assert_eq!(
+        CodexQueueDelivery::new(root.path().into(), backend.clone())
+            .send(&session, "event")
+            .await,
+        Err(DeliveryError::SessionClosed)
+    );
+    assert_eq!(backend.calls.lock().unwrap().len(), 1);
 }

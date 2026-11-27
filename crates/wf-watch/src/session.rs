@@ -1,6 +1,7 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, OpenOptions, TryLockError},
+    fs::{self, File, TryLockError},
+    io::Write,
     path::{Path, PathBuf},
 };
 
@@ -32,23 +33,25 @@ fn directory(root: &Path, id: &str) -> Result<PathBuf, String> {
     Ok(root.join("sessions").join(id))
 }
 pub(crate) fn refuse_links(path: &Path) -> Result<(), String> {
-    for part in path.ancestors() {
-        let metadata = match fs::symlink_metadata(part) {
-            Ok(metadata) => metadata,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
-            Err(e) => return Err(e.to_string()),
-        };
-        let linked = metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let linked = {
-            use std::os::windows::fs::MetadataExt;
-            linked || metadata.file_attributes() & 0x400 != 0
-        };
-        if linked {
-            return Err("hosted session paths cannot contain links".into());
-        }
-    }
-    Ok(())
+    wf_store::refuse_links(path).map_err(|error| error.to_string())
+}
+
+fn publish_lease(directory: &Path, endpoint: &HostEndpoint) -> Result<File, String> {
+    let mut file = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+    let bytes = serde_json::to_vec(endpoint).map_err(|error| error.to_string())?;
+    file.write_all(&bytes)
+        .and_then(|()| file.as_file().sync_all())
+        .map_err(|error| error.to_string())?;
+    file.persist_noclobber(directory.join("endpoint.json"))
+        .map_err(|error| error.to_string())?;
+    let lease = tempfile::NamedTempFile::new_in(directory).map_err(|error| error.to_string())?;
+    lease
+        .as_file()
+        .try_lock()
+        .map_err(|error| error.to_string())?;
+    lease
+        .persist_noclobber(directory.join("host.lock"))
+        .map_err(|error| error.to_string())
 }
 impl SessionHost {
     /// Lease lifetime is the launcher/frontend lifetime, independent of daemon
@@ -63,23 +66,19 @@ impl SessionHost {
         refuse_links(&directory)?;
         let parent = directory.parent().ok_or("host has no parent")?;
         fs::create_dir_all(parent).map_err(|e| e.to_string())?;
-        fs::create_dir(&directory).map_err(|e| e.to_string())?;
-        let lease = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(directory.join("host.lock"))
-            .map_err(|e| e.to_string())?;
-        lease.try_lock().map_err(|e| e.to_string())?;
+        create_host_dir(&directory).map_err(|e| e.to_string())?;
         let endpoint = HostEndpoint {
             home: home.into(),
             socket: socket.into(),
         };
-        fs::write(
-            directory.join("endpoint.json"),
-            serde_json::to_vec(&endpoint).map_err(|e| e.to_string())?,
-        )
-        .map_err(|e| e.to_string())?;
+        let lease = match publish_lease(&directory, &endpoint) {
+            Ok(lease) => lease,
+            Err(error) => {
+                let _ = fs::remove_file(directory.join("endpoint.json"));
+                let _ = fs::remove_dir(&directory);
+                return Err(error);
+            }
+        };
         Ok(Self {
             directory,
             _lease: lease,
@@ -94,12 +93,12 @@ impl SessionHost {
     pub fn is_alive(root: &Path, session: &SessionRef) -> Result<bool, String> {
         let path = directory(root, &session.host_id)?.join("host.lock");
         refuse_links(&path)?;
-        let file = match OpenOptions::new().read(true).write(true).open(path) {
+        let file = match File::open(path) {
             Ok(file) => file,
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(e) => return Err(e.to_string()),
         };
-        match file.try_lock() {
+        match file.try_lock_shared() {
             Ok(()) => Ok(false),
             Err(TryLockError::WouldBlock) => Ok(true),
             Err(TryLockError::Error(e)) => Err(e.to_string()),
@@ -118,4 +117,14 @@ impl SessionHost {
         }
         Ok(endpoint)
     }
+}
+
+fn create_host_dir(path: &Path) -> std::io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new().mode(0o700).create(path)
+    }
+    #[cfg(not(unix))]
+    fs::create_dir(path)
 }

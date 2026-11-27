@@ -64,9 +64,23 @@ pub(super) async fn run(
     };
     match result {
         None => {
-            Pin::from(child.kill()).await.map_err(|e| e.to_string())?;
+            if child
+                .try_wait()
+                .map_err(|error| error.to_string())?
+                .is_none()
+                && let Err(error) = Pin::from(child.kill()).await
+                && !child.try_wait().is_ok_and(|status| status.is_some())
+            {
+                return Err(error.to_string());
+            }
             Ok(None)
         }
-        Some(result) => result.map(|((), (), status)| status.code()),
+        Some(Ok(((), (), status))) => Ok(status.code()),
+        Some(Err(error)) => {
+            if child.try_wait().is_ok_and(|status| status.is_none()) {
+                let _ = Pin::from(child.kill()).await;
+            }
+            Err(error)
+        }
     }
 }

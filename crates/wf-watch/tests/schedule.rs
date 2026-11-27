@@ -65,6 +65,84 @@ fn cron_fires_in_local_time_and_day_fields_follow_crontab_or() {
         assert!(CronExpr::parse(invalid).is_err());
     }
 }
+
+#[test]
+fn cron_weekday_step_does_not_hit_sunday_and_allows_mon_sun() {
+    use chrono::{TimeZone, Utc};
+    let saturday: SystemTime = Utc.with_ymd_and_hms(2026, 11, 7, 23, 59, 0).unwrap().into();
+    let sunday = saturday + Duration::from_mins(1);
+    let monday = sunday + Duration::from_hours(24);
+    assert_eq!(
+        CronExpr::parse("0 0 * * 1/2")
+            .unwrap()
+            .next_in_timezone(saturday, monday + Duration::from_mins(1), &Utc)
+            .unwrap(),
+        Some(monday)
+    );
+    assert_eq!(
+        CronExpr::parse("0 0 * * mon-sun")
+            .unwrap()
+            .next_in_timezone(saturday, monday, &Utc)
+            .unwrap(),
+        Some(sunday)
+    );
+    assert_eq!(
+        CronExpr::parse("0 0 * * sun")
+            .unwrap()
+            .next_in_timezone(saturday, sunday, &Utc)
+            .unwrap(),
+        None
+    );
+}
+
+#[test]
+fn cron_rejects_plus_sign_and_survives_backward_clock_jump() {
+    for invalid in ["+1 * * * *", "*/+2 * * * *", "* * * * +1"] {
+        assert!(CronExpr::parse(invalid).is_err(), "{invalid}");
+    }
+    let start = time(600);
+    let mut scheduled = Job::new(
+        "job".into(),
+        SessionRef {
+            thread_id: "thread".into(),
+            host_id: "host".into(),
+        },
+        "approved".into(),
+        Schedule::Cron(CronExpr::parse("* * * * *").unwrap()),
+        start,
+        20,
+    )
+    .unwrap();
+    assert!(matches!(
+        scheduled.tick(time(660), SessionStatus::Idle),
+        JobAction::Wake { .. }
+    ));
+    scheduled.delivered(time(120)).unwrap();
+    assert!(next_fire(&scheduled, time(120)).is_some_and(|next| next > start));
+}
+
+#[test]
+fn once_schedule_respects_max_horizon_and_valid_bounds_checks_prompt() {
+    let mut scheduled = job(Schedule::Once(time(60)), 20);
+    let beyond = time(7 * 86400 + 1);
+    assert!(
+        Job::new(
+            "later".into(),
+            scheduled.session.clone(),
+            "approved".into(),
+            Schedule::Once(beyond),
+            time(0),
+            20
+        )
+        .is_err()
+    );
+    assert!(parse_interval_report("8d").is_err());
+    scheduled.prompt.clear();
+    assert_eq!(
+        scheduled.tick(time(60), SessionStatus::Idle),
+        JobAction::Stopped(JobEnd::InvalidState)
+    );
+}
 #[test]
 fn recurring_job_expires_after_seven_days_with_final_fire() {
     let mut job = job(Schedule::Every(Duration::from_mins(1)), 200);

@@ -97,7 +97,7 @@ pub async fn deliver(
         loop {
             match delivery.send(&session, &message).await {
                 Ok(()) => return Ok("queued"),
-                Err(wf_watch::DeliveryError::Busy) => {
+                Err(wf_watch::DeliveryError::Busy | wf_watch::DeliveryError::Transient(_)) => {
                     tokio::time::sleep(std::time::Duration::from_secs(1)).await;
                 }
                 Err(e) => return Err(e.to_string()),

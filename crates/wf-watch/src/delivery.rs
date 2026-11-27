@@ -8,6 +8,8 @@ pub enum DeliveryError {
     SessionClosed,
     #[error("Codex session is busy; retain one pending delivery")]
     Busy,
+    #[error("temporary session state read failure: {0}")]
+    Transient(String),
     #[error("session delivery failed: {0}")]
     Failed(String),
 }
@@ -50,6 +52,16 @@ impl CodexQueueDelivery {
             Err(DeliveryError::SessionClosed)
         }
     }
+    fn rpc_error(&self, session: &SessionRef, error: String, read_only: bool) -> DeliveryError {
+        if let Err(error) = self.alive(session) {
+            return error;
+        }
+        if read_only {
+            DeliveryError::Transient(error)
+        } else {
+            DeliveryError::Failed(error)
+        }
+    }
     async fn deliver(&self, session: &SessionRef, message: &str) -> Result<(), DeliveryError> {
         self.alive(session)?;
         if message.len() > 64 * 1024 {
@@ -75,7 +87,7 @@ impl CodexQueueDelivery {
                 thread_id: session.thread_id.clone(),
             })
             .await
-            .map_err(DeliveryError::Failed)?;
+            .map_err(|error| self.rpc_error(session, error, true))?;
         match reply {
             SessionResponse::State(SessionStatus::Closed) => {
                 return Err(DeliveryError::SessionClosed);
@@ -96,7 +108,7 @@ impl CodexQueueDelivery {
                 message: message.into(),
             })
             .await
-            .map_err(DeliveryError::Failed)?
+            .map_err(|error| self.rpc_error(session, error, false))?
         {
             SessionResponse::Queued => Ok(()),
             SessionResponse::State(_) => {

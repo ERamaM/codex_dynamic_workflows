@@ -58,6 +58,9 @@ pub fn parse_interval_report(text: &str) -> Result<ParsedInterval, ScheduleError
         .checked_mul(multiplier)
         .filter(|n| *n > 0)
         .ok_or_else(|| ScheduleError("interval is zero or overflows".into()))?;
+    if Duration::from_secs(seconds) > LIFETIME {
+        return Err(ScheduleError("interval cannot exceed seven days".into()));
+    }
     Ok(ParsedInterval {
         duration: Duration::from_secs(seconds.max(60)),
         notice: (seconds < 60).then(|| "interval rounded up to minimum 60 seconds".into()),

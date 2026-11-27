@@ -10,16 +10,19 @@ struct Field {
 }
 impl Field {
     fn parse(text: &str, min: u32, max: u32, names: &[&str]) -> Result<Self, ScheduleError> {
-        let number = |text: &str| -> Result<u32, ScheduleError> {
+        let weekday = names.first() == Some(&"sun");
+        let number = |text: &str, end: bool| -> Result<u32, ScheduleError> {
             let value = text
-                .parse::<u32>()
-                .ok()
+                .bytes()
+                .all(|byte| byte.is_ascii_digit())
+                .then(|| text.parse::<u32>().ok())
+                .flatten()
                 .or_else(|| {
                     names
                         .iter()
                         .position(|name| name.eq_ignore_ascii_case(text))
                         .and_then(|i| u32::try_from(i).ok())
-                        .map(|i| i + min)
+                        .map(|i| if weekday && end && i == 0 { 7 } else { i + min })
                 })
                 .ok_or_else(|| ScheduleError(format!("invalid cron number/name: {text}")))?;
             if !(min..=max).contains(&value) {
@@ -33,20 +36,36 @@ impl Field {
             let (range, step) = match item.split_once('/') {
                 Some((range, step)) => (
                     range,
-                    step.parse::<usize>()
-                        .ok()
+                    step.bytes()
+                        .all(|byte| byte.is_ascii_digit())
+                        .then(|| step.parse::<usize>().ok())
+                        .flatten()
                         .filter(|step| *step > 0)
                         .ok_or_else(|| ScheduleError("cron step must be positive".into()))?,
                 ),
                 None => (item, 1),
             };
+            let natural_max = if weekday { 6 } else { max };
             let (start, end) = if range == "*" {
-                (min, max)
+                (min, natural_max)
             } else if let Some((start, end)) = range.split_once('-') {
-                (number(start)?, number(end)?)
+                let start = number(start, false)?;
+                (start, number(end, start != 0)?)
             } else {
-                let start = number(range)?;
-                (start, if item.contains('/') { max } else { start })
+                let start = number(range, false)?;
+                let start = if weekday && start == 7 && item.contains('/') {
+                    0
+                } else {
+                    start
+                };
+                (
+                    start,
+                    if item.contains('/') {
+                        natural_max
+                    } else {
+                        start
+                    },
+                )
             };
             if start > end {
                 return Err(ScheduleError("descending cron range".into()));
@@ -127,7 +146,7 @@ impl CronExpr {
                 dom && dow
             }
     }
-    /// Search strictly after `after` through `until`, in the supplied local zone.
+    /// Search strictly after `after` and before `until`, in the supplied local zone.
     /// UTC-minute traversal naturally skips missing and includes repeated DST times.
     /// # Errors
     /// Rejects pre-epoch/out-of-range times and search windows exceeding eight days.
@@ -143,16 +162,15 @@ impl CronExpr {
             .as_secs();
         let end = until
             .duration_since(UNIX_EPOCH)
-            .map_err(|e| ScheduleError(e.to_string()))?
-            .as_secs();
-        if end.saturating_sub(start) > 8 * 86400 {
+            .map_err(|e| ScheduleError(e.to_string()))?;
+        if end.as_secs().saturating_sub(start) > 8 * 86400 {
             return Err(ScheduleError("cron search exceeds eight-day bound".into()));
         }
         let mut candidate = (start / 60)
             .checked_add(1)
             .and_then(|n| n.checked_mul(60))
             .ok_or_else(|| ScheduleError("cron time overflows".into()))?;
-        while candidate <= end {
+        while Duration::from_secs(candidate) < end {
             let seconds = i64::try_from(candidate).map_err(|e| ScheduleError(e.to_string()))?;
             let date = DateTime::<Utc>::from_timestamp(seconds, 0)
                 .ok_or_else(|| ScheduleError("cron date out of range".into()))?

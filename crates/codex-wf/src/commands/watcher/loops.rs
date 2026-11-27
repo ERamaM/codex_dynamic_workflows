@@ -84,7 +84,7 @@ async fn deliver(paths: &WatchPaths, job: &mut Job, delivery: &dyn Delivery) -> 
                     },
                 )?;
             }
-            Err(DeliveryError::Busy) => {}
+            Err(DeliveryError::Busy | DeliveryError::Transient(_)) => {}
             Err(DeliveryError::SessionClosed) => job.stop(JobEnd::SessionClosed),
             Err(e) => return Err(e.to_string()),
         }

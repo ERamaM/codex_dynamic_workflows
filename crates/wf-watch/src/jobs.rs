@@ -39,6 +39,17 @@ fn add(time: SystemTime, duration: Duration) -> Result<SystemTime, ScheduleError
     time.checked_add(duration)
         .ok_or_else(|| ScheduleError("schedule date overflows".into()))
 }
+fn valid_id(id: &str) -> bool {
+    !id.is_empty()
+        && id.len() <= 128
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
+}
+
+fn valid_prompt(prompt: &str) -> bool {
+    !prompt.trim().is_empty() && prompt.len() <= 16 * 1024
+}
 impl Job {
     /// # Errors
     /// Rejects empty/oversized prompts, invalid ids, zero limits and overflowing dates.
@@ -50,15 +61,10 @@ impl Job {
         now: SystemTime,
         max_wakes: u32,
     ) -> Result<Self, ScheduleError> {
-        if id.is_empty()
-            || id.len() > 128
-            || !id
-                .bytes()
-                .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'-' | b'_'))
-        {
+        if !valid_id(&id) || !valid_id(&session.host_id) || !valid_id(&session.thread_id) {
             return Err(ScheduleError("invalid job id".into()));
         }
-        if prompt.trim().is_empty() || prompt.len() > 16 * 1024 || max_wakes == 0 {
+        if !valid_prompt(&prompt) || max_wakes == 0 {
             return Err(ScheduleError(
                 "prompt required (max 16 KiB), max_wakes must be positive".into(),
             ));
@@ -82,6 +88,11 @@ impl Job {
             Schedule::Once(at) => now.max(*at),
             _ => now,
         };
+        if due > add(now, LIFETIME)? {
+            return Err(ScheduleError(
+                "one-off reminder cannot be scheduled more than seven days ahead".into(),
+            ));
+        }
         let expires_at = add(due, LIFETIME)?;
         let next_at = match &schedule {
             Schedule::Every(duration) => Some(add(now, *duration)?),
@@ -131,7 +142,15 @@ impl Job {
             _ => self.created_at,
         };
         let valid_interval = !matches!(self.schedule,Schedule::Every(duration) if duration<Duration::from_mins(1) || duration>LIFETIME);
-        (1..=200).contains(&self.max_wakes)
+        valid_id(&self.id)
+            && valid_id(&self.session.host_id)
+            && valid_id(&self.session.thread_id)
+            && valid_prompt(&self.prompt)
+            && (1..=200).contains(&self.max_wakes)
+            && self
+                .created_at
+                .checked_add(LIFETIME)
+                .is_some_and(|limit| base <= limit)
             && valid_interval
             && self.expires_at >= self.created_at
             && base
@@ -192,6 +211,8 @@ impl Job {
             self.note("max_wakes reached; job stopped");
             self.stop(JobEnd::MaxWakes);
         } else {
+            // A late wall-clock adjustment must not select a time before the wake just delivered.
+            let now = now.max(self.created_at).max(self.next_at.unwrap_or(now));
             self.next_at = match &self.schedule {
                 Schedule::Every(duration) => Some(add(now, *duration)?),
                 Schedule::Cron(cron) => {
@@ -217,6 +238,8 @@ impl Job {
         if self.end.is_some()
             || !matches!(self.schedule, Schedule::SelfPaced)
             || now >= self.expires_at
+            || self.wakes >= self.max_wakes
+            || !self.valid_bounds()
         {
             return Err(ScheduleError(
                 "not inside an active approved self-paced loop".into(),
@@ -232,6 +255,7 @@ impl Job {
         }
         self.next_at = Some(add(now.max(self.created_at), clamped)?);
         self.pending = false;
+        self.final_notice = false;
         Ok(())
     }
 }

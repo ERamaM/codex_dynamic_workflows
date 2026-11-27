@@ -73,6 +73,12 @@ impl Lines {
         if !self.truncated && self.bytes.last() == Some(&b'\r') {
             self.bytes.pop();
         }
+        if self.truncated
+            && let Err(error) = std::str::from_utf8(&self.bytes)
+            && error.error_len().is_none()
+        {
+            self.bytes.truncate(error.valid_up_to());
+        }
         let invalid = std::str::from_utf8(&self.bytes).is_err();
         let mut text = String::from_utf8_lossy(&self.bytes).into_owned();
         if self.truncated {
@@ -89,5 +95,18 @@ impl Lines {
         self.bytes.clear();
         self.truncated = false;
         line
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn monitor_truncating_multibyte_utf8_at_4096_does_not_flag_invalid_utf8() {
+        let text = "é".repeat(2047) + "界!\n";
+        let mut lines = super::Lines::default();
+        let line = text.bytes().find_map(|byte| lines.push(byte)).unwrap();
+        assert!(line.truncated);
+        assert!(!line.invalid_utf8);
+        assert!(!line.text.contains('\u{fffd}'));
     }
 }

@@ -143,6 +143,8 @@
 
 ## Tarea 4: `wf-watch` — Cron, sesiones, entrega y monitor
 
+**Progreso:** siete regresiones fallaron antes de las correcciones. Pasaron `cargo xtask check` y `cargo test --workspace --locked --quiet` en Windows. El monitor sigue leyendo el proceso mientras entrega al hilo y limita la entrega final a 30 segundos. Un fallo al consultar el estado del hilo puede reintentarse, mientras que un error de encolado con resultado ambiguo se conserva como fallo.
+
 **Bugs cubiertos:** W1 (`cron.rs` `1/2`, `mon-sun`, clock jump, `expires_at`, `+1`), W2 (`is_alive` lock exclusivo, claim no atómico, reparse `0x400`, TOCTOU `SessionClosed`), W3 (`MissedTickBehavior::Burst`, envío inline bloqueante/sin tope, avisos descartados y spam O(N²), UTF-8 truncado falso, cancelación sobrescrita, PowerShell OEM encoding, fallback `/bin/sh`), W4 (`Schedule::Once` sin límite, `valid_bounds`, `schedule_wakeup`, `parse_interval_report`).
 
 **Archivos:** modifica `crates/wf-watch/src/{cron.rs,session.rs,delivery.rs,jobs.rs,schedule.rs,monitor.rs}` y `crates/wf-watch/src/monitor/{batch.rs,lines.rs,process.rs,state.rs}`.

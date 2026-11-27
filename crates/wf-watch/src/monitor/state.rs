@@ -13,6 +13,7 @@ use wf_core::{CommandEvent, RunEvent};
 #[derive(Debug)]
 pub(super) enum Input {
     Tick,
+    Timeout,
     Chunk(Option<CommandEvent>),
     Exited(Result<Option<i32>, String>),
 }
@@ -38,7 +39,6 @@ pub(super) struct State {
 }
 impl State {
     pub(super) fn new(spec: &MonitorSpec) -> Result<Self, String> {
-        spec.validate()?;
         let parent = spec
             .stderr_path
             .parent()
@@ -55,7 +55,7 @@ impl State {
             .create_new(true)
             .open(event_path)
             .map_err(|e| e.to_string())?;
-        let mut batch = Batch::new(events);
+        let mut batch = Batch::new(events, spec);
         batch.record(&RunEvent::RunStarted {
             run_id: spec.id.clone(),
             name: spec.description.clone(),
@@ -92,56 +92,51 @@ impl State {
     pub(super) fn ready(&self) -> bool {
         self.exited && !self.receiving && self.source_finalized
     }
-    fn line(&mut self, line: Line, now: Duration, spec: &MonitorSpec) -> Result<(), String> {
+    fn line(&mut self, line: Line, now: Duration) -> Result<(), String> {
         self.events = self.events.saturating_add(1);
-        if line.truncated {
-            self.batch.record(&RunEvent::Limit {
-                message: "stdout line truncated at 4096 bytes".into(),
-            })?;
-        }
-        if line.invalid_utf8 {
-            self.batch.record(&RunEvent::Limit {
-                message: "invalid stdout UTF-8 replaced".into(),
-            })?;
-        }
         match self.rate.observe(now) {
-            RateDecision::Accept => self.batch.push(line.text, now, spec)?,
+            RateDecision::Accept => {
+                if line.truncated {
+                    self.batch.record(&RunEvent::Limit {
+                        message: "stdout line truncated at 4096 bytes".into(),
+                    })?;
+                }
+                if line.invalid_utf8 {
+                    self.batch.record(&RunEvent::Limit {
+                        message: "invalid stdout UTF-8 replaced".into(),
+                    })?;
+                }
+                self.batch.push(line.text, now, false)?;
+            }
             RateDecision::Suppress => {}
             RateDecision::SuppressAndWarn => {
                 let message = "More than 60 stdout lines per minute: events suppressed for this window; after three suppressed windows the monitor stops";
                 self.batch.record(&RunEvent::Limit {
                     message: message.into(),
                 })?;
-                self.batch.push(message.into(), now, spec)?;
+                self.batch.push(message.into(), now, false)?;
             }
             RateDecision::Stop => {
                 if self.end.is_none() {
                     self.end = Some(MonitorEnd::SuppressedTooManyEvents {
                         events: self.events,
                     });
-                }
-                let message = "Monitor stopped after three suppressed rate-limit windows";
-                self.batch.record(&RunEvent::Limit {
-                    message: message.into(),
-                })?;
-                if !self.batch.lines.iter().any(|line| line == message) {
-                    self.batch.push(message.into(), now, spec)?;
+                    let message = "Monitor stopped after three suppressed rate-limit windows";
+                    self.batch.record(&RunEvent::Limit {
+                        message: message.into(),
+                    })?;
+                    self.batch.push(message.into(), now, true)?;
                 }
             }
         }
         Ok(())
     }
-    fn chunk(
-        &mut self,
-        event: CommandEvent,
-        now: Duration,
-        spec: &MonitorSpec,
-    ) -> Result<(), String> {
+    fn chunk(&mut self, event: CommandEvent, now: Duration) -> Result<(), String> {
         match event {
             CommandEvent::Stdout(bytes) => {
                 for byte in bytes {
                     if let Some(line) = self.lines.push(byte) {
-                        self.line(line, now, spec)?;
+                        self.line(line, now)?;
                     }
                 }
             }
@@ -157,13 +152,12 @@ impl State {
         }
         Ok(())
     }
-    fn finalize(&mut self, now: Duration, spec: &MonitorSpec) -> Result<(), String> {
+    fn finalize(&mut self, now: Duration) -> Result<(), String> {
         if !self.source_finalized && self.exited && !self.receiving {
             self.source_finalized = true;
             if let Some(line) = self.lines.finish() {
-                self.line(line, now, spec)?;
+                self.line(line, now)?;
             }
-            self.stderr.sync_all().map_err(|e| e.to_string())?;
             if self.batch.due.is_some() {
                 self.batch.due = Some(now);
             }
@@ -174,13 +168,20 @@ impl State {
             self.batch.record(&RunEvent::Limit {
                 message: message.clone(),
             })?;
-            self.batch.push(message, now, spec)?;
+            self.batch.push(message, now, true)?;
             self.batch.due = Some(now);
             self.end = Some(MonitorEnd::TimedOut {
                 events: self.events,
             });
         }
         Ok(())
+    }
+    pub(super) async fn sync_stderr(&self) -> Result<(), String> {
+        let stderr = self.stderr.try_clone().map_err(|error| error.to_string())?;
+        tokio::task::spawn_blocking(move || stderr.sync_all())
+            .await
+            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())
     }
     pub(super) fn apply(
         &mut self,
@@ -190,7 +191,7 @@ impl State {
         delivery: &dyn Delivery,
     ) -> Option<MonitorEnd> {
         let result = match input {
-            Input::Chunk(Some(event)) => self.chunk(event, now, spec),
+            Input::Chunk(Some(event)) => self.chunk(event, now),
             Input::Chunk(None) => {
                 self.receiving = false;
                 Ok(())
@@ -214,19 +215,20 @@ impl State {
                     Err(error) => return Some(self.failed(error.to_string())),
                     Ok(true) => {}
                 }
-                if now >= spec.timeout && self.timeout == TimeoutPhase::None {
-                    self.timeout = TimeoutPhase::Pending;
-                    self.end = Some(MonitorEnd::TimedOut {
-                        events: self.events,
-                    });
-                }
+                Ok(())
+            }
+            Input::Timeout => {
+                self.timeout = TimeoutPhase::Pending;
+                self.end = Some(MonitorEnd::TimedOut {
+                    events: self.events,
+                });
                 Ok(())
             }
         };
         if let Err(error) = result {
             return Some(self.failed(error));
         }
-        if let Err(error) = self.finalize(now, spec) {
+        if let Err(error) = self.finalize(now) {
             return Some(self.failed(error));
         }
         if self.ready()

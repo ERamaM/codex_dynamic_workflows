@@ -3,13 +3,14 @@ mod lines;
 mod process;
 mod state;
 use crate::{Delivery, DeliveryError, SessionRef};
-use batch::Batch;
+use batch::{Batch, Receipt};
 pub use lines::{MonitorRate, RateDecision};
 use serde::{Deserialize, Serialize};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
+use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
-use wf_core::{AgentBackend, CommandRequest};
+use wf_core::{AgentBackend, CommandEvent, CommandRequest, RunEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -86,11 +87,14 @@ impl MonitorSpec {
                     "-NoProfile".into(),
                     "-NonInteractive".into(),
                     "-Command".into(),
-                    self.command.clone().into(),
+                    format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n{}\n$wfCommandSucceeded = $?; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}; if (!$wfCommandSucceeded) {{ exit 1 }}", self.command).into(),
                 ],
             )
         } else {
-            ("bash", vec!["-c".into(), self.command.clone().into()])
+            (
+                monitor_shell(),
+                vec!["-c".into(), self.command.clone().into()],
+            )
         };
         CommandRequest {
             program: program.into(),
@@ -99,6 +103,23 @@ impl MonitorSpec {
             home: self.codex_home.clone(),
         }
     }
+}
+
+fn monitor_shell() -> &'static str {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        if std::env::var_os("PATH").is_some_and(|path| {
+            std::env::split_paths(&path).any(|dir| {
+                dir.join("bash").metadata().is_ok_and(|metadata| {
+                    metadata.is_file() && metadata.permissions().mode() & 0o111 != 0
+                })
+            })
+        }) {
+            return "bash";
+        }
+    }
+    "/bin/sh"
 }
 /// Explicit outside-sandbox execution, principally for validated platform fallback.
 /// A sandboxed specification cannot silently use this path.
@@ -129,14 +150,17 @@ pub async fn run_monitor_with_backend(
     }
     execute(spec, delivery, Some(backend), cancel).await
 }
-async fn closed(delivery: &dyn Delivery, session: &SessionRef) -> DeliveryError {
-    loop {
-        match delivery.is_alive(session) {
-            Ok(true) => {}
-            Ok(false) => return DeliveryError::SessionClosed,
-            Err(error) => return error,
-        }
-        tokio::time::sleep(Duration::from_millis(100)).await;
+type Operation<'a> = Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + 'a>>;
+
+struct Submission {
+    receipt: Receipt,
+    reply: Pin<Box<dyn Future<Output = Result<(), DeliveryError>> + Send>>,
+}
+
+async fn submitted(delivery: &mut Option<Submission>) -> Result<(), DeliveryError> {
+    match delivery.as_mut() {
+        Some(delivery) => (&mut delivery.reply).await,
+        None => std::future::pending().await,
     }
 }
 async fn execute(
@@ -145,75 +169,140 @@ async fn execute(
     backend: Option<Arc<dyn AgentBackend>>,
     cancel: CancellationToken,
 ) -> MonitorEnd {
+    if let Err(reason) = spec.validate() {
+        return MonitorEnd::Failed { reason, events: 0 };
+    }
+    match delivery.is_alive(&spec.session) {
+        Ok(true) => {}
+        Ok(false) => return MonitorEnd::SessionClosed,
+        Err(error) => {
+            return MonitorEnd::Failed {
+                reason: error.to_string(),
+                events: 0,
+            };
+        }
+    }
     let mut state = match state::State::new(&spec) {
         Ok(state) => state,
         Err(reason) => return MonitorEnd::Failed { reason, events: 0 },
     };
-    match delivery.is_alive(&spec.session) {
-        Ok(true) => {}
-        Ok(false) => return MonitorEnd::SessionClosed,
-        Err(error) => return state.failed(error.to_string()),
-    }
     let stop = cancel.child_token();
     let _guard = stop.clone().drop_guard();
     let (sender, mut receiver) = mpsc::channel(64);
     let request = spec.request();
-    let mut operation: Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> =
-        match &backend {
-            Some(backend) => backend.command(request, sender, stop.clone()),
-            None => Box::pin(process::run(request, sender, stop.clone())),
-        };
-    let start = tokio::time::Instant::now();
+    let mut operation: Operation<'_> = match &backend {
+        Some(backend) => backend.command(request, sender, stop.clone()),
+        None => Box::pin(process::run(request, sender, stop.clone())),
+    };
+    let result = drive_monitor(
+        &spec,
+        &mut state,
+        delivery,
+        &mut receiver,
+        &mut operation,
+        &cancel,
+        &stop,
+    )
+    .await;
+    stop.cancel();
+    if !state.exited && state.end.is_none() {
+        let _ = tokio::time::timeout(Duration::from_secs(5), &mut operation).await;
+    }
+    if let Err(error) = state.sync_stderr().await
+        && !matches!(result, MonitorEnd::Cancelled | MonitorEnd::SessionClosed)
+    {
+        return state.failed(error);
+    }
+    result
+}
+
+async fn drive_monitor(
+    spec: &MonitorSpec,
+    state: &mut state::State,
+    delivery: Arc<dyn Delivery>,
+    receiver: &mut mpsc::Receiver<CommandEvent>,
+    operation: &mut Operation<'_>,
+    cancel: &CancellationToken,
+    stop: &CancellationToken,
+) -> MonitorEnd {
+    let start = Instant::now();
     let mut ticker = tokio::time::interval(Duration::from_millis(100));
-    let result = loop {
+    ticker.set_missed_tick_behavior(MissedTickBehavior::Skip);
+    let mut submission = None;
+    let mut cleanup_at = None;
+    let mut delivery_at = None;
+    loop {
+        if state.ready() {
+            if state.batch.due.is_none() {
+                return terminal(state);
+            }
+            delivery_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(30));
+        } else if state.end.is_some() {
+            if !state.exited {
+                stop.cancel();
+            }
+            cleanup_at.get_or_insert_with(|| Instant::now() + Duration::from_secs(5));
+        }
+        if submission.is_none() && state.batch.due.is_some_and(|due| due <= start.elapsed()) {
+            let (receipt, message) = state.batch.payload(spec);
+            let session = spec.session.clone();
+            let delivery = delivery.clone();
+            submission = Some(Submission {
+                receipt,
+                reply: Box::pin(async move { delivery.send(&session, &message).await }),
+            });
+        }
+        let cleanup = if state.ready() {
+            delivery_at.map(|time| {
+                (
+                    time,
+                    "monitor delivery grace expired; undelivered events remain in events.jsonl",
+                )
+            })
+        } else {
+            cleanup_at.map(|time| (time, "monitor process cleanup grace expired"))
+        };
         let input = tokio::select! {
             biased;
             ()=cancel.cancelled()=>break MonitorEnd::Cancelled,
-            _=ticker.tick()=>state::Input::Tick,
+            ()=tokio::time::sleep_until(start + spec.timeout),if state.end.is_none()=>state::Input::Timeout,
+            reason=grace_expired(cleanup)=>{
+                let recorded = state.batch.record(&RunEvent::Limit { message: reason.into() });
+                break recorded.map_or_else(|error| state.failed(error), |()| terminal(state));
+            },
+            reply=submitted(&mut submission)=>{
+                if let Some(sent) = submission.take() {
+                    match reply {
+                        Ok(()) => state.batch.acknowledge(&sent.receipt, start.elapsed()),
+                        Err(DeliveryError::Busy | DeliveryError::Transient(_)) => state.batch.defer(start.elapsed()),
+                        Err(DeliveryError::SessionClosed) => break MonitorEnd::SessionClosed,
+                        Err(error) => break state.failed(error.to_string()),
+                    }
+                }
+                continue;
+            },
             chunk=receiver.recv(),if state.receiving=>state::Input::Chunk(chunk),
-            result=&mut operation,if !state.exited=>state::Input::Exited(result),
+            result=&mut *operation,if !state.exited=>state::Input::Exited(result),
+            _=ticker.tick()=>state::Input::Tick,
         };
-        let now = start.elapsed();
-        if let Some(end) = state.apply(input, now, &spec, delivery.as_ref()) {
+        if let Some(end) = state.apply(input, start.elapsed(), spec, delivery.as_ref()) {
             break end;
         }
-        if state.end.is_some() && !state.exited {
-            stop.cancel();
-        }
-        if (state.end.is_none() || state.ready())
-            && state.batch.due.is_some_and(|due| due <= start.elapsed())
-        {
-            let result = tokio::select! {
-                biased;
-                ()=cancel.cancelled()=>break MonitorEnd::Cancelled,
-                error=closed(delivery.as_ref(),&spec.session)=>Err(error),
-                result=state.batch.send(&spec,delivery.as_ref(),start.elapsed())=>result,
-            };
-            match result {
-                Ok(_) => {}
-                Err(DeliveryError::SessionClosed) => break MonitorEnd::SessionClosed,
-                Err(error) => break state.failed(error.to_string()),
-            }
-        }
-        if state.ready() && state.batch.due.is_none() {
-            break state
-                .end
-                .clone()
-                .unwrap_or_else(|| state.failed("monitor ended without outcome".into()));
-        }
-    };
-    stop.cancel();
-    if !state.exited {
-        match tokio::time::timeout(Duration::from_secs(5), &mut operation).await {
-            Ok(Ok(_)) => {}
-            Ok(Err(error)) => return state.failed(format!("monitor cancellation failed: {error}")),
-            Err(_) => {
-                return state.failed(
-                    "monitor process tree did not acknowledge cancellation within five seconds"
-                        .into(),
-                );
-            }
-        }
     }
-    result
+}
+
+fn terminal(state: &state::State) -> MonitorEnd {
+    state
+        .end
+        .clone()
+        .unwrap_or_else(|| state.failed("monitor ended without outcome".into()))
+}
+
+async fn grace_expired(deadline: Option<(Instant, &'static str)>) -> &'static str {
+    if let Some((time, reason)) = deadline {
+        tokio::time::sleep_until(time).await;
+        reason
+    } else {
+        std::future::pending().await
+    }
 }

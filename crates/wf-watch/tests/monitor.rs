@@ -11,12 +11,15 @@ use std::{
 use tokio_util::sync::CancellationToken;
 use wf_watch::{
     Delivery, DeliveryError, MonitorEnd, MonitorEnvironment, MonitorSpec, SessionRef, run_monitor,
+    run_monitor_with_backend,
 };
 #[derive(Debug, Default)]
 struct Inbox {
     messages: Mutex<Vec<String>>,
+    attempted: Mutex<Vec<String>>,
     closed: AtomicBool,
     busy: AtomicBool,
+    stalled: AtomicBool,
 }
 impl Delivery for Inbox {
     fn is_alive(&self, _: &SessionRef) -> Result<bool, DeliveryError> {
@@ -28,6 +31,10 @@ impl Delivery for Inbox {
         message: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), DeliveryError>> + Send + 'a>> {
         Box::pin(async move {
+            self.attempted.lock().unwrap().push(message.into());
+            if self.stalled.load(Ordering::SeqCst) {
+                return std::future::pending().await;
+            }
             if self.closed.load(Ordering::SeqCst) {
                 return Err(DeliveryError::SessionClosed);
             }
@@ -53,6 +60,75 @@ fn spec(root: &std::path::Path, windows: &str, linux: &str) -> MonitorSpec {
         codex_home: root.into(),
         stderr_path: root.join("stderr.log"),
         environment: MonitorEnvironment::OutsideSandbox,
+    }
+}
+
+#[tokio::test(start_paused = true)]
+async fn monitor_preserves_terminal_notice_when_batch_full_and_bounds_busy_exit() {
+    use wf_core::{
+        AgentBackend, AgentEvent, AgentOutcome, AgentSpec, CommandEvent, CommandRequest,
+    };
+    struct Source;
+    impl AgentBackend for Source {
+        fn run(
+            &self,
+            _: AgentSpec,
+            _: tokio::sync::mpsc::Sender<AgentEvent>,
+            _: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
+            unreachable!("this fixture sends command bytes only")
+        }
+        fn command(
+            &self,
+            _: CommandRequest,
+            events: tokio::sync::mpsc::Sender<CommandEvent>,
+            cancel: CancellationToken,
+        ) -> Pin<Box<dyn Future<Output = Result<Option<i32>, String>> + Send + '_>> {
+            Box::pin(async move {
+                let mut line = vec![b'x'; 4096];
+                line.push(b'\n');
+                for _ in 0..30 {
+                    events
+                        .send(CommandEvent::Stdout(line.clone()))
+                        .await
+                        .unwrap();
+                }
+                cancel.cancelled().await;
+                Ok(None)
+            })
+        }
+    }
+    for stalls in [false, true] {
+        let root = tempfile::tempdir().unwrap();
+        let inbox = Arc::new(Inbox::default());
+        inbox.busy.store(true, Ordering::SeqCst);
+        inbox.stalled.store(stalls, Ordering::SeqCst);
+        let mut request = spec(root.path(), "unused", "unused");
+        request.environment = MonitorEnvironment::SandboxReadOnly;
+        request.timeout = Duration::from_secs(1);
+        let result = tokio::time::timeout(
+            Duration::from_secs(33),
+            run_monitor_with_backend(
+                request,
+                inbox.clone(),
+                Arc::new(Source),
+                CancellationToken::new(),
+            ),
+        )
+        .await;
+        assert_eq!(result.unwrap(), MonitorEnd::TimedOut { events: 30 });
+        let trace = std::fs::read_to_string(root.path().join("events.jsonl")).unwrap();
+        assert!(trace.contains("Monitor timed out"));
+        assert!(trace.contains("delivery grace expired"));
+        let attempted = inbox.attempted.lock().unwrap();
+        if !stalls {
+            assert!(
+                attempted
+                    .iter()
+                    .any(|message| message.contains("Monitor timed out"))
+            );
+        }
+        assert!(attempted.iter().all(|message| message.len() <= 56 * 1024));
     }
 }
 #[tokio::test]

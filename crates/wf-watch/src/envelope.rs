@@ -7,6 +7,9 @@ fn data(value: &serde_json::Value) -> String {
         .replace('>', "\\u003e")
         .replace('&', "\\u0026")
 }
+pub(crate) fn encoded_line_len(line: &str) -> usize {
+    data(&json!(line)).len() + 1
+}
 #[must_use]
 pub fn wrap_external_event(source: &str, description: &str, lines: &[String]) -> String {
     format!(
