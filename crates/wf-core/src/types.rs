@@ -201,6 +201,10 @@ impl SourceIdentity {
 pub enum AgentEvent {
     Started {
         session_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effective_model: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        effective_effort: Option<String>,
     },
     ToolCall {
         name: String,
@@ -215,6 +219,15 @@ pub enum AgentEvent {
         text: String,
         #[serde(default)]
         truncated: bool,
+    },
+    ActivityDelta {
+        kind: ActivityKind,
+        item_id: String,
+        delta: String,
+    },
+    UsageUpdate {
+        #[serde(flatten)]
+        usage: crate::TokenUsage,
     },
     Tokens {
         #[serde(flatten)]

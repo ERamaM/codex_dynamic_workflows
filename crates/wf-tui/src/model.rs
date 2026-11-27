@@ -38,6 +38,9 @@ pub struct AgentModel {
     pub attempt: u32,
     pub usage: wf_core::TokenUsage,
     pub usage_known: bool,
+    pub pending_usage: Option<wf_core::TokenUsage>,
+    pub confirmed_model: Option<String>,
+    pub confirmed_effort: Option<String>,
     pub tools: Vec<ToolCall>,
     pub diagnostics: Vec<String>,
     pub diagnostics_dropped: usize,
@@ -58,6 +61,9 @@ impl AgentModel {
             attempt: 1,
             usage: wf_core::TokenUsage::default(),
             usage_known: false,
+            pending_usage: None,
+            confirmed_model: None,
+            confirmed_effort: None,
             tools: vec![],
             diagnostics: vec![],
             diagnostics_dropped: 0,
@@ -80,7 +86,9 @@ impl AgentModel {
     fn observe(&mut self, event: &AgentEvent) {
         if matches!(
             event,
-            AgentEvent::Activity { .. } | AgentEvent::ToolCall { .. }
+            AgentEvent::Activity { .. }
+                | AgentEvent::ActivityDelta { .. }
+                | AgentEvent::ToolCall { .. }
         ) {
             if self.activity.len() == 200 {
                 self.activity.pop_front();
@@ -99,6 +107,7 @@ impl AgentModel {
         match event {
             AgentEvent::Tokens { usage } => {
                 self.usage_known = true;
+                self.pending_usage = None;
                 self.usage.accumulate(*usage);
             }
             AgentEvent::ToolCall {
@@ -145,10 +154,22 @@ impl AgentModel {
                     message.clone(),
                 );
             }
-            AgentEvent::Started { .. } | AgentEvent::Heartbeat | AgentEvent::Activity { .. } => {}
+            AgentEvent::Started {
+                effective_model,
+                effective_effort,
+                ..
+            } => {
+                self.confirmed_model.clone_from(effective_model);
+                self.confirmed_effort.clone_from(effective_effort);
+            }
+            AgentEvent::UsageUpdate { usage } => self.pending_usage = Some(*usage),
+            AgentEvent::Heartbeat
+            | AgentEvent::Activity { .. }
+            | AgentEvent::ActivityDelta { .. } => {}
         }
     }
     fn finish(&mut self, outcome: &AgentOutcome) {
+        self.pending_usage = None;
         self.state = match outcome {
             AgentOutcome::Completed { .. } => AgentState::Completed,
             AgentOutcome::Failed { .. } => AgentState::Failed,

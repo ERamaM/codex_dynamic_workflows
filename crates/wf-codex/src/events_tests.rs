@@ -10,6 +10,8 @@ fn simple_fixture_gives_started_final_and_usage() {
     assert!(events.iter().any(|line| matches!(
         line,
         ParsedLine::Event(AgentEvent::Started {
+            effective_model: None,
+            effective_effort: None,
             session_id: Some(_)
         })
     )));

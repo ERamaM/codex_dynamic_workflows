@@ -22,13 +22,21 @@ fn tool_detail(item: &Value) -> Option<ToolDetail> {
         .and_then(Value::as_str)
         .or_else(|| item.get("error")?.get("message")?.as_str())
         .or_else(|| item.get("query").and_then(Value::as_str));
+    tool_detail_from(exit_code, output, item.get("changes"))
+}
+
+pub(crate) fn tool_detail_from(
+    exit_code: Option<i64>,
+    output: Option<&str>,
+    changes: Option<&Value>,
+) -> Option<ToolDetail> {
     let mut truncated = output.is_some_and(|s| s.len() > TEXT_LIMIT);
     let output_tail = output.map(|s| {
         let start = s.ceil_char_boundary(s.len().saturating_sub(TEXT_LIMIT));
         s[start..].to_owned()
     });
     let mut files = vec![];
-    if let Some(changes) = item.get("changes").and_then(Value::as_array) {
+    if let Some(changes) = changes.and_then(Value::as_array) {
         for path in changes
             .iter()
             .filter_map(|c| c.get("path").and_then(Value::as_str))
@@ -128,7 +136,7 @@ fn retry_after_ms(error: &Value) -> Option<u64> {
         })
 }
 
-fn failure_kind(error: &Value, reason: &str) -> FailureKind {
+pub(crate) fn failure_kind(error: &Value, reason: &str) -> FailureKind {
     let code = error
         .get("code")
         .and_then(Value::as_str)
@@ -286,6 +294,8 @@ pub fn parse_event_line(line: &str) -> ParsedLine {
     };
     match kind {
         "thread.started" => ParsedLine::Event(AgentEvent::Started {
+            effective_model: None,
+            effective_effort: None,
             session_id: value
                 .get("thread_id")
                 .and_then(Value::as_str)

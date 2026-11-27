@@ -18,6 +18,28 @@ fn preview(text: &str, expanded: bool) -> String {
         )
     }
 }
+fn confirmed_telemetry(agent: &AgentModel, lines: &mut Vec<Line<'static>>) {
+    if let Some(model) = &agent.confirmed_model {
+        lines.push(Line::raw(theme::line(&format!("Confirmed model: {model}"))));
+    }
+    if let Some(effort) = &agent.confirmed_effort {
+        lines.push(Line::raw(theme::line(&format!(
+            "Confirmed effort: {effort}"
+        ))));
+    }
+    if agent.usage_known || agent.pending_usage.is_some() {
+        let mut usage = agent.usage;
+        usage.accumulate(agent.pending_usage.unwrap_or_default());
+        lines.push(Line::raw(format!(
+            "Tokens | uncached {} | cached {} | output {} | reasoning {}",
+            usage.uncached_input(),
+            usage.cached_input,
+            usage.output,
+            usage.reasoning_output,
+        )));
+    }
+}
+
 fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'static>> {
     let mut lines = vec![
         theme::agent_line(agent, monochrome),
@@ -67,16 +89,7 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
             );
         }
     }
-    if agent.usage_known {
-        let usage = agent.usage;
-        lines.push(Line::raw(format!(
-            "Tokens | uncached {} | cached {} | output {} | reasoning {}",
-            usage.uncached_input(),
-            usage.cached_input,
-            usage.output,
-            usage.reasoning_output,
-        )));
-    }
+    confirmed_telemetry(agent, &mut lines);
     lines.extend(activity_lines(agent, expanded));
     lines.extend(tool_lines(agent, expanded));
     lines.push(Line::raw("Result"));

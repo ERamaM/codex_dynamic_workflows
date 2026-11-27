@@ -257,7 +257,7 @@ fn e2e_mcp_workflow_run_result() {
     assert_eq!(envelope["notification"]["automatic"], false);
     let dir = RunDir::open(session.root.join("state"), id).unwrap();
     let events = wf_store::read_events(&dir).unwrap();
-    assert!(events.iter().any(|event|matches!(event,RunEvent::AgentUpdate {event:wf_core::AgentEvent::Started {session_id:Some(id)},..} if id!="controlled-test")));
+    assert!(events.iter().any(|event|matches!(event,RunEvent::AgentUpdate {event:wf_core::AgentEvent::Started {session_id:Some(id),..},..} if id!="controlled-test")));
     eprintln!("E2E MCP evidence: {}", session.root.display());
 }
 #[test]

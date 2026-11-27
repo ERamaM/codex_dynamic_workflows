@@ -85,6 +85,8 @@ impl TokenUsage {
 - `app_server_interrupts_turn_on_cancel_and_cleans_up_on_drop`.
 - `auto_backend_falls_back_to_exec_with_explicit_limit_notice`.
 
+**Progreso:** implementada. El runner mantiene una conexi?n privada por ejecuci?n y valida la pol?tica de sandbox antes de cada primer turno. En modo `auto`, un fallo de arranque o negociaci?n se registra como `Limit` antes de pasar a `exec`. Los deltas se agrupan por actividad y los contadores incrementales se muestran en vivo. El presupuesto carga el total del turno una sola vez. Pruebas WebSocket en memoria con respuestas fuera de orden, interrupci?n, cierre de hilo y rechazo de una pol?tica m?s amplia.
+
 **Commit:** `feat(codex): implement shared AppServerBackend with streaming and effective model`
 
 ---

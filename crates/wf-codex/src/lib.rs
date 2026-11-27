@@ -19,3 +19,6 @@ pub use worktree::{Worktree, git_output};
 mod events_tests;
 #[cfg(test)]
 mod session_tests;
+
+mod app_server;
+pub use app_server::{AppServerBackend, app_server_compatible};

@@ -283,13 +283,27 @@ impl AgentBackend for CodexBackend {
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
         Box::pin(async move {
-            Box::pin(self.run_isolated(spec, events, cancel))
-                .await
-                .unwrap_or_else(|reason| AgentOutcome::Failed {
-                    reason,
-                    kind: wf_core::FailureKind::Generic,
-                    retryable: false,
-                })
+            Box::pin(self.run_with(
+                spec,
+                events,
+                cancel,
+                |cwd, spec, events, cancel| async move {
+                    Box::pin(
+                        Self {
+                            cwd,
+                            ..self.clone()
+                        }
+                        .execute(spec, events, cancel),
+                    )
+                    .await
+                },
+            ))
+            .await
+            .unwrap_or_else(|reason| AgentOutcome::Failed {
+                reason,
+                kind: wf_core::FailureKind::Generic,
+                retryable: false,
+            })
         })
     }
 }
@@ -331,14 +345,18 @@ impl HostAdminBackend for CodexBackend {
 }
 
 impl CodexBackend {
-    async fn run_isolated(
+    pub(crate) async fn run_with<F>(
         &self,
         spec: AgentSpec,
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
-    ) -> Result<AgentOutcome, String> {
+        execute: impl FnOnce(PathBuf, AgentSpec, mpsc::Sender<AgentEvent>, CancellationToken) -> F,
+    ) -> Result<AgentOutcome, String>
+    where
+        F: Future<Output = Result<AgentOutcome, String>> + Send,
+    {
         if spec.isolation.is_none() {
-            return Box::pin(self.execute(spec, events, cancel)).await;
+            return Box::pin(execute(self.cwd.clone(), spec, events, cancel)).await;
         }
         let run_id = self
             .run_dir
@@ -365,11 +383,7 @@ impl CodexBackend {
         })
         .await
         .map_err(|error| error.to_string())??;
-        let backend = Self {
-            cwd: path,
-            ..self.clone()
-        };
-        let outcome = Box::pin(backend.execute(spec, events.clone(), cancel)).await;
+        let outcome = Box::pin(execute(path, spec, events.clone(), cancel)).await;
         let successful = matches!(&outcome, Ok(AgentOutcome::Completed { .. }));
         let inspected = tokio::task::spawn_blocking(move || worktree.finish_attempt(successful))
             .await

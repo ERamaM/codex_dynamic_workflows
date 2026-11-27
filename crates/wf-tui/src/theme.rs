@@ -41,6 +41,14 @@ pub(crate) fn tool_line(name: &str, status: ToolStatus, detail: Option<&ToolDeta
     text
 }
 
+const fn activity_label(kind: ActivityKind) -> &'static str {
+    match kind {
+        ActivityKind::Message => "Message",
+        ActivityKind::Reasoning => "Reasoning",
+        ActivityKind::Plan => "Plan",
+    }
+}
+
 pub(crate) fn activity_text(event: &AgentEvent) -> String {
     match event {
         AgentEvent::Activity {
@@ -48,16 +56,15 @@ pub(crate) fn activity_text(event: &AgentEvent) -> String {
             text,
             truncated,
         } => {
-            let label = match kind {
-                ActivityKind::Message => "Message",
-                ActivityKind::Reasoning => "Reasoning",
-                ActivityKind::Plan => "Plan",
-            };
+            let label = activity_label(*kind);
             format!(
                 "{label}: {}{}",
                 safe(text),
                 if *truncated { " [truncated]" } else { "" }
             )
+        }
+        AgentEvent::ActivityDelta { kind, delta, .. } => {
+            format!("{}: {}", activity_label(*kind), safe(delta))
         }
         AgentEvent::ToolCall {
             name,

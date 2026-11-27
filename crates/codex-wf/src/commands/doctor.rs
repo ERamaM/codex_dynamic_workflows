@@ -66,6 +66,18 @@ fn inspect(
 ) -> DoctorReport {
     let mut report = DoctorReport::default();
     check_workflow_config(&mut report, paths, cwd);
+    let app_server = version
+        .as_ref()
+        .map_err(Clone::clone)
+        .and_then(|text| wf_codex::app_server_compatible(text));
+    match app_server {
+        Ok(()) => report.add(
+            "app_server",
+            "ok",
+            "Codex version supports app-server; handshake checked at workflow startup",
+        ),
+        Err(error) => report.add("app_server", "warning", error),
+    }
     match version.and_then(|s| install::minimum_version(&s)) {
         Ok(version) => report.add(
             "version",

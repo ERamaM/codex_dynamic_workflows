@@ -249,7 +249,7 @@ async fn runner_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> 
         cwd: cfg.cwd,
         run_dir: dir.path().into(),
     };
-    runner::execute(dir, Arc::new(backend)).await.map(|_| ())
+    runner::execute_native(dir, backend).await.map(|_| ())
 }
 
 async fn doctor_cli(root: PathBuf) -> Result<(), String> {

@@ -19,7 +19,7 @@ use tokio_tungstenite::{
 use wf_core::{SessionRequest, SessionResponse, SessionStatus};
 
 #[derive(Debug)]
-struct ProxyIo {
+pub(crate) struct ProxyIo {
     reader: ChildStdout,
     writer: ChildStdin,
 }
@@ -62,28 +62,7 @@ pub(crate) async fn execute(
     {
         return Err("dedicated session socket unavailable; no daemon will be started".into());
     }
-    let mut command = tokio::process::Command::new(&backend.program);
-    command
-        .args(["app-server", "proxy", "--sock"])
-        .arg(socket)
-        .env("CODEX_HOME", home)
-        .current_dir(home)
-        .stdin(Stdio::piped())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
-    let mut child = process::spawn_command(command).map_err(|e| e.to_string())?;
-    let io = ProxyIo {
-        reader: child
-            .child
-            .stdout()
-            .take()
-            .ok_or("session proxy stdout unavailable")?,
-        writer: child
-            .child
-            .stdin()
-            .take()
-            .ok_or("session proxy stdin unavailable")?,
-    };
+    let (mut child, io) = spawn_proxy(backend, socket, Some(home))?;
     let stderr = child
         .child
         .stderr()
@@ -115,6 +94,39 @@ pub(crate) async fn execute(
                 )
             }
         })
+}
+pub(crate) fn spawn_proxy(
+    backend: &CodexBackend,
+    socket: &std::path::Path,
+    home: Option<&std::path::Path>,
+) -> Result<(process::ProcessTree, ProxyIo), String> {
+    let mut command = tokio::process::Command::new(&backend.program);
+    command
+        .args(["app-server", "proxy", "--sock"])
+        .arg(socket)
+        .current_dir(&backend.cwd)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    if let Some(home) = home {
+        command.env("CODEX_HOME", home).current_dir(home);
+    } else if std::env::var_os("CODEX_HOME").is_some_and(|home| home.is_empty()) {
+        command.env_remove("CODEX_HOME");
+    }
+    let mut child = process::spawn_command(command).map_err(|e| e.to_string())?;
+    let io = ProxyIo {
+        reader: child
+            .child
+            .stdout()
+            .take()
+            .ok_or("session proxy stdout unavailable")?,
+        writer: child
+            .child
+            .stdin()
+            .take()
+            .ok_or("session proxy stdin unavailable")?,
+    };
+    Ok((child, io))
 }
 async fn send<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
@@ -166,18 +178,25 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
     request: &SessionRequest,
 ) -> Result<SessionResponse, String> {
+    let mut ws = connect(io).await?;
+    let result = exchange_connected(&mut ws, request).await;
+    let _ = ws.close(None).await;
+    result
+}
+
+pub(crate) async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
+    io: S,
+) -> Result<WebSocketStream<S>, String> {
     let config = WebSocketConfig::default()
         .read_buffer_size(4096)
         .write_buffer_size(0)
         .max_write_buffer_size(2 * 1024 * 1024)
         .max_frame_size(Some(1024 * 1024))
         .max_message_size(Some(1024 * 1024));
-    let (mut ws, _) = client_async_with_config("ws://localhost/", io, Some(config))
+    client_async_with_config("ws://localhost/", io, Some(config))
         .await
-        .map_err(|e| e.to_string())?;
-    let result = exchange_connected(&mut ws, request).await;
-    let _ = ws.close(None).await;
-    result
+        .map(|(ws, _)| ws)
+        .map_err(|e| e.to_string())
 }
 
 async fn exchange_connected<S: AsyncRead + AsyncWrite + Unpin>(

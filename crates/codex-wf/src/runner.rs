@@ -1,3 +1,5 @@
+#[path = "runner_backend.rs"]
+mod backend_choice;
 use crate::control;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -390,6 +392,26 @@ pub async fn execute_with_notifier(
     backend: Arc<dyn AgentBackend>,
     notifier: &dyn crate::notify::FinishNotifier,
 ) -> Result<RunOutput, String> {
+    execute_inner(dir, backend_choice::Backend::Provided(backend), notifier).await
+}
+
+pub(crate) async fn execute_native(
+    dir: RunDir,
+    backend: wf_codex::CodexBackend,
+) -> Result<RunOutput, String> {
+    execute_inner(
+        dir,
+        backend_choice::Backend::Native(backend),
+        &crate::notify::QueryNotifier,
+    )
+    .await
+}
+
+async fn execute_inner(
+    dir: RunDir,
+    backend: backend_choice::Backend,
+    notifier: &dyn crate::notify::FinishNotifier,
+) -> Result<RunOutput, String> {
     let lease = RunLock::acquire(&dir).map_err(|e| e.to_string())?;
     let PreparedInputs {
         sink,
@@ -404,9 +426,12 @@ pub async fn execute_with_notifier(
     if let Some(concurrency) = config.max_concurrent {
         limits.max_concurrent = concurrency;
     }
+    let backend = backend
+        .activate(settings.backend.mode, sink.as_ref())
+        .await?;
     let scheduler = prepare_scheduler(
         &dir,
-        backend,
+        backend.agent.clone(),
         &config,
         limits.clone(),
         (&script.meta, settings.defaults),
@@ -473,6 +498,7 @@ pub async fn execute_with_notifier(
             workflow.await
         },
     };
+    backend.shutdown(sink.as_ref()).await?;
     let output = persist_result(dir.clone(), revision, output, sink.clone()).await?;
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
     state.set_terminal(terminal_status(&output.status));

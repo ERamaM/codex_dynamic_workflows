@@ -54,7 +54,7 @@ fn private_log(path: &std::path::Path) -> std::io::Result<std::fs::File> {
     options.open(path)
 }
 
-async fn socket_ready(path: &std::path::Path) -> Result<bool, String> {
+pub(crate) async fn socket_ready(path: &std::path::Path) -> Result<bool, String> {
     let path = path.to_owned();
     tokio::task::spawn_blocking(move || {
         #[cfg(unix)]

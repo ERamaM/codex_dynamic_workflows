@@ -1,0 +1,259 @@
+use super::*;
+use futures_util::{SinkExt, StreamExt};
+use serde_json::{Value, json};
+use tokio::io::DuplexStream;
+use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
+
+type Socket = WebSocketStream<DuplexStream>;
+
+async fn recv(ws: &mut Socket, method: &str) -> Value {
+    let value: Value =
+        serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+    assert_eq!(value["method"], method);
+    value
+}
+
+async fn send(ws: &mut Socket, value: Value) {
+    ws.send(Message::Text(value.to_string().into()))
+        .await
+        .unwrap();
+}
+
+async fn reply(ws: &mut Socket, request: &Value, result: Value) {
+    send(ws, json!({"id":request["id"],"result":result})).await;
+}
+
+async fn init(ws: &mut Socket) {
+    let init = recv(ws, "initialize").await;
+    reply(ws, &init, json!({"userAgent":"codex/0.167.0"})).await;
+    recv(ws, "initialized").await;
+}
+
+async fn start(ws: &mut Socket, thread: &str) {
+    let open = recv(ws, "thread/start").await;
+    assert_eq!(open["params"]["sandbox"], "read-only");
+    assert_eq!(open["params"]["approvalPolicy"], "never");
+    assert_eq!(
+        open["params"]["config"]["mcp_servers.codex-wf.enabled"],
+        false
+    );
+    assert_eq!(open["params"]["ephemeral"], true);
+    reply(
+        ws,
+        &open,
+        json!({
+            "thread":{"id":thread}, "sandbox":{"type":"readOnly"},
+            "model":"confirmed", "reasoningEffort":"high"
+        }),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn app_server_streams_activity_deltas_and_token_updates() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let (events, mut received) = mpsc::channel(32);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        start(&mut ws, "a").await;
+        let turn = recv(&mut ws, "turn/start").await;
+        assert_eq!(turn["params"]["input"][0]["text"], "hello");
+        assert_eq!(turn["params"]["outputSchema"]["type"], "object");
+        reply(&mut ws, &turn, json!({"turn":{"id":"t"}})).await;
+        for part in ["hello ", "world"] {
+            send(&mut ws,json!({"method":"item/agentMessage/delta","params":{"threadId":"a","turnId":"t","itemId":"m","delta":part}})).await;
+        }
+        send(&mut ws,json!({"method":"thread/tokenUsage/updated","params":{"threadId":"a","turnId":"t","tokenUsage":{"total":{"inputTokens":17,"cachedInputTokens":10,"outputTokens":5,"reasoningOutputTokens":2}}}})).await;
+        send(&mut ws,json!({"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"m","type":"agentMessage","text":"hello world"}}})).await;
+        send(&mut ws,json!({"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}})).await;
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        assert_eq!(close["params"]["threadId"], "a");
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+    });
+    let mut spec = AgentSpec::new("hello");
+    spec.schema = Some(json!({"type":"object"}));
+    let outcome = run_stream(transport, spec, events, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(matches!(outcome,AgentOutcome::Completed {text,..} if text=="hello world"));
+    let mut seen = Vec::new();
+    while let Some(event) = received.recv().await {
+        seen.push(serde_json::to_value(event).unwrap());
+    }
+    assert!(
+        seen.iter()
+            .any(|event| event["type"] == "activity_delta" && event["delta"] == "hello world")
+    );
+    assert!(
+        seen.iter()
+            .any(|event| event["type"] == "usage_update" && event["cached_input"] == 10)
+    );
+    assert_eq!(
+        seen.iter()
+            .filter(|event| event["type"] == "tokens" && event["reasoning_output"] == 2)
+            .count(),
+        1
+    );
+    assert!(seen.iter().any(|event| event["type"] == "started"
+        && event["effective_model"] == "confirmed"
+        && event["effective_effort"] == "high"));
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
+async fn app_server_backend_runs_parallel_agents_over_shared_connection() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        let first = recv(&mut ws, "thread/start").await;
+        let second = recv(&mut ws, "thread/start").await;
+        for request in [second, first] {
+            let id = request["params"]["model"].as_str().unwrap();
+            reply(
+                &mut ws,
+                &request,
+                json!({
+                    "thread":{"id":id},"sandbox":{"type":"readOnly"}, "model":id
+                }),
+            )
+            .await;
+        }
+        let first = recv(&mut ws, "turn/start").await;
+        let second = recv(&mut ws, "turn/start").await;
+        for request in [second, first] {
+            let id = request["params"]["threadId"].as_str().unwrap();
+            assert_eq!(request["params"]["input"][0]["text"], id);
+            send(&mut ws,json!({"method":"item/completed","params":{"threadId":id,"turnId":"turn","item":{"type":"agentMessage","text":id}}})).await;
+            reply(&mut ws, &request, json!({"turn":{"id":"turn"}})).await;
+            send(&mut ws,json!({"method":"turn/completed","params":{"threadId":id,"turn":{"id":"turn","status":"completed"}}})).await;
+        }
+        for _ in 0..2 {
+            let close = recv(&mut ws, "thread/unsubscribe").await;
+            reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+        }
+    });
+    let client = Client::connect(transport, CancellationToken::new())
+        .await
+        .unwrap();
+    let run = |id: &str| {
+        let mut spec = AgentSpec::new(id);
+        spec.model = Some(id.into());
+        let (events, _rx) = mpsc::channel(16);
+        run_agent(
+            &client,
+            Path::new("."),
+            spec,
+            events,
+            CancellationToken::new(),
+        )
+    };
+    let (first, second) = tokio::join!(run("first"), run("second"));
+    assert!(matches!(first.unwrap(), AgentOutcome::Completed {text,..} if text=="first"));
+    assert!(matches!(second.unwrap(), AgentOutcome::Completed {text,..} if text=="second"));
+    client.close();
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
+async fn app_server_interrupts_turn_on_cancel_and_cleans_up_on_drop() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let cancel = CancellationToken::new();
+    let stop = cancel.clone();
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        start(&mut ws, "a").await;
+        let turn = recv(&mut ws, "turn/start").await;
+        reply(&mut ws, &turn, json!({"turn":{"id":"t"}})).await;
+        stop.cancel();
+        let interrupt = recv(&mut ws, "turn/interrupt").await;
+        assert_eq!(interrupt["params"], json!({"threadId":"a","turnId":"t"}));
+        reply(&mut ws, &interrupt, json!({})).await;
+        send(&mut ws,json!({"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"interrupted"}}})).await;
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        assert_eq!(close["params"]["threadId"], "a");
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+        assert!(matches!(ws.next().await, Some(Ok(Message::Close(_)))));
+    });
+    let (events, _rx) = mpsc::channel(16);
+    let outcome = run_stream(transport, AgentSpec::new("cancel"), events, cancel)
+        .await
+        .unwrap();
+    assert!(matches!(outcome, AgentOutcome::Stopped));
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
+async fn app_server_captures_confirmed_effective_model_and_effort() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        let open = recv(&mut ws, "thread/start").await;
+        assert_eq!(open["params"]["model"], "requested");
+        assert_eq!(open["params"]["config"]["model_reasoning_effort"], "low");
+        reply(
+            &mut ws,
+            &open,
+            json!({
+                "thread":{"id":"a"},"sandbox":{"type":"readOnly"},
+                "model":"confirmed","reasoningEffort":"high"
+            }),
+        )
+        .await;
+        let turn = recv(&mut ws, "turn/start").await;
+        reply(&mut ws, &turn, json!({"turn":{"id":"t"}})).await;
+        send(&mut ws,json!({"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"failed","error":{"message":"usage limit","codexErrorInfo":"usageLimitExceeded"}}}})).await;
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+    });
+    let mut spec = AgentSpec::new("hello");
+    spec.model = Some("requested".into());
+    spec.effort = Some("low".into());
+    let (events, mut rx) = mpsc::channel(16);
+    let result = run_stream(transport, spec, events, CancellationToken::new())
+        .await
+        .unwrap();
+    assert!(matches!(
+        result,
+        AgentOutcome::Failed {
+            kind: FailureKind::QuotaExhausted,
+            ..
+        }
+    ));
+    assert!(
+        matches!(rx.recv().await, Some(AgentEvent::Started {effective_model:Some(model),effective_effort:Some(effort),..}) if model=="confirmed" && effort=="high")
+    );
+    fixture.await.unwrap();
+}
+
+#[tokio::test]
+async fn app_server_refuses_a_thread_with_broader_sandbox_before_turn_start() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        init(&mut ws).await;
+        let open = recv(&mut ws, "thread/start").await;
+        reply(
+            &mut ws,
+            &open,
+            json!({"thread":{"id":"a"},"sandbox":{"type":"workspaceWrite"}}),
+        )
+        .await;
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+    });
+    let (events, _rx) = mpsc::channel(16);
+    let error = run_stream(
+        transport,
+        AgentSpec::new("hello"),
+        events,
+        CancellationToken::new(),
+    )
+    .await
+    .unwrap_err();
+    assert!(error.contains("broader sandbox"));
+    fixture.await.unwrap();
+}
