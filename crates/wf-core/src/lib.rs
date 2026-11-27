@@ -5,6 +5,8 @@ mod control;
 pub use control::{ApprovalDecision, ApprovalHandler, ApprovalRequest, ControlCommand};
 mod events;
 mod key;
+mod session_lease;
+pub use session_lease::SessionLease;
 mod limits;
 mod token_usage;
 mod types;

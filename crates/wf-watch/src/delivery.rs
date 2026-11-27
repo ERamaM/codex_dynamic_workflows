@@ -1,6 +1,6 @@
 use crate::{SessionHost, SessionRef};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
-use wf_core::{HostAdminBackend, SessionRequest, SessionResponse, SessionStatus};
+use wf_core::{HostAdminBackend, SessionRequest, SessionResponse};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DeliveryError {
@@ -79,41 +79,26 @@ impl CodexQueueDelivery {
             return Err(DeliveryError::Failed("invalid calling thread id".into()));
         }
         let endpoint = SessionHost::endpoint(&self.root, session).map_err(DeliveryError::Failed)?;
+        let lease = SessionHost::lease(&self.root, session).map_err(DeliveryError::Failed)?;
         let reply = self
             .backend
-            .session(SessionRequest::State {
-                home: endpoint.home.clone(),
-                socket: endpoint.socket.clone(),
-                thread_id: session.thread_id.clone(),
-            })
-            .await
-            .map_err(|error| self.rpc_error(session, error, true))?;
-        match reply {
-            SessionResponse::State(SessionStatus::Closed) => {
-                return Err(DeliveryError::SessionClosed);
-            }
-            SessionResponse::State(SessionStatus::Busy) => return Err(DeliveryError::Busy),
-            SessionResponse::State(SessionStatus::Idle) => {}
-            SessionResponse::Queued => {
-                return Err(DeliveryError::Failed("unexpected state response".into()));
-            }
-        }
-        self.alive(session)?;
-        match self
-            .backend
-            .session(SessionRequest::Queue {
+            .session(SessionRequest::DeliverIfIdle {
                 home: endpoint.home,
                 socket: endpoint.socket,
                 thread_id: session.thread_id.clone(),
                 message: message.into(),
+                lease: Some(lease),
             })
             .await
-            .map_err(|error| self.rpc_error(session, error, false))?
-        {
-            SessionResponse::Queued => Ok(()),
-            SessionResponse::State(_) => {
-                Err(DeliveryError::Failed("unexpected queue response".into()))
-            }
+            .map_err(|error| self.rpc_error(session, error, false))?;
+        match reply {
+            SessionResponse::Delivered => Ok(()),
+            SessionResponse::Busy => Err(DeliveryError::Busy),
+            SessionResponse::Closed => Err(DeliveryError::SessionClosed),
+            SessionResponse::ReadUnavailable(error) => Err(self.rpc_error(session, error, true)),
+            _ => Err(DeliveryError::Failed(
+                "unexpected combined delivery response".into(),
+            )),
         }
     }
 }

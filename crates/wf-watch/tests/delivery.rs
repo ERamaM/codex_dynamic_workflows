@@ -32,16 +32,23 @@ impl HostAdminBackend for Sessions {
     ) -> Pin<Box<dyn Future<Output = Result<SessionResponse, String>> + Send + '_>> {
         Box::pin(async move {
             self.calls.lock().unwrap().push(request.clone());
-            match request {
-                SessionRequest::State { .. } => {
-                    self.close_during_read.lock().unwrap().take();
-                    if self.fail_state {
-                        return Err("fixture transport closed".into());
-                    }
-                    Ok(SessionResponse::State(self.state))
-                }
-                SessionRequest::Queue { .. } => Ok(SessionResponse::Queued),
+            let SessionRequest::DeliverIfIdle { lease, .. } = request else {
+                return Err("delivery did not use the combined operation".into());
+            };
+            self.close_during_read.lock().unwrap().take();
+            if self.fail_state {
+                return Ok(SessionResponse::ReadUnavailable(
+                    "fixture transport closed".into(),
+                ));
             }
+            if !lease.unwrap().is_held()? {
+                return Ok(SessionResponse::Closed);
+            }
+            Ok(match self.state {
+                SessionStatus::Idle => SessionResponse::Delivered,
+                SessionStatus::Busy => SessionResponse::Busy,
+                SessionStatus::Closed => SessionResponse::Closed,
+            })
         })
     }
 }
@@ -66,10 +73,8 @@ async fn delivery_never_uses_resume_flag() {
         .await
         .unwrap();
     let calls = backend.calls.lock().unwrap();
-    assert_eq!(calls.len(), 2);
-    assert!(matches!(&calls[0],SessionRequest::State {thread_id,..} if thread_id=="thread"));
     assert!(
-        matches!(&calls[1],SessionRequest::Queue {thread_id,message,..} if thread_id=="thread" && message=="event data")
+        matches!(calls.as_slice(), [SessionRequest::DeliverIfIdle {thread_id,message,..}] if thread_id=="thread" && message=="event data")
     );
 }
 #[tokio::test]
@@ -167,6 +172,23 @@ async fn delivery_maps_closed_race_to_session_closed_not_failed() {
             .send(&session, "event")
             .await,
         Err(DeliveryError::SessionClosed)
+    );
+    assert_eq!(backend.calls.lock().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn delivery_classifies_read_failure_as_transient_while_frontend_is_live() {
+    let root = tempfile::tempdir().unwrap();
+    let (_host, session) = hosted(root.path());
+    let backend = Arc::new(Sessions {
+        fail_state: true,
+        ..Sessions::new(SessionStatus::Idle)
+    });
+    assert_eq!(
+        CodexQueueDelivery::new(root.path().into(), backend.clone())
+            .send(&session, "event")
+            .await,
+        Err(DeliveryError::Transient("fixture transport closed".into()))
     );
     assert_eq!(backend.calls.lock().unwrap().len(), 1);
 }

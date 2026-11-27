@@ -27,6 +27,13 @@ pub enum SessionRequest {
         thread_id: String,
         message: String,
     },
+    DeliverIfIdle {
+        home: std::path::PathBuf,
+        socket: std::path::PathBuf,
+        thread_id: String,
+        message: String,
+        lease: Option<crate::SessionLease>,
+    },
 }
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SessionStatus {
@@ -38,6 +45,10 @@ pub enum SessionStatus {
 pub enum SessionResponse {
     State(SessionStatus),
     Queued,
+    Delivered,
+    Busy,
+    Closed,
+    ReadUnavailable(String),
 }
 #[derive(Debug, Clone)]
 pub struct CommandRequest {

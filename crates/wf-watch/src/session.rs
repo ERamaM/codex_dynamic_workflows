@@ -1,6 +1,6 @@
 use serde::{Deserialize, Serialize};
 use std::{
-    fs::{self, File, TryLockError},
+    fs::{self, File},
     io::Write,
     path::{Path, PathBuf},
 };
@@ -91,19 +91,20 @@ impl SessionHost {
     /// # Errors
     /// Rejects invalid ids, linked storage or inaccessible lease files.
     pub fn is_alive(root: &Path, session: &SessionRef) -> Result<bool, String> {
+        Self::lease(root, session)?.is_held()
+    }
+
+    pub(crate) fn lease(
+        root: &Path,
+        session: &SessionRef,
+    ) -> Result<wf_core::SessionLease, String> {
         let path = directory(root, &session.host_id)?.join("host.lock");
         refuse_links(&path)?;
-        let file = match File::open(path) {
-            Ok(file) => file,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-            Err(e) => return Err(e.to_string()),
-        };
-        match file.try_lock_shared() {
-            Ok(()) => Ok(false),
-            Err(TryLockError::WouldBlock) => Ok(true),
-            Err(TryLockError::Error(e)) => Err(e.to_string()),
-        }
+        std::path::absolute(path)
+            .map(wf_core::SessionLease::new)
+            .map_err(|error| error.to_string())
     }
+
     /// # Errors
     /// Rejects malformed endpoints, paths or identifiers.
     pub fn endpoint(root: &Path, session: &SessionRef) -> Result<HostEndpoint, String> {

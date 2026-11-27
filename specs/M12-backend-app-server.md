@@ -178,6 +178,8 @@ RegisterInteractive { client_id: String, ttl_secs: u64 }, // heartbeat desde TUI
 - `deliver_if_idle_checks_and_queues_in_single_rpc_exchange`.
 - `deliver_if_idle_does_not_queue_when_busy_or_closed`.
 
+**Progreso:** implementada. La entrega usa un ?nico proxy y comprueba el candado del frontend de nuevo despu?s de `thread/read`. Las pruebas en memoria cubren estado ocupado, cerrado y cierre entre lectura y encolado. Un error previo al env?o se puede reintentar y un acuse perdido despu?s del env?o se considera una entrega incierta para evitar duplicados. El servidor implementa lectura y encolado como operaciones distintas. Otro cliente puede cambiar el estado del hilo entre ambas llamadas incluso en la misma conexi?n. [C?digo de la cola de Codex 0.167.0](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/ext/queue/src/service.rs#L252)
+
 **Commit:** `refactor(codex,watch): combine state check and queue add into single DeliverIfIdle RPC`
 
 ---

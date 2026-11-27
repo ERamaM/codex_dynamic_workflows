@@ -52,27 +52,47 @@ pub(crate) async fn execute(
     request: SessionRequest,
 ) -> Result<SessionResponse, String> {
     let (home, socket) = match &request {
-        SessionRequest::State { home, socket, .. } | SessionRequest::Queue { home, socket, .. } => {
-            (home, socket)
-        }
+        SessionRequest::State { home, socket, .. }
+        | SessionRequest::Queue { home, socket, .. }
+        | SessionRequest::DeliverIfIdle { home, socket, .. } => (home, socket),
     };
-    if !home.is_absolute()
-        || !socket.is_absolute()
-        || !socket.try_exists().map_err(|e| e.to_string())?
-    {
-        return Err("dedicated session socket unavailable; no daemon will be started".into());
+    if !home.is_absolute() || !socket.is_absolute() {
+        return Err("dedicated session home and socket must be absolute".into());
     }
-    let (mut child, io) = spawn_proxy(backend, socket, Some(home))?;
+    let combined = matches!(request, SessionRequest::DeliverIfIdle { .. });
+    let available = match socket.try_exists() {
+        Ok(true) => Ok(()),
+        Ok(false) => {
+            Err("dedicated session socket unavailable; no daemon will be started".to_owned())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    if let Err(error) = available {
+        return if combined {
+            Ok(SessionResponse::ReadUnavailable(error))
+        } else {
+            Err(error)
+        };
+    }
+    let (mut child, io) = match spawn_proxy(backend, socket, Some(home)) {
+        Ok(transport) => transport,
+        Err(error) if combined => return Ok(SessionResponse::ReadUnavailable(error)),
+        Err(error) => return Err(error),
+    };
     let stderr = child
         .child
         .stderr()
         .take()
         .ok_or("session proxy stderr unavailable")?;
     let mut stderr = tokio::spawn(process::stderr_tail(stderr, None));
-    let result = tokio::time::timeout(Duration::from_secs(12), exchange(io, &request))
-        .await
-        .map_err(|_| "session proxy timed out after 12 seconds".to_string())
-        .and_then(|result| result);
+    let mut queue_started = false;
+    let result = tokio::time::timeout(
+        Duration::from_secs(12),
+        exchange(io, &request, &mut queue_started),
+    )
+    .await
+    .map_err(|_| "session proxy timed out after 12 seconds".to_string())
+    .and_then(|result| result);
     let cleanup = child.terminate_and_reap(Duration::from_millis(150)).await;
     let errors = if let Ok(Ok(Ok(bytes))) =
         tokio::time::timeout(Duration::from_millis(250), &mut stderr).await
@@ -82,7 +102,7 @@ pub(crate) async fn execute(
         stderr.abort();
         Vec::new()
     };
-    result
+    let result = result
         .and_then(|result| cleanup.map(|()| result).map_err(|error| error.to_string()))
         .map_err(|error| {
             if errors.is_empty() {
@@ -93,7 +113,11 @@ pub(crate) async fn execute(
                     String::from_utf8_lossy(&errors)
                 )
             }
-        })
+        });
+    match result {
+        Err(error) if combined && !queue_started => Ok(SessionResponse::ReadUnavailable(error)),
+        result => result,
+    }
 }
 pub(crate) fn spawn_proxy(
     backend: &CodexBackend,
@@ -177,9 +201,10 @@ async fn response<S: AsyncRead + AsyncWrite + Unpin>(
 pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
     request: &SessionRequest,
+    queue_started: &mut bool,
 ) -> Result<SessionResponse, String> {
     let mut ws = connect(io).await?;
-    let result = exchange_connected(&mut ws, request).await;
+    let result = exchange_connected(&mut ws, request, queue_started).await;
     let _ = ws.close(None).await;
     result
 }
@@ -202,42 +227,87 @@ pub(crate) async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
 async fn exchange_connected<S: AsyncRead + AsyncWrite + Unpin>(
     ws: &mut WebSocketStream<S>,
     request: &SessionRequest,
+    queue_started: &mut bool,
 ) -> Result<SessionResponse, String> {
     send(ws,json!({"id":1,"method":"initialize","params":{"clientInfo":{"name":"codex-wf","title":"codex-wf session delivery","version":env!("CARGO_PKG_VERSION")},"capabilities":{"experimentalApi":true}}})).await?;
     response(ws, 1).await?;
     send(ws, json!({"method":"initialized","params":{}})).await?;
-    let (method, params) = match request {
-        SessionRequest::State { thread_id, .. } => (
-            "thread/read",
-            json!({"threadId":thread_id,"includeTurns":false}),
-        ),
+    match request {
+        SessionRequest::State { thread_id, .. } => {
+            read_thread(ws, thread_id).await.map(SessionResponse::State)
+        }
         SessionRequest::Queue {
             thread_id, message, ..
         } => {
-            if message.len() > 64 * 1024 {
-                return Err("queue message exceeds 64 KiB".into());
-            }
-            (
-                "thread/queue/add",
-                json!({"threadId":thread_id,"clientUserMessageId":uuid::Uuid::new_v4().to_string(),"input":[{"type":"text","text":message}]}),
-            )
+            queue(ws, 2, thread_id, message).await?;
+            Ok(SessionResponse::Queued)
         }
-    };
-    send(ws, json!({"id":2,"method":method,"params":params})).await?;
-    let value = response(ws, 2).await?;
-    match request {
-        SessionRequest::Queue { .. } => Ok(SessionResponse::Queued),
-        SessionRequest::State { thread_id, .. } => {
-            if value["thread"]["id"].as_str() != Some(thread_id.as_str()) {
-                return Err("session RPC returned a different thread".into());
+        SessionRequest::DeliverIfIdle {
+            thread_id,
+            message,
+            lease,
+            ..
+        } => {
+            match read_thread(ws, thread_id).await? {
+                SessionStatus::Busy => return Ok(SessionResponse::Busy),
+                SessionStatus::Closed => return Ok(SessionResponse::Closed),
+                SessionStatus::Idle => {}
             }
-            let state = match value["thread"]["status"]["type"].as_str() {
-                Some("idle") => SessionStatus::Idle,
-                Some("active") => SessionStatus::Busy,
-                Some("notLoaded") => SessionStatus::Closed,
-                _ => return Err("unknown or unhealthy session status; delivery refused".into()),
-            };
-            Ok(SessionResponse::State(state))
+            if let Some(lease) = lease
+                && !lease.is_held()?
+            {
+                return Ok(SessionResponse::Closed);
+            }
+            // Beyond this point a lost response may conceal an accepted enqueue.
+            *queue_started = true;
+            queue(ws, 3, thread_id, message).await?;
+            Ok(SessionResponse::Delivered)
         }
     }
+}
+
+async fn read_thread<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    thread_id: &str,
+) -> Result<SessionStatus, String> {
+    send(
+        ws,
+        json!({"id":2,"method":"thread/read","params":{"threadId":thread_id,"includeTurns":false}}),
+    )
+    .await?;
+    let value = response(ws, 2).await?;
+    if value["thread"]["id"].as_str() != Some(thread_id) {
+        return Err("session RPC returned a different thread".into());
+    }
+    match value["thread"]["status"]["type"].as_str() {
+        Some("idle") => Ok(SessionStatus::Idle),
+        Some("active") => Ok(SessionStatus::Busy),
+        Some("notLoaded") => Ok(SessionStatus::Closed),
+        _ => Err("unknown or unhealthy session status; delivery refused".into()),
+    }
+}
+
+async fn queue<S: AsyncRead + AsyncWrite + Unpin>(
+    ws: &mut WebSocketStream<S>,
+    id: u64,
+    thread_id: &str,
+    message: &str,
+) -> Result<(), String> {
+    if message.len() > 64 * 1024 {
+        return Err("queue message exceeds 64 KiB".into());
+    }
+    send(
+        ws,
+        json!({
+            "id":id,
+            "method":"thread/queue/add",
+            "params": {
+                "threadId":thread_id,
+                "clientUserMessageId":uuid::Uuid::new_v4().to_string(),
+                "input":[{"type":"text","text":message,"text_elements":[]}],
+            },
+        }),
+    )
+    .await?;
+    response(ws, id).await.map(|_| ())
 }
