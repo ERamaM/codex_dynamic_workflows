@@ -1,5 +1,37 @@
 # Verificación final
 
+## M9 — Verificación
+
+- Windows pasó `cargo xtask check` y `cargo test --workspace --locked` con `CARGO_NET_OFFLINE=true` para las tareas 1 y 2 en `a629ded` y `255e1b6`. Las pruebas de cuota permanecieron ignoradas. El plan del hito registra el criterio de reloj del watchdog, la compatibilidad con snapshots de roles legados y la decisión sobre reuso de lecturas.
+- WSL recibió `255e1b6` por fast-forward desde `main`. La primera compilación falló porque el `PATH` de Bash no incluía `cc`. Con `$HOME/.cargo/bin`, `$HOME/.local/share/codex-wf-package-tools` y `$HOME/.local/share/codex-wf-toolchain/usr/bin` en `PATH`, `cargo test --offline --locked -p wf-engine -p wf-store --quiet` pasó 129 pruebas. Cargo 1.99 y `cargo-deny` están disponibles.
+- Windows pasó `cargo xtask check`, `cargo test --locked -p wf-codex --features test-process --quiet` y `cargo test --workspace --locked --quiet` para la tarea 3 (`1ea31b8`). Los worktrees con repositorios anidados se conservan y se excluyen de la reutilización si su captura no se puede verificar.
+- WSL pasó `cargo test --locked -p wf-codex --features test-process --quiet` sobre `1ea31b8` con 45 pruebas y una ignorada. Cargo necesitó acceso al índice para resolver `uds_windows`.
+- WSL pasó `cargo test --offline --locked -p wf-watch --quiet` sobre `3232acd` con 31 pruebas. Windows pasó el check y la suite del workspace para el mismo cambio.
+- Windows pasó el check, las pruebas del workspace y `cargo deny --locked check licenses` para la tarea 5
+  (`62b7239`). En WSL, una prueba detectó que el directorio alternativo del socket quedaba con modo `0755`.
+- La tarea 6 (`4760d6b`) fijó el modo del directorio alternativo a `0700`. Windows pasó el check y las pruebas
+  del workspace. WSL pasó las 67 pruebas dirigidas de lib, runner, clean, MCP, install, notify y watch, incluida
+  `long_state_root_still_supports_private_control`.
+
+- Windows pasó `cargo xtask check` y `cargo test --workspace --locked` en las tareas 7 (`518a403`)
+  y 8 (`750ab4c`). El escaneo Gitleaks sobre 344 archivos publicables pasó sus tres regresiones y
+  registró cero hallazgos en historial o árbol. Las pruebas de cuota permanecieron ignoradas.
+- El preflight de `cargo deny --locked check advisories` identificó `RUSTSEC-2026-0543`
+  (`chrono`) y `RUSTSEC-2026-0592` (`url`). Se sustituyó `chrono` por Jiff para cron,
+  se desactivó la feature por defecto de `chrono` en el SDK actualizado y se actualizó `url` a
+  2.5.9. La pasada posterior de `cargo deny --locked check` en Windows confirmó las cuatro
+  políticas con código 0. La prueba de cron cubre el minuto ausente y los dos minutos repetidos por DST.
+
+- `cargo xtask ci` pasó sobre `54d0f8b` en Windows y Ubuntu/WSL. Ambos comandos ejecutaron
+  formato, Clippy con todas las features, tests, documentación y las cuatro políticas de
+  `cargo-deny`. Se dejó `CODEX_WF_E2E` sin definir. Logs locales de cada copia:
+  `.test-homes/m9-54d0f8b-windows-ci.log` y `.test-homes/m9-54d0f8b-wsl-ci.log`.
+- La primera CI de Windows heredó un hook global de Git en los repositorios ficticios. `044769b`
+  aisló esas pruebas mediante su configuración local. En WSL, la primera CI detectó que un fixture
+  usaba una ruta absoluta de Windows; `54d0f8b` lo parametrizó por plataforma. Ambas repeticiones
+  pasaron. La ejecución de smoke con Codex real, la validación visual interactiva y un ZIP nuevo
+  quedaron fuera de esta verificación.
+
 ## Endurecimiento tras la revisión de seguridad (2026-11-11)
 
 Se comprobó el informe de Cursor sobre `d7745b2` y se coordinaron cuatro

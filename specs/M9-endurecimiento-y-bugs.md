@@ -1,6 +1,6 @@
 # M9: Endurecimiento y corrección de bugs
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M8 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §5
+**Estado:** completado · **Rama:** `main` · **Requiere:** M8 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §5
 
 **Objetivo:** corregir con pruebas de regresión RED→GREEN todos los defectos de seguridad, fiabilidad, concurrencia, portabilidad Windows/Linux y empaquetado identificados en la auditoría profunda de v0.1.0, dejando una base limpia antes de los rediseños de M10–M13.
 
@@ -224,7 +224,7 @@
 **Progreso:** implementadas las correcciones y reproducidas las regresiones de leases, TOML, tombstones y reanudación.
 La instalación conserva un manifiesto pendiente para reconocer sus escrituras parciales. La reanudación incluye los
 eventos en la huella y restaura los archivos si falla el arranque antes de que se publique una ejecución nueva.
-La validación de hito queda pendiente.
+La validación cruzada del hito se registra al final de este documento.
 
 
 **Bugs cubiertos:** 2.2 (carrera 1 s `start`/`wait`), 2.3 (leaks `prepared` en resume y en `watch.rs`), 2.4 (mutación no atómica en resume y `events.jsonl` fuera de fingerprint), 2.6 (`CODEX_WF_SESSION_HOST=""`), 2.8 (resume borra `source_path`), 2.9 (`schedule_wakeup` desincronizado), 3.1 (`clean --apply` tombstone brickea todo), 3.2 (`toml_edit` panic + `InlineTable` + decor), 3.3 (fallo parcial de `install` brickea upgrades + bloqueo de binario Windows), 3.4 (`watcher::status` TOCTOU), 3.5 (`loops.rs` emite `Completed` al parar), 3.6 (`\\?\` en Windows), 3.7 (`wt.exe ;` injection y `-w 0`), 3.9 (`ActivityLease` lock exclusivo y leak de `.lock`), 3.11 (`watch` crashea tras `clean`), 3.12 (`print_control` y symlinks OS), 3.13 (`notify` sin límite), 3.14 (`doctor` incompleto).
@@ -346,7 +346,11 @@ runner. Las acciones de CI quedaron fijadas a commits publicados.
 
 ## Aceptación de M9
 
-- [ ] Todos los tests de regresión RED→GREEN de las Tareas 1–8 existen y pasan.
-- [ ] Cero fallos en `cargo xtask ci` en Windows y WSL.
-- [ ] Ningún test de regresión lanza procesos reales de Codex ni consume cuota.
-- [ ] Escaneo de secretos (`scripts/check-secrets.py`) con 0 hallazgos no justificados.
+- [x] Todos los tests de regresión RED→GREEN de las Tareas 1–8 existen y pasan.
+- [x] Cero fallos en `cargo xtask ci` en Windows y WSL.
+- [x] Ningún test de regresión lanza procesos reales de Codex ni consume cuota.
+- [x] Escaneo de secretos (`scripts/check-secrets.py`) con 0 hallazgos no justificados.
+
+Verificación sobre `54d0f8b`: `cargo xtask ci` pasó en Windows y WSL, y el escáner
+de secretos reportó 0 hallazgos. Las pruebas de cuota siguieron ignoradas.
+Véase [verificación final](verificacion-final.md#m9--verificación).
