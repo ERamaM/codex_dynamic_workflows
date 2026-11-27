@@ -1,0 +1,525 @@
+use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_std::{
+    ambient_authority,
+    fs::{Dir, OpenOptions},
+};
+use serde_json::Value;
+use std::{
+    io::{BufRead, BufReader},
+    path::{Path, PathBuf},
+    sync::Arc,
+    time::{Duration, Instant},
+};
+mod git;
+
+use wf_engine::{RepoFuture, RepoProvider, RepoRequest};
+
+#[derive(Clone)]
+pub(crate) struct NativeRepo {
+    cwd: PathBuf,
+    root: Arc<Dir>,
+}
+
+impl NativeRepo {
+    pub(crate) fn new(cwd: &Path) -> Result<Self, String> {
+        let cwd = cwd.canonicalize().map_err(|e| e.to_string())?;
+        let root =
+            Arc::new(Dir::open_ambient_dir(&cwd, ambient_authority()).map_err(|e| e.to_string())?);
+        Ok(Self { cwd, root })
+    }
+}
+
+impl RepoProvider for NativeRepo {
+    fn read(&self, request: RepoRequest) -> RepoFuture<'_> {
+        let repo = self.clone();
+        Box::pin(async move {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                static READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+                let permit = READERS.acquire().await.map_err(|error| error.to_string())?;
+                tokio::task::spawn_blocking(move || {
+                    let _permit = permit;
+                    execute(&repo, request)
+                })
+                .await
+                .map_err(|error| error.to_string())?
+            })
+            .await
+            .map_err(|_| "repository read exceeded 20 second limit".to_owned())?
+        })
+    }
+}
+
+const READ_SECONDS: Duration = Duration::from_secs(10);
+const MAX_SCAN_BYTES: usize = 64 * 1024 * 1024;
+const MAX_VISITED: usize = 100_000;
+
+fn execute(repo: &NativeRepo, request: RepoRequest) -> Result<Value, String> {
+    match request {
+        RepoRequest::Glob {
+            pattern,
+            max_results,
+            include_ignored,
+        } => {
+            let matcher = globset::GlobBuilder::new(&pattern)
+                .literal_separator(true)
+                .backslash_escape(false)
+                .build()
+                .map_err(|e| e.to_string())?
+                .compile_matcher();
+            list(repo, "", max_results, include_ignored, |path| {
+                matcher.is_match(path)
+            })
+        }
+        RepoRequest::ListFiles {
+            dir,
+            max_results,
+            include_ignored,
+        } => list(repo, &relative(&dir)?, max_results, include_ignored, |_| {
+            true
+        }),
+        RepoRequest::Read {
+            path,
+            max_bytes,
+            start_line,
+            end_line,
+        } => read_text(
+            &repo.root,
+            &relative(&path)?,
+            max_bytes,
+            start_line.unwrap_or(1),
+            end_line.unwrap_or(usize::MAX),
+        ),
+        request => git::read(&repo.cwd, request),
+    }
+}
+
+fn relative(path: &str) -> Result<String, String> {
+    let path = path.replace('\\', "/");
+    if path.starts_with('/') || path.contains([':', '\0']) {
+        return Err("repository path must be relative to cwd".into());
+    }
+    let mut segments = Vec::new();
+    for segment in path.split('/').filter(|s| !s.is_empty() && *s != ".") {
+        if !safe_component(segment) {
+            return Err("repository path contains a prohibited component".into());
+        }
+        segments.push(segment);
+    }
+    Ok(segments.join("/"))
+}
+
+fn safe_component(name: &str) -> bool {
+    !(name.eq_ignore_ascii_case(".git")
+        || name.ends_with(['.', ' '])
+        || name.contains([':', '\\', '/', '\0'])
+        || cfg!(windows) && windows_reserved(name))
+}
+
+fn windows_reserved(name: &str) -> bool {
+    let base = name
+        .split('.')
+        .next()
+        .unwrap_or("")
+        .trim_end()
+        .to_ascii_uppercase();
+    base.starts_with("GIT~")
+        || matches!(
+            base.as_str(),
+            "CON" | "PRN" | "AUX" | "NUL" | "CONIN$" | "CONOUT$"
+        )
+        || base
+            .strip_prefix("COM")
+            .or_else(|| base.strip_prefix("LPT"))
+            .is_some_and(|suffix| {
+                matches!(
+                    suffix,
+                    "0" | "1"
+                        | "2"
+                        | "3"
+                        | "4"
+                        | "5"
+                        | "6"
+                        | "7"
+                        | "8"
+                        | "9"
+                        | "\u{b9}"
+                        | "\u{b2}"
+                        | "\u{b3}"
+                )
+            })
+}
+
+#[cfg(windows)]
+fn linked(metadata: &cap_std::fs::Metadata) -> bool {
+    use cap_fs_ext::OsMetadataExt as _;
+    const REPARSE_POINT: u32 = 0x400;
+    metadata.file_attributes() & REPARSE_POINT != 0
+}
+#[cfg(not(windows))]
+fn linked(metadata: &cap_std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}
+
+fn open_dir(parent: &Dir, name: &str) -> Result<Dir, String> {
+    let entry = parent.open_dir_nofollow(name).map_err(|e| e.to_string())?;
+    if linked(&entry.dir_metadata().map_err(|e| e.to_string())?) {
+        return Err("linked repository directory rejected".into());
+    }
+    Ok(entry)
+}
+
+fn scoped_dir(root: &Dir, relative: &str) -> Result<Dir, String> {
+    let mut dir = root.try_clone().map_err(|e| e.to_string())?;
+    for name in relative.split('/').filter(|name| !name.is_empty()) {
+        dir = open_dir(&dir, name)?;
+    }
+    Ok(dir)
+}
+
+fn list(
+    repo: &NativeRepo,
+    relative: &str,
+    maximum: usize,
+    include_ignored: bool,
+    matches: impl Fn(&str) -> bool,
+) -> Result<Value, String> {
+    let directory = scoped_dir(&repo.root, relative)?;
+    let git = if include_ignored {
+        None
+    } else {
+        git::ScopedGit::discover(&repo.cwd).ok()
+    };
+    let started = Instant::now();
+    let mut pending = vec![relative.to_owned()];
+    let mut paths = Vec::new();
+    let mut visited = 0;
+    while let Some(prefix) = pending.pop() {
+        if paths.len() >= maximum {
+            break;
+        }
+        let dir = if prefix == relative {
+            directory.try_clone().map_err(|e| e.to_string())?
+        } else {
+            scoped_dir(&repo.root, &prefix)?
+        };
+        let mut names = Vec::new();
+        for entry in dir.entries().map_err(|e| e.to_string())? {
+            visited += 1;
+            if visited > MAX_VISITED || started.elapsed() > READ_SECONDS {
+                return Err("repository walk exceeded its entry or time limit".into());
+            }
+            let entry = entry.map_err(|e| e.to_string())?;
+            if let Ok(name) = entry.file_name().into_string()
+                && safe_component(&name)
+            {
+                names.push(name);
+            }
+        }
+        names.sort_unstable();
+        for name in names {
+            let path = if prefix.is_empty() {
+                name.clone()
+            } else {
+                format!("{prefix}/{name}")
+            };
+            let metadata = dir.symlink_metadata(&name).map_err(|e| e.to_string())?;
+            if linked(&metadata) {
+                continue;
+            }
+            if let Some(git) = &git
+                && git.ignored(&path)?
+            {
+                continue;
+            }
+            if metadata.is_dir() {
+                pending.push(path);
+            } else if metadata.is_file() && matches(&path) {
+                paths.push(path);
+                if paths.len() >= maximum {
+                    break;
+                }
+            }
+        }
+    }
+    paths.sort_unstable();
+    Ok(serde_json::json!(paths))
+}
+
+fn read_text(
+    root: &Dir,
+    path: &str,
+    max_bytes: usize,
+    start: usize,
+    end: usize,
+) -> Result<Value, String> {
+    let (prefix, name) = path.rsplit_once('/').unwrap_or(("", path));
+    if name.is_empty() {
+        return Err("repository read requires a regular file".into());
+    }
+    let dir = scoped_dir(root, prefix)?;
+    let metadata = dir.symlink_metadata(name).map_err(|e| e.to_string())?;
+    if !metadata.is_file() || linked(&metadata) {
+        return Err("repository read requires a regular unlinked file".into());
+    }
+    let mut options = OpenOptions::new();
+    options.read(true).follow(FollowSymlinks::No);
+    #[cfg(unix)]
+    cap_fs_ext::OpenOptionsSyncExt::nonblock(&mut options, true);
+    let file = dir.open_with(name, &options).map_err(|e| e.to_string())?;
+    let metadata = file.metadata().map_err(|e| e.to_string())?;
+    if !metadata.is_file() || linked(&metadata) {
+        return Err("repository read requires a regular unlinked file".into());
+    }
+    let (bytes, truncated, lines) = selected_bytes(BufReader::new(file), max_bytes, start, end)?;
+    let content = decode(bytes, truncated)?;
+    Ok(
+        serde_json::json!({"path":path,"bytes":content.len(),"content":content,"truncated":truncated,"totalLines":lines}),
+    )
+}
+
+fn selected_bytes(
+    mut reader: impl BufRead,
+    maximum: usize,
+    start: usize,
+    end: usize,
+) -> Result<(Vec<u8>, bool, usize), String> {
+    let started = Instant::now();
+    let mut result = Vec::new();
+    let mut line = 1;
+    let mut scanned = 0;
+    let mut truncated = false;
+    let mut has_tail = false;
+    loop {
+        let buffer = reader.fill_buf().map_err(|e| e.to_string())?;
+        if buffer.is_empty() {
+            break;
+        }
+        let len = buffer.len();
+        scanned += len;
+        if scanned > MAX_SCAN_BYTES || started.elapsed() > READ_SECONDS {
+            return Err("repository text scan exceeded its size or time limit".into());
+        }
+        for chunk in buffer.split_inclusive(|byte| *byte == b'\n') {
+            if (start..=end).contains(&line) {
+                let take = chunk.len().min(maximum - result.len());
+                result.extend_from_slice(&chunk[..take]);
+                truncated |= take < chunk.len();
+            }
+            has_tail = chunk.last() != Some(&b'\n');
+            if !has_tail {
+                line += 1;
+            }
+        }
+        reader.consume(len);
+    }
+    Ok((result, truncated, line - 1 + usize::from(has_tail)))
+}
+
+fn decode(mut bytes: Vec<u8>, truncated: bool) -> Result<String, String> {
+    if truncated
+        && let Err(error) = std::str::from_utf8(&bytes)
+        && error.error_len().is_none()
+    {
+        bytes.truncate(error.valid_up_to());
+    }
+    String::from_utf8(bytes).map_err(|_| "repository content is not valid UTF-8".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    use std::fs;
+
+    fn execute(root: &Path, request: RepoRequest) -> Result<Value, String> {
+        super::execute(&NativeRepo::new(root)?, request)
+    }
+
+    #[test]
+    fn repo_glob_and_read_stay_inside_cwd_and_reject_symlinks_and_traversal() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path().join("root");
+        fs::create_dir(&root).unwrap();
+        let git = git2::Repository::init(&root).unwrap();
+        fs::write(root.join(".gitignore"), "ignore.txt\nbuild/\n").unwrap();
+        fs::create_dir(root.join("build")).unwrap();
+        fs::write(root.join("build/nested.txt"), "generated").unwrap();
+        fs::write(root.join("ok.txt"), "hello").unwrap();
+        fs::write(root.join("ignore.txt"), "ignored").unwrap();
+        fs::write(fixture.path().join("outside.txt"), "outside").unwrap();
+        #[cfg(unix)]
+        std::os::unix::fs::symlink(fixture.path().join("outside.txt"), root.join("link.txt"))
+            .unwrap();
+        let hits = execute(
+            &root,
+            RepoRequest::Glob {
+                pattern: "**/*.txt".into(),
+                max_results: 10,
+                include_ignored: false,
+            },
+        )
+        .unwrap();
+        assert_eq!(hits, json!(["ok.txt"]));
+        for bad in [
+            "../outside.txt",
+            ".git/config",
+            "/absolute",
+            "C:/absolute",
+            "ok.txt:stream",
+        ] {
+            assert!(execute(&root, read(bad, 32)).is_err(), "{bad}");
+        }
+        #[cfg(unix)]
+        assert!(execute(&root, read("link.txt", 32)).is_err());
+        drop(git);
+    }
+
+    fn read(path: &str, max_bytes: usize) -> RepoRequest {
+        RepoRequest::Read {
+            path: path.into(),
+            max_bytes,
+            start_line: None,
+            end_line: None,
+        }
+    }
+
+    #[test]
+    fn repo_read_and_diff_enforce_max_bytes_with_explicit_truncation() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        fs::write(root.join("one.txt"), "abcdef\nsecond\nthird").unwrap();
+        let result = execute(root, read("one.txt", 4)).unwrap();
+        assert_eq!(
+            result,
+            json!({"path":"one.txt","content":"abcd","bytes":4,"truncated":true,"totalLines":3})
+        );
+        let result = execute(
+            root,
+            RepoRequest::Read {
+                path: "one.txt".into(),
+                max_bytes: 32,
+                start_line: Some(2),
+                end_line: Some(2),
+            },
+        )
+        .unwrap();
+        assert_eq!(result["content"], "second\n");
+        assert_eq!(result["truncated"], false);
+        let (git, _sha) = git_fixture(root);
+        fs::write(root.join("yes.txt"), "different\n").unwrap();
+        let diff = execute(
+            root,
+            RepoRequest::GitDiff {
+                target: None,
+                stat_only: false,
+                max_bytes: 4,
+            },
+        )
+        .unwrap();
+        assert_eq!(diff["bytes"], 4);
+        assert_eq!(diff["truncated"], true);
+        drop(git);
+    }
+
+    fn git_fixture(root: &Path) -> (git2::Repository, git2::Oid) {
+        let git = git2::Repository::init(root).unwrap();
+        fs::write(root.join("yes.txt"), "initial\n").unwrap();
+        let mut idx = git.index().unwrap();
+        idx.add_path(Path::new("yes.txt")).unwrap();
+        idx.write().unwrap();
+        let sig = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+        let oid = idx.write_tree().unwrap();
+        let sha = {
+            let tree = git.find_tree(oid).unwrap();
+            git.commit(Some("HEAD"), &sig, &sig, "fixture commit", &tree, &[])
+                .unwrap()
+        };
+        (git, sha)
+    }
+
+    #[test]
+    fn repo_git_status_and_diff_work_without_launching_any_agent() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        let (git, sha) = git_fixture(root);
+        fs::write(root.join("yes.txt"), "edited\n").unwrap();
+        fs::write(root.join("new.txt"), "new\n").unwrap();
+        let status = execute(root, RepoRequest::GitStatus).unwrap();
+        assert_eq!(status["head"], sha.to_string());
+        assert_eq!(status["dirty"], true);
+        assert_eq!(status["files"][0]["path"], "new.txt");
+        assert_eq!(status["files"][0]["untracked"], true);
+        let diff = execute(
+            root,
+            RepoRequest::GitDiff {
+                target: Some("HEAD".into()),
+                stat_only: false,
+                max_bytes: 4096,
+            },
+        )
+        .unwrap();
+        assert_eq!(diff["empty"], false);
+        assert!(diff["content"].as_str().unwrap().contains("+edited"));
+        let log = execute(
+            root,
+            RepoRequest::GitLog {
+                limit: 1,
+                range: None,
+            },
+        )
+        .unwrap();
+        assert_eq!(log[0]["subject"], "fixture commit");
+        drop(git);
+    }
+    #[test]
+    fn git_observations_are_scoped_to_a_workflow_in_a_subdirectory() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        let (git, parent) = git_fixture(root);
+        let cwd = root.join("nested");
+        fs::create_dir(&cwd).unwrap();
+        fs::write(cwd.join("local.txt"), "nested first\n").unwrap();
+        let mut index = git.index().unwrap();
+        index.add_path(Path::new("nested/local.txt")).unwrap();
+        index.write().unwrap();
+        let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+        let sig = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+        let parent = git.find_commit(parent).unwrap();
+        git.commit(
+            Some("HEAD"),
+            &sig,
+            &sig,
+            "nested fixture",
+            &tree,
+            &[&parent],
+        )
+        .unwrap();
+        fs::write(cwd.join("local.txt"), "nested edit\n").unwrap();
+        fs::write(root.join("yes.txt"), "sibling edit\n").unwrap();
+        let status = execute(&cwd, RepoRequest::GitStatus).unwrap();
+        assert_eq!(status["files"].as_array().unwrap().len(), 1);
+        assert_eq!(status["files"][0]["path"], "local.txt");
+        let diff = execute(
+            &cwd,
+            RepoRequest::GitDiff {
+                target: None,
+                stat_only: false,
+                max_bytes: 4096,
+            },
+        )
+        .unwrap();
+        let diff = diff["content"].as_str().unwrap();
+        assert!(diff.contains("nested edit"), "{diff}");
+        assert!(!diff.contains("sibling edit"), "{diff}");
+        let log = execute(
+            &cwd,
+            RepoRequest::GitLog {
+                range: None,
+                limit: 2,
+            },
+        )
+        .unwrap();
+        assert_eq!(log.as_array().unwrap().len(), 1);
+        assert_eq!(log[0]["subject"], "nested fixture");
+    }
+}

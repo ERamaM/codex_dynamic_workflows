@@ -97,14 +97,20 @@ pub enum Command {
     Continue {
         run_id: Option<String>,
     },
-    Resume {
-        run_id: Option<String>,
-        #[arg(long)]
-        force: bool,
-        /// Compatibility option; resumption starts directly without a prompt.
-        #[arg(long)]
-        yes: bool,
-    },
+    Resume(ResumeOptions),
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ResumeOptions {
+    run_id: Option<String>,
+    #[arg(long)]
+    force: bool,
+    /// Re-evaluate repository reads against the current worktree.
+    #[arg(long)]
+    invalidate_repo: bool,
+    /// Compatibility option; resumption starts directly without a prompt.
+    #[arg(long)]
+    yes: bool,
 }
 
 /// # Errors
@@ -198,7 +204,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             commands::watch::run(state_root.as_deref().unwrap_or(&root), run_id.as_deref()).await?;
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
-        Command::Resume { run_id, force, yes } => resume_cli(&root, run_id.as_deref(), force, yes)?,
+        Command::Resume(options) => resume_cli(&root, &options)?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
         Command::Pause { run_id } => print_control(&root, run_id, ControlCommand::Pause).await?,
         Command::Continue { run_id } => {
@@ -249,13 +255,8 @@ async fn print_control(
     Ok(())
 }
 
-fn resume_cli(
-    root: &std::path::Path,
-    run_id: Option<&str>,
-    force: bool,
-    _yes: bool,
-) -> Result<(), String> {
-    let dir = commands::select_run(root, run_id)?;
+fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), String> {
+    let dir = commands::select_run(root, options.run_id.as_deref())?;
     let request = crate::mcp::RunWorkflowRequest {
         script: None,
         script_path: None,
@@ -264,7 +265,8 @@ fn resume_cli(
         cwd: None,
         budget: None,
         resume_from: Some(commands::run_id(&dir)?),
-        force,
+        force: options.force,
+        invalidate_repo: options.invalidate_repo,
         ..crate::mcp::RunWorkflowRequest::default()
     };
     launch_workflow_cli(root, request)

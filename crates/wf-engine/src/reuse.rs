@@ -38,6 +38,7 @@ struct Completed {
 
 pub struct ReusePolicy {
     completed: BTreeMap<AgentKey, Completed>,
+    pub(crate) repo: crate::repo::RepoReads,
     writing_started: bool,
     spent: u64,
     next_id: usize,
@@ -71,6 +72,7 @@ impl ReusePolicy {
         if entries.is_empty() {
             return Err("nothing to resume".into());
         }
+        let mut repo = crate::repo::RepoReads::default();
         let mut active = BTreeMap::new();
         let mut seen = BTreeSet::new();
         let mut completed = BTreeMap::new();
@@ -79,11 +81,7 @@ impl ReusePolicy {
         let mut previous_seq = 0;
         let mut writing_started = false;
         for entry in entries {
-            let seq = match entry {
-                JournalEntry::AgentStarted { seq, .. }
-                | JournalEntry::AgentFinished { seq, .. } => Some(*seq),
-                JournalEntry::ScriptRevision { .. } => None,
-            };
+            let seq = entry.seq();
             if let Some(seq) = seq {
                 if seq <= previous_seq {
                     return Err("journal sequence is not increasing".into());
@@ -141,6 +139,8 @@ impl ReusePolicy {
                         writing_started = true;
                     }
                 }
+                JournalEntry::HostRead { read, .. } => repo.load(read)?,
+                JournalEntry::RepoInvalidated { .. } => repo.invalidate(),
                 JournalEntry::ScriptRevision { .. } => {}
             }
         }
@@ -162,6 +162,7 @@ impl ReusePolicy {
             .any(|started| started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated);
         Ok(Self {
             completed,
+            repo,
             writing_started,
             spent,
             next_id: next_id.max(seen.len()),

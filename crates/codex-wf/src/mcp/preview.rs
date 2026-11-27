@@ -21,6 +21,9 @@ pub struct RunWorkflowRequest {
     pub resume_from: Option<String>,
     #[serde(default)]
     pub force: bool,
+    /// Re-evaluate repo.* reads when resuming.
+    #[serde(default)]
+    pub invalidate_repo: bool,
     pub max_concurrent: Option<usize>,
     #[serde(default)]
     pub dry_run: bool,
@@ -110,6 +113,7 @@ pub(crate) fn inspect(
             .budget
             .or_else(|| previous.as_ref().and_then(|c| c.budget)),
     );
+    config.invalidate_repo = request.invalidate_repo;
     config.settings = previous.as_ref().and_then(|config| config.settings.clone());
     config.max_concurrent = request
         .max_concurrent
@@ -147,7 +151,7 @@ pub(crate) fn inspect(
         preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
     }
     if let Some(original) = &resume {
-        append_resume_preview(&mut preview, original)?;
+        append_resume_preview(&mut preview, original, config.invalidate_repo)?;
     }
     Ok(ValidatedWorkflow {
         root: root.into(),
@@ -196,7 +200,11 @@ fn resolve_resume(
     owner: Option<&WorkflowOwner>,
 ) -> Result<Option<wf_store::RunDir>, String> {
     let Some(id) = request.resume_from.as_deref() else {
-        return Ok(None);
+        return if request.invalidate_repo {
+            Err("invalidate_repo requires resume_from".into())
+        } else {
+            Ok(None)
+        };
     };
     let dir = commands::select_run(root, Some(id))?;
     if let Some(caller) = owner
@@ -280,7 +288,14 @@ fn select_source(
     })
 }
 
-fn append_resume_preview(preview: &mut String, original: &wf_store::RunDir) -> Result<(), String> {
+fn append_resume_preview(
+    preview: &mut String,
+    original: &wf_store::RunDir,
+    invalidate_repo: bool,
+) -> Result<(), String> {
+    if invalidate_repo {
+        preview.push_str("Repository reads will be refreshed from the current worktree.\n");
+    }
     let entries = wf_store::read_journal(original.journal_path()).map_err(|e| e.to_string())?;
     let reuse = wf_engine::ReusePolicy::from_journal_and_events(
         &entries,

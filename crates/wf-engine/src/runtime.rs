@@ -30,6 +30,8 @@ impl From<AgentSpec> for AgentRequest {
     }
 }
 
+pub type HostReadFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, HostError>> + Send + 'a>>;
+
 pub trait EngineHost: Send + Sync {
     /// Resolve host-owned roles before applying a child sandbox ceiling.
     /// # Errors
@@ -74,6 +76,10 @@ pub trait EngineHost: Send + Sync {
         scope: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
         self.start_report(spec.into(), scope)
+    }
+
+    fn repo_read(&self, _request: crate::RepoRequest) -> HostReadFuture<'_> {
+        Box::pin(async { Err(HostError::Catchable("repo provider unavailable".into())) })
     }
 
     fn fatal(&self, _message: &str) {}
@@ -226,6 +232,48 @@ fn script_request(encoded: &str, ceiling: SandboxMode) -> Result<AgentRequest, S
         sandbox_explicit,
     })
 }
+fn fatal_host_error(
+    host: &dyn EngineHost,
+    fatal: &Mutex<Option<String>>,
+    error: String,
+) -> rquickjs::Error {
+    if let Ok(mut fault) = fatal.lock() {
+        *fault = Some(error.clone());
+    }
+    host.fatal(&error);
+    host_error(error)
+}
+
+fn bind_repo(
+    ctx: &rquickjs::Ctx<'_>,
+    host: Arc<dyn EngineHost>,
+    errors: Arc<AtomicUsize>,
+    fatal: Arc<Mutex<Option<String>>>,
+) -> rquickjs::Result<()> {
+    let function = Function::new(
+        ctx.clone(),
+        Async(move |encoded: String| {
+            let host = host.clone();
+            let errors = errors.clone();
+            let fatal = fatal.clone();
+            async move {
+                host_call(&errors, async move {
+                    let request = crate::RepoRequest::parse(&encoded).map_err(host_error)?;
+                    match host.repo_read(request).await {
+                        Ok(value) => Ok((value, true)),
+                        Err(HostError::Catchable(error)) => Err(host_error(error)),
+                        Err(HostError::Fatal(error)) => {
+                            Err(fatal_host_error(host.as_ref(), &fatal, error))
+                        }
+                    }
+                })
+                .await
+            }
+        }),
+    )?;
+    ctx.globals().set("__wfRepo", function)
+}
+
 fn bind_agent(
     ctx: &rquickjs::Ctx<'_>,
     host: Arc<dyn EngineHost>,
@@ -259,11 +307,7 @@ fn bind_agent(
                         }
                         Err(HostError::Catchable(error)) => Err(host_error(error)),
                         Err(HostError::Fatal(error)) => {
-                            if let Ok(mut fault) = fatal.lock() {
-                                *fault = Some(error.clone());
-                            }
-                            host.fatal(&error);
-                            Err(host_error(error))
+                            Err(fatal_host_error(host.as_ref(), &fatal, error))
                         }
                     }
                 })
@@ -319,6 +363,7 @@ pub(crate) async fn execute(
         let globals = ctx.globals();
         let scopes = Arc::new(crate::race::RaceScopes::default());
         bind_race(&ctx, &scopes).map_err(convert)?;
+        bind_repo(&ctx, host.clone(), errors.clone(), fatal.clone()).map_err(convert)?;
         bind_agent(&ctx, host.clone(), input.script.meta.sandbox, scopes, errors.clone(), fatal.clone())
             .map_err(convert)?;
         let child_host=host.clone();

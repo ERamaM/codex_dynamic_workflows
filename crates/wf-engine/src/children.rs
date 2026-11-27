@@ -100,6 +100,10 @@ impl ChildHost {
     }
 }
 impl EngineHost for ChildHost {
+    fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
+        self.parent.repo_read(request)
+    }
+
     fn start_agent(
         &self,
         request: AgentRequest,

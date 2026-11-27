@@ -5,9 +5,23 @@ pub trait EventSink: Send + Sync {
     /// # Errors
     /// Returns a persistence error; callers must fail rather than lose events.
     fn emit(&self, event: &RunEvent) -> Result<(), String>;
+
+    /// # Errors
+    /// Reports inability to persist a deterministic repository observation.
+    fn record_host_read(&self, _read: &HostRead) -> Result<(), String> {
+        Err("event sink cannot persist repository reads".into())
+    }
 }
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HostRead {
+    pub key: String,
+    pub occurrence: u32,
+    pub sha256: String,
+    pub result: Result<Value, String>,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]

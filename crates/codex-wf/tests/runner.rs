@@ -118,6 +118,53 @@ async fn large_result_is_durable_and_omitted_from_events() {
     assert!(envelope["result"].is_null());
 }
 #[tokio::test]
+async fn cli_resume_refreshes_repository_reads_when_requested() {
+    let root = tempfile::tempdir().unwrap();
+    let cwd = root.path().join("project");
+    std::fs::create_dir(&cwd).unwrap();
+    std::fs::write(cwd.join("input.txt"), "first").unwrap();
+    let source = "export const meta={name:'repo',description:'repo fixture'}; return (await repo.read('input.txt')).content;";
+    let dir = prepare_run(root.path(), source, &config(&cwd)).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![]));
+    let output = execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(output.result, "first");
+    std::fs::write(cwd.join("input.txt"), "changed").unwrap();
+    let output = execute(dir.clone(), backend.clone()).await.unwrap();
+    assert_eq!(output.result, "first");
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    let child = std::process::Command::new(env!("CARGO_BIN_EXE_codex-wf"))
+        .args(["resume", &id, "--force", "--invalidate-repo"])
+        .env("CODEX_WF_HOME", root.path())
+        .env("CODEX_HOME", root.path().join("codex-home"))
+        .env("CODEX_WF_CODEX", env!("CARGO_BIN_EXE_codex-wf"))
+        .stdin(std::process::Stdio::null())
+        .output()
+        .unwrap();
+    assert!(
+        child.status.success(),
+        "{}",
+        String::from_utf8_lossy(&child.stderr)
+    );
+    let start = std::time::Instant::now();
+    loop {
+        if let Ok(output) = codex_wf::runner::read_json::<wf_engine::RunOutput>(&dir.result_path())
+            && output.result == "changed"
+        {
+            break;
+        }
+        assert!(start.elapsed() < Duration::from_secs(30));
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    assert!(
+        entries
+            .iter()
+            .any(|entry| matches!(entry, wf_store::JournalEntry::RepoInvalidated { .. }))
+    );
+    assert_eq!(backend.requests().unwrap().len(), 0);
+}
+
+#[tokio::test]
 async fn cli_resume_starts_directly_without_confirmation_or_stdin() {
     let root = tempfile::tempdir().unwrap();
     let source_path = root.path().join("editable.js");

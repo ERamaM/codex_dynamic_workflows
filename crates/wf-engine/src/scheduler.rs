@@ -47,6 +47,8 @@ pub struct Scheduler {
     failure: Mutex<Option<String>>,
     pause_changes: Mutex<()>,
     reuse: Mutex<Option<ReusePolicy>>,
+    repo: tokio::sync::Mutex<crate::repo::RepoReads>,
+    repo_provider: Option<Arc<dyn crate::RepoProvider>>,
     controls: Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
 }
 
@@ -197,6 +199,18 @@ fn validate_output(
 
 impl Scheduler {
     #[must_use]
+    pub fn with_repo_provider(mut self, provider: Arc<dyn crate::RepoProvider>) -> Self {
+        self.repo_provider = Some(provider);
+        self
+    }
+
+    #[must_use]
+    pub fn with_invalidated_repo(mut self) -> Self {
+        self.repo.get_mut().invalidate();
+        self
+    }
+
+    #[must_use]
     pub fn with_workflows(mut self, source: Arc<dyn crate::WorkflowSource>) -> Self {
         self.workflows = Some(source);
         self
@@ -299,6 +313,8 @@ impl Scheduler {
             failure: Mutex::new(None),
             pause_changes: Mutex::new(()),
             reuse: Mutex::new(None),
+            repo: tokio::sync::Mutex::default(),
+            repo_provider: None,
             controls: Mutex::new(BTreeMap::new()),
         })
     }
@@ -311,7 +327,8 @@ impl Scheduler {
 
     /// # Errors
     /// Reports poisoned scheduler state; callers must configure reuse before running.
-    pub fn with_reuse(self, policy: ReusePolicy) -> Result<Self, String> {
+    pub fn with_reuse(mut self, mut policy: ReusePolicy) -> Result<Self, String> {
+        *self.repo.get_mut() = std::mem::take(&mut policy.repo);
         self.spent.store(policy.spent(), Ordering::SeqCst);
         self.state
             .lock()
@@ -830,6 +847,16 @@ impl Scheduler {
 }
 
 impl EngineHost for Scheduler {
+    fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
+        Box::pin(async move {
+            self.repo
+                .lock()
+                .await
+                .read(self.repo_provider.as_deref(), self.sink.as_deref(), request)
+                .await
+        })
+    }
+
     fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
         Self::resolve_agent(self, request)
     }

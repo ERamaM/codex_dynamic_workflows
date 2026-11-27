@@ -387,3 +387,18 @@ async fn pipeline_on_error_supplies_item_and_stage_then_continues() {
     assert_eq!(out.status, RunStatus::Completed);
     assert_eq!(out.result, json!([31, 12]));
 }
+
+#[tokio::test]
+async fn repo_operations_use_the_host_boundary() {
+    let output =
+        run("try { return await repo.gitStatus(); } catch (error) { return String(error); }").await;
+    assert!(
+        output
+            .result
+            .as_str()
+            .unwrap()
+            .contains("repo provider unavailable"),
+        "{:?}",
+        output.result
+    );
+}

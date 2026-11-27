@@ -1,10 +1,12 @@
-const {agent, workflow, parallel, pipeline, race, phase, log, args, budget, __wfEncode} = (() => {
+const {agent, workflow, parallel, pipeline, race, repo, phase, log, args, budget, __wfEncode} = (() => {
 const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
 const __phase = globalThis.__wfPhase;
 const __log = globalThis.__wfLog;
 const __limit = globalThis.__wfLimit;
 const __child = globalThis.__wfChild;
+const __repository = globalThis.__wfRepo;
+delete globalThis.__wfRepo;
 const __createScope = globalThis.__wfRaceCreate;
 const __cancelScope = globalThis.__wfRaceCancel;
 const __drainScope = globalThis.__wfRaceDrain;
@@ -58,6 +60,20 @@ const workflow = async (reference, args) => {
   }
   return __parse(await __child(__json(reference, 'workflow reference'), __json(args, 'workflow args')));
 };
+const __repoCall = async (op, opts, positional = {}) => {
+  if (opts === null || typeof opts !== 'object' || __isArray(opts)) {
+    throw new __TypeError('repository options must be an object');
+  }
+  return __parse(await __repository(__json({...opts, ...positional, op}, 'repository options')));
+};
+const repo = __freeze({
+  glob: (pattern, opts = {}) => __repoCall('glob', opts, {pattern}),
+  listFiles: (opts = {}) => __repoCall('listFiles', opts),
+  read: (path, opts = {}) => __repoCall('read', opts, {path}),
+  gitStatus: () => __repoCall('gitStatus', {}),
+  gitDiff: (target = null, opts = {}) => __repoCall('gitDiff', opts, {target}),
+  gitLog: (opts = {}) => __repoCall('gitLog', opts),
+});
 const budget = Object.freeze({
   total: __total,
   spent: () => __spent(),
@@ -183,5 +199,5 @@ const __SafeDate = new Proxy(__OriginalDate, {
 });
 __define(__OriginalDate.prototype, 'constructor', { value: __SafeDate, writable: false, configurable: false });
 __define(globalThis, 'Date', { value: __SafeDate, writable: false, configurable: false });
-return {agent, workflow, parallel, pipeline, race, phase, log, args, budget, __wfEncode};
+return {agent, workflow, parallel, pipeline, race, repo, phase, log, args, budget, __wfEncode};
 })();

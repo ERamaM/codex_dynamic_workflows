@@ -1,7 +1,7 @@
 //! Persist scheduler observations and logical agent outcomes under one run lease.
 use crate::{Journal, JournalEntry, RunDir, RunLock, StoreError, append_event, read_events};
 use std::{collections::BTreeMap, sync::Mutex};
-use wf_core::{AgentEvent, EventSink, RunEvent};
+use wf_core::{AgentEvent, EventSink, HostRead, RunEvent};
 
 #[derive(Debug)]
 struct SinkState {
@@ -27,11 +27,7 @@ impl RunSink {
         recover_outcomes(&dir, &entries)?;
         let seq = entries
             .iter()
-            .filter_map(|entry| match entry {
-                JournalEntry::AgentStarted { seq, .. }
-                | JournalEntry::AgentFinished { seq, .. } => Some(*seq),
-                JournalEntry::ScriptRevision { .. } => None,
-            })
+            .filter_map(JournalEntry::seq)
             .max()
             .unwrap_or(0);
         Ok(Self {
@@ -43,6 +39,22 @@ impl RunSink {
                 tokens: BTreeMap::new(),
             }),
         })
+    }
+
+    /// # Errors
+    /// Reports an unsuccessful append before replacing the repository replay history.
+    pub fn invalidate_repo(&self) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
+        let seq = state
+            .seq
+            .checked_add(1)
+            .ok_or("journal sequence exhausted")?;
+        state
+            .journal
+            .append(&JournalEntry::RepoInvalidated { seq })
+            .map_err(|e| e.to_string())?;
+        state.seq = seq;
+        Ok(())
     }
 
     /// # Errors
@@ -141,6 +153,23 @@ fn recover_outcomes(dir: &RunDir, entries: &[JournalEntry]) -> Result<(), StoreE
 }
 
 impl EventSink for RunSink {
+    fn record_host_read(&self, read: &HostRead) -> Result<(), String> {
+        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
+        let seq = state
+            .seq
+            .checked_add(1)
+            .ok_or("journal sequence exhausted")?;
+        state
+            .journal
+            .append(&JournalEntry::HostRead {
+                seq,
+                read: read.clone(),
+            })
+            .map_err(|e| e.to_string())?;
+        state.seq = seq;
+        Ok(())
+    }
+
     fn emit(&self, event: &RunEvent) -> Result<(), String> {
         let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
         self.emit_locked(&mut state, event)

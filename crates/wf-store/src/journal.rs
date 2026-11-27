@@ -6,7 +6,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
-use wf_core::{AgentKey, AgentOutcome, SandboxMode};
+use wf_core::{AgentKey, AgentOutcome, HostRead, SandboxMode};
 
 pub type StoredOutcome = AgentOutcome;
 
@@ -16,6 +16,14 @@ pub enum JournalEntry {
     ScriptRevision {
         revision: u32,
         sha256: String,
+    },
+    RepoInvalidated {
+        seq: u64,
+    },
+    HostRead {
+        seq: u64,
+        #[serde(flatten)]
+        read: HostRead,
     },
     AgentStarted {
         seq: u64,
@@ -30,6 +38,19 @@ pub enum JournalEntry {
         outcome: StoredOutcome,
         tokens: u64,
     },
+}
+
+impl JournalEntry {
+    #[must_use]
+    pub fn seq(&self) -> Option<u64> {
+        match self {
+            Self::ScriptRevision { .. } => None,
+            Self::AgentStarted { seq, .. }
+            | Self::AgentFinished { seq, .. }
+            | Self::HostRead { seq, .. }
+            | Self::RepoInvalidated { seq } => Some(*seq),
+        }
+    }
 }
 
 pub(crate) fn decode_lines<T: DeserializeOwned>(
@@ -173,7 +194,12 @@ impl Journal {
             .write_all(&bytes)
             .map_err(|error| io_error(&self.path, error))?;
         self.known_len += bytes.len() as u64;
-        if matches!(entry, JournalEntry::AgentFinished { .. }) {
+        if matches!(
+            entry,
+            JournalEntry::AgentFinished { .. }
+                | JournalEntry::HostRead { .. }
+                | JournalEntry::RepoInvalidated { .. }
+        ) {
             self.file
                 .sync_all()
                 .map_err(|error| io_error(&self.path, error))?;

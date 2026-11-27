@@ -12,3 +12,5 @@ pub mod runner;
 pub mod terminal;
 #[cfg(windows)]
 mod windows_identity;
+
+mod repo;

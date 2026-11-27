@@ -36,6 +36,8 @@ pub struct RunConfig {
     pub source_path: Option<PathBuf>,
     #[serde(default)]
     pub source_origin: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) invalidate_repo: bool,
     pub max_concurrent: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<wf_core::config::WorkflowConfig>,
@@ -78,6 +80,7 @@ impl RunConfig {
             budget,
             source_path: None,
             source_origin: None,
+            invalidate_repo: false,
             max_concurrent: None,
             settings: None,
             notification_session: None,
@@ -247,6 +250,30 @@ fn reuse_policy(dir: &RunDir, entries: &[JournalEntry], cwd: &Path) -> Result<Re
         .with_verifier(Arc::new(GitVerifier(cwd.into()))))
 }
 
+fn append_revision(
+    dir: &RunDir,
+    entries: &[JournalEntry],
+    source: &str,
+    sink: &RunSink,
+    invalidate_repo: bool,
+) -> Result<u32, String> {
+    let revisions = entries
+        .iter()
+        .filter(|e| matches!(e, JournalEntry::ScriptRevision { .. }))
+        .count();
+    let revision = u32::try_from(revisions)
+        .map_err(|e| e.to_string())?
+        .checked_add(1)
+        .ok_or("revision overflow")?;
+    fs::write(dir.path().join(format!("script-{revision}.js")), source)
+        .map_err(|e| e.to_string())?;
+    sink.record_revision(revision, crate::commands::digest(source.as_bytes()))?;
+    if invalidate_repo {
+        sink.invalidate_repo()?;
+    }
+    Ok(revision)
+}
+
 /// Run a prepared workflow under an exclusive lease and local control listener.
 /// # Errors
 /// Reports invalid saved input, a competing runner or persistence/control errors.
@@ -277,22 +304,16 @@ pub async fn execute_with_notifier(
         .with_configured_defaults(settings.defaults)
         .with_sink(sink.clone())
         .with_agent_types(agent_registry(&dir, &config)?, script.meta.sandbox)
-        .with_workflows(child_source(&dir, &config)?);
+        .with_workflows(child_source(&dir, &config)?)
+        .with_repo_provider(Arc::new(crate::repo::NativeRepo::new(&config.cwd)?));
     if !entries.is_empty() {
         scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries, &config.cwd)?)?;
     }
+    let revision = append_revision(&dir, &entries, &source, &sink, config.invalidate_repo)?;
+    if config.invalidate_repo {
+        scheduler = scheduler.with_invalidated_repo();
+    }
     let scheduler = Arc::new(scheduler);
-    let revisions = entries
-        .iter()
-        .filter(|e| matches!(e, JournalEntry::ScriptRevision { .. }))
-        .count();
-    let revision = u32::try_from(revisions)
-        .map_err(|e| e.to_string())?
-        .checked_add(1)
-        .ok_or("revision overflow")?;
-    fs::write(dir.path().join(format!("script-{revision}.js")), &source)
-        .map_err(|e| e.to_string())?;
-    sink.record_revision(revision, crate::commands::digest(source.as_bytes()))?;
     let (mut listener, endpoint) = control::listen(&dir)?;
     let state = Arc::new(std::sync::Mutex::new(RunnerState {
         status: "running".into(),

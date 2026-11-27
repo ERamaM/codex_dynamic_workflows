@@ -1,0 +1,88 @@
+use super::{
+    RepoFuture, RepoProvider, RepoRequest, ReusePolicy, RunInput, RunStatus, Scheduler,
+    parse_script, run_workflow,
+};
+use serde_json::{Value, json};
+use std::sync::{
+    Arc,
+    atomic::{AtomicUsize, Ordering},
+};
+use wf_core::{Limits, fake::FakeBackend};
+use wf_store::{RunDir, RunSink};
+
+struct FakeRepo {
+    content: &'static str,
+    calls: AtomicUsize,
+}
+impl RepoProvider for FakeRepo {
+    fn read(&self, request: RepoRequest) -> RepoFuture<'_> {
+        assert!(matches!(request, RepoRequest::Read { .. }));
+        let call = self.calls.fetch_add(1, Ordering::SeqCst) + 1;
+        Box::pin(async move { Ok(json!({"content":self.content,"call":call})) })
+    }
+}
+
+async fn run(dir: &RunDir, content: &'static str, invalidate: bool) -> (Value, usize) {
+    let sink = Arc::new(RunSink::acquire(dir.clone()).unwrap());
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    let repo = Arc::new(FakeRepo {
+        content,
+        calls: AtomicUsize::new(0),
+    });
+    let limits = Limits::default();
+    let mut scheduler = Scheduler::new(Arc::new(FakeBackend::new(vec![])), limits.clone(), None)
+        .unwrap()
+        .with_repo_provider(repo.clone())
+        .with_sink(sink.clone());
+    if !entries.is_empty() {
+        scheduler = scheduler
+            .with_reuse(ReusePolicy::from_journal(&entries).unwrap())
+            .unwrap();
+    }
+    if invalidate {
+        sink.invalidate_repo().unwrap();
+        scheduler = scheduler.with_invalidated_repo();
+    }
+    let source = "export const meta={name:'repo',description:'fixture'}; return await Promise.all([repo.read('a'),repo.read('a',{maxBytes:262144})]);";
+    let input = RunInput {
+        script: parse_script(source).unwrap(),
+        args: Value::Null,
+        budget_total: None,
+        limits,
+    };
+    let result = run_workflow(input, Arc::new(scheduler)).await;
+    assert_eq!(result.status, RunStatus::Completed);
+    (result.result, repo.calls.load(Ordering::SeqCst))
+}
+
+#[tokio::test]
+async fn repo_calls_are_replayed_deterministically_from_journal_on_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "run-repo-replay").unwrap();
+    let (recorded, calls) = run(&dir, "first", false).await;
+    assert_eq!(calls, 2);
+    assert_eq!(
+        recorded,
+        json!([{"content":"first","call":1},{"content":"first","call":2}])
+    );
+    assert_eq!(run(&dir, "changed", false).await, (recorded, 0));
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter_map(wf_store::JournalEntry::seq)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+}
+
+#[tokio::test]
+async fn repo_invalidate_flag_re_reads_live_tree_and_propagates_changes() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "run-repo-invalidate").unwrap();
+    run(&dir, "old", false).await;
+    let (changed, calls) = run(&dir, "now", true).await;
+    assert_eq!(calls, 2);
+    assert_eq!(changed[0]["content"], "now");
+    assert_eq!(run(&dir, "again", false).await, (changed, 0));
+}

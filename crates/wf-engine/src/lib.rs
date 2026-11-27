@@ -14,9 +14,11 @@ mod child_sources_tests;
 mod children_tests;
 mod race;
 mod refs;
+mod repo;
+pub use repo::{RepoFuture, RepoProvider, RepoRequest};
 mod runtime;
 pub use refs::{ScriptRefs, scan_refs};
-pub use runtime::{AgentRequest, EngineHost, RunInput, RunOutput, run_workflow};
+pub use runtime::{AgentRequest, EngineHost, HostReadFuture, RunInput, RunOutput, run_workflow};
 pub use wf_core::RunStatus;
 mod scheduler;
 pub use scheduler::{EventSink, Scheduler};
@@ -36,3 +38,6 @@ mod scheduler_tests;
 mod agent_types_tests;
 #[cfg(test)]
 mod reuse_tests;
+
+#[cfg(test)]
+mod repo_tests;
