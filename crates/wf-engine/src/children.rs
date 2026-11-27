@@ -111,8 +111,8 @@ struct ChildHost {
     cancel: CancellationToken,
 }
 impl ChildHost {
-    fn prepare(&self, request: AgentRequest) -> Result<AgentSpec, String> {
-        let mut spec = self.parent.resolve_agent(request)?;
+    async fn prepare(&self, request: AgentRequest) -> Result<AgentSpec, String> {
+        let mut spec = self.parent.resolve_agent_async(request).await?;
         if self.ceiling == SandboxMode::ReadOnly
             && (spec.sandbox == SandboxMode::WorkspaceWrite || spec.isolation.is_some())
         {
@@ -137,7 +137,19 @@ impl EngineHost for ChildHost {
     fn load_workflow(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
         self.parent.load_workflow(reference)
     }
-    fn child_event(&self, event: RunEvent) -> Result<(), String> {
+    fn load_workflow_async(
+        &self,
+        reference: WorkflowRef,
+    ) -> Pin<Box<dyn Future<Output = Result<LoadedChild, String>> + Send + '_>> {
+        self.parent.load_workflow_async(reference)
+    }
+    fn resolve_agent_async(
+        &self,
+        request: AgentRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentSpec, String>> + Send + '_>> {
+        self.parent.resolve_agent_async(request)
+    }
+    fn child_event(&self, event: RunEvent) -> wf_core::PersistFuture<'_> {
         self.parent.child_event(event)
     }
     fn start_resolved_report(
@@ -167,7 +179,7 @@ impl EngineHost for ChildHost {
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
         Box::pin(async move {
             self.parent
-                .start_resolved_agent(self.prepare(request)?)
+                .start_resolved_agent(self.prepare(request).await?)
                 .await
         })
     }
@@ -178,7 +190,10 @@ impl EngineHost for ChildHost {
     ) -> Pin<Box<dyn Future<Output = Result<crate::AgentReport, crate::HostError>> + Send + '_>>
     {
         Box::pin(async move {
-            let spec = self.prepare(request).map_err(crate::HostError::Catchable)?;
+            let spec = self
+                .prepare(request)
+                .await
+                .map_err(crate::HostError::Catchable)?;
             self.start_resolved_report(spec, scope).await
         })
     }
@@ -285,7 +300,7 @@ async fn run_child(
     if parent.stopped() || cancel.is_cancelled() {
         return Err("workflow stopped".into());
     }
-    let loaded = parent.load_workflow(&reference)?;
+    let loaded = parent.load_workflow_async(reference).await?;
     if input.script.meta.sandbox == SandboxMode::ReadOnly
         && loaded.parsed.meta.sandbox == SandboxMode::WorkspaceWrite
     {
@@ -313,12 +328,14 @@ async fn run_child(
         origin: loaded.source.clone(),
         digest: loaded.digest.clone(),
     });
-    parent.child_event(RunEvent::ChildStarted {
-        id: id.clone(),
-        parent_child_id: parent_child_id.clone(),
-        name: name.clone(),
-        depth,
-    })?;
+    parent
+        .child_event(RunEvent::ChildStarted {
+            id: id.clone(),
+            parent_child_id: parent_child_id.clone(),
+            name: name.clone(),
+            depth,
+        })
+        .await?;
     let host = Arc::new(ChildHost {
         parent: parent.clone(),
         name: name.clone(),
@@ -337,24 +354,17 @@ async fn run_child(
         children.clone(),
     ))
     .await;
-    let status = if parent.stopped() || cancel.is_cancelled() {
-        RunStatus::Stopped
-    } else {
-        match &value {
-            Ok(_) => RunStatus::Completed,
-            Err(message) => RunStatus::Failed {
-                message: message.clone(),
-            },
-        }
-    };
+    let status = child_status(&value, parent.stopped() || cancel.is_cancelled());
     let stopped = status == RunStatus::Stopped;
-    parent.child_event(RunEvent::ChildFinished {
-        id,
-        parent_child_id,
-        name: name.clone(),
-        depth,
-        status,
-    })?;
+    parent
+        .child_event(RunEvent::ChildFinished {
+            id,
+            parent_child_id,
+            name: name.clone(),
+            depth,
+            status,
+        })
+        .await?;
     if stopped {
         return Err("workflow stopped".into());
     }
@@ -367,6 +377,19 @@ async fn run_child(
         &value,
     );
     Ok(value)
+}
+
+fn child_status(result: &Result<Value, String>, stopped: bool) -> RunStatus {
+    if stopped {
+        RunStatus::Stopped
+    } else {
+        match result {
+            Ok(_) => RunStatus::Completed,
+            Err(message) => RunStatus::Failed {
+                message: message.clone(),
+            },
+        }
+    }
 }
 
 fn log_result(

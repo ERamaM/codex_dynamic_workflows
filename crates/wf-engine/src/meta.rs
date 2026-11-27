@@ -81,13 +81,43 @@ impl fmt::Display for ScriptError {
 
 impl std::error::Error for ScriptError {}
 
-fn check_runtime_syntax(source: &str, script: &ParsedScript) -> Result<(), ScriptError> {
-    let runtime = rquickjs::Runtime::new().map_err(|cause| error(source, 0, cause.to_string()))?;
+#[cfg(test)]
+thread_local! { static SYNTAX_ALLOCATIONS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) }; }
+
+#[cfg(test)]
+pub(crate) fn syntax_runtime_allocations() -> u32 {
+    SYNTAX_ALLOCATIONS.with(std::cell::Cell::get)
+}
+
+fn new_syntax_runtime() -> Result<rquickjs::Runtime, rquickjs::Error> {
+    #[cfg(test)]
+    SYNTAX_ALLOCATIONS.with(|count| count.set(count.get() + 1));
+    let runtime = rquickjs::Runtime::new()?;
     runtime.set_memory_limit(64 * 1024 * 1024);
+    Ok(runtime)
+}
+
+thread_local! {
+    static SYNTAX_RUNTIME: std::cell::OnceCell<rquickjs::Runtime> = const { std::cell::OnceCell::new() };
+}
+
+fn syntax_runtime() -> Result<rquickjs::Runtime, rquickjs::Error> {
+    SYNTAX_RUNTIME.with(|cached| {
+        if let Some(runtime) = cached.get() {
+            return Ok(runtime.clone());
+        }
+        let runtime = new_syntax_runtime()?;
+        let _ = cached.set(runtime.clone());
+        Ok(runtime)
+    })
+}
+
+fn check_runtime_syntax(source: &str, script: &ParsedScript) -> Result<(), ScriptError> {
+    let runtime = syntax_runtime().map_err(|cause| error(source, 0, cause.to_string()))?;
     let context =
         rquickjs::Context::full(&runtime).map_err(|cause| error(source, 0, cause.to_string()))?;
     let body = &script.body;
-    context.with(|ctx| {
+    let result = context.with(|ctx| {
         // Module::declare compiles but does not evaluate the function or its body.
         rquickjs::Module::declare(
             ctx.clone(),
@@ -112,7 +142,10 @@ fn check_runtime_syntax(source: &str, script: &ParsedScript) -> Result<(), Scrip
             let message = script.map_error(&message, 0, "workflow.js:");
             ScriptError { message, line }
         })
-    })
+    });
+    drop(context);
+    runtime.run_gc();
+    result
 }
 
 pub(crate) fn error(source: &str, offset: usize, message: impl Into<String>) -> ScriptError {

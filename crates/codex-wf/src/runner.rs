@@ -321,6 +321,47 @@ fn append_revision(
     Ok(revision)
 }
 
+struct PreparedInputs {
+    sink: Arc<RunSink>,
+    config: RunConfig,
+    script: wf_engine::ParsedScript,
+    source: String,
+    entries: Vec<JournalEntry>,
+}
+
+async fn load_prepared_inputs(dir: RunDir, lease: RunLock) -> Result<PreparedInputs, String> {
+    tokio::task::spawn_blocking(move || {
+        let sink = Arc::new(RunSink::open_locked(lease).map_err(|e| e.to_string())?);
+        let config = RunConfig::load(&dir)?;
+        let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
+        let script = parse_script(&source).map_err(|e| e.to_string())?;
+        let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
+        Ok(PreparedInputs {
+            sink,
+            config,
+            script,
+            source,
+            entries,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+async fn persist_revision(
+    dir: RunDir,
+    entries: Vec<JournalEntry>,
+    source: String,
+    sink: Arc<RunSink>,
+    invalidate_repo: bool,
+) -> Result<u32, String> {
+    tokio::task::spawn_blocking(move || {
+        append_revision(&dir, &entries, &source, &sink, invalidate_repo)
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// Run a prepared workflow under an exclusive lease and local control listener.
 /// # Errors
 /// Reports invalid saved input, a competing runner or persistence/control errors.
@@ -336,11 +377,14 @@ pub async fn execute_with_notifier(
     backend: Arc<dyn AgentBackend>,
     notifier: &dyn crate::notify::FinishNotifier,
 ) -> Result<RunOutput, String> {
-    let sink = Arc::new(RunSink::acquire(dir.clone()).map_err(|e| e.to_string())?);
-    let config = RunConfig::load(&dir)?;
-    let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
-    let script = parse_script(&source).map_err(|e| e.to_string())?;
-    let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
+    let lease = RunLock::acquire(&dir).map_err(|e| e.to_string())?;
+    let PreparedInputs {
+        sink,
+        config,
+        script,
+        source,
+        entries,
+    } = load_prepared_inputs(dir.clone(), lease).await?;
     let settings = config.settings.clone().unwrap_or_default();
     settings.validate()?;
     let mut limits = settings.engine_limits();
@@ -357,7 +401,14 @@ pub async fn execute_with_notifier(
         &sink,
     )
     .await?;
-    let revision = append_revision(&dir, &entries, &source, &sink, config.invalidate_repo)?;
+    let revision = persist_revision(
+        dir.clone(),
+        entries,
+        source,
+        sink.clone(),
+        config.invalidate_repo,
+    )
+    .await?;
     let scheduler = Arc::new(scheduler);
     let (mut listener, endpoint) = control::listen(&dir)?;
     let state = Arc::new(std::sync::Mutex::new(RunnerState {
@@ -367,17 +418,7 @@ pub async fn execute_with_notifier(
         endpoint: Some(endpoint),
         updated_at: None,
     }));
-    sink.emit(&RunEvent::RunStarted {
-        run_id: crate::commands::run_id(&dir)?,
-        name: script.meta.name.clone(),
-        phases: script.meta.phases.iter().map(|p| p.title.clone()).collect(),
-    })?;
-    let warning = dir.path().join("detachment-warning.json");
-    if warning.is_file() {
-        sink.emit(&RunEvent::Limit {
-            message: read_json(&warning)?,
-        })?;
-    }
+    announce_start(&sink, &dir, &script.meta).await?;
     state
         .lock()
         .map_err(|_| "state lock poisoned")?
@@ -415,16 +456,51 @@ pub async fn execute_with_notifier(
             result
         },
         error=&mut control=>{
-            sink.emit(&RunEvent::Limit { message: format!("control channel unavailable: {}", error.err().unwrap_or_else(||"unexpected end".into())) })?;
+            sink.emit_async(RunEvent::Limit { message: format!("control channel unavailable: {}", error.err().unwrap_or_else(||"unexpected end".into())) }).await?;
             workflow.await
         },
     };
-    publish_result(&dir, revision, &output, sink.as_ref())?;
+    let output = persist_result(dir.clone(), revision, output, sink.clone()).await?;
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
     state.set_terminal(terminal_status(&output.status));
     state.save(&dir)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
+}
+
+async fn announce_start(
+    sink: &RunSink,
+    dir: &RunDir,
+    meta: &wf_engine::WorkflowMeta,
+) -> Result<(), String> {
+    sink.emit_async(RunEvent::RunStarted {
+        run_id: crate::commands::run_id(dir)?,
+        name: meta.name.clone(),
+        phases: meta.phases.iter().map(|p| p.title.clone()).collect(),
+    })
+    .await?;
+    let warning = dir.path().join("detachment-warning.json");
+    if warning.is_file() {
+        sink.emit_async(RunEvent::Limit {
+            message: read_json(&warning)?,
+        })
+        .await?;
+    }
+    Ok(())
+}
+
+async fn persist_result(
+    dir: RunDir,
+    revision: u32,
+    output: RunOutput,
+    sink: Arc<RunSink>,
+) -> Result<RunOutput, String> {
+    tokio::task::spawn_blocking(move || {
+        publish_result(&dir, revision, &output, sink.as_ref())?;
+        Ok(output)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 async fn wait_vm(
@@ -440,7 +516,7 @@ async fn wait_vm(
             biased;
             exit = &mut receiver => exit,
             () = tokio::time::sleep(std::time::Duration::from_millis(timeout)) => {
-                let warning = sink.emit(&RunEvent::Limit { message: format!("workflow wall timeout ({timeout} ms)") });
+                let warning = sink.emit_async(RunEvent::Limit { message: format!("workflow wall timeout ({timeout} ms)") }).await;
                 scheduler.stop();
                 let _ = receiver.await;
                 return RunOutput {
@@ -603,7 +679,7 @@ mod recovery_tests {
             &config,
         )
         .unwrap();
-        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        let sink = wf_store::RunSink::acquire(&dir).unwrap();
         let mut running: super::RunnerState = super::read_json(&dir.state_path()).unwrap();
         running.status = "running".into();
         running.save(&dir).unwrap();
@@ -637,7 +713,7 @@ mod recovery_tests {
                 .count(),
             1
         );
-        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        let sink = wf_store::RunSink::acquire(&dir).unwrap();
         sink.record_revision(2, "next".into()).unwrap();
         running.paused = true;
         running.save(&dir).unwrap();

@@ -222,6 +222,8 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 - `agent_types_and_child_sources_do_not_hold_mutex_across_io`.
 - `parse_script_reuses_syntax_runtime_without_leaking_state_between_scripts`.
 
+**Progreso:** implementada. `RunSink` conserva abierto `events.jsonl`, comprueba su identidad antes de confirmar eventos de ciclo de vida y sincroniza el journal antes del reconocimiento. Los eventos de agentes, las lecturas registradas y la carga de roles e hijos usan operaciones bloqueantes fuera del hilo Tokio. Los mensajes síncronos de fase, log y control conservan su orden de emisión. QuickJS reutiliza un runtime de sintaxis por hilo con un contexto nuevo por compilación.
+
 **Commit:** `perf(store,engine): keep RunSink handle open and offload blocking IO and syntax checks`
 
 ---

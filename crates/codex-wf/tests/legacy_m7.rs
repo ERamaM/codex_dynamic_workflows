@@ -57,7 +57,7 @@ async fn real_m7_journal_reuses_same_successful_agent_in_m8() {
     let entries = read_journal(dir.journal_path()).unwrap();
     let policy = ReusePolicy::from_journal(&entries).unwrap();
     assert_eq!(policy.cached_count(), 1);
-    let sink = Arc::new(RunSink::acquire(dir.clone()).unwrap());
+    let sink = Arc::new(RunSink::acquire(&dir).unwrap());
     let backend = Arc::new(FakeBackend::new(vec![FakePlan {
         delay: std::time::Duration::ZERO,
         events: vec![],

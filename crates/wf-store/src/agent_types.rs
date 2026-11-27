@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use wf_core::{AgentTypeDef, AgentTypeRegistry, SourceIdentity};
 
@@ -30,8 +30,10 @@ pub struct AgentTypes {
     run: Option<PathBuf>,
     persist_snapshots: bool,
     expected: BTreeMap<String, SourceIdentity>,
-    cache: Mutex<BTreeMap<String, AgentTypeDef>>,
+    cache: Mutex<BTreeMap<String, AgentTypeSlot>>,
 }
+type AgentTypeSlot = Arc<Mutex<Option<AgentTypeDef>>>;
+
 impl AgentTypes {
     #[must_use]
     pub fn new(root: PathBuf, cwd: PathBuf, builtins: Builtins) -> Self {
@@ -147,22 +149,37 @@ fn exists(path: &Path) -> Result<bool, String> {
     refuse_links(path).map_err(|e| e.to_string())?;
     path.try_exists().map_err(|e| e.to_string())
 }
-impl AgentTypeRegistry for AgentTypes {
-    fn resolve(&self, name: &str) -> Result<AgentTypeDef, String> {
+impl AgentTypes {
+    fn resolve_cached(
+        &self,
+        name: &str,
+        load: impl FnOnce(&str) -> Result<AgentTypeDef, String>,
+    ) -> Result<AgentTypeDef, String> {
         validate_name(name).map_err(|e| e.to_string())?;
         let name = name.to_lowercase();
-        let mut cache = self
+        let slot = self
             .cache
             .lock()
-            .map_err(|_| "agent type cache lock poisoned")?;
-        if let Some(def) = cache.get(&name) {
-            return Ok(def.clone());
+            .map_err(|_| "agent type cache lock poisoned")?
+            .entry(name.clone())
+            .or_default()
+            .clone();
+        let mut slot = slot.lock().map_err(|_| "agent type cache slot poisoned")?;
+        if let Some(definition) = &*slot {
+            return Ok(definition.clone());
         }
-        let def = self.load(&name)?;
-        cache.insert(name, def.clone());
-        Ok(def)
+        let definition = load(&name)?;
+        *slot = Some(definition.clone());
+        Ok(definition)
     }
 }
+
+impl AgentTypeRegistry for AgentTypes {
+    fn resolve(&self, name: &str) -> Result<AgentTypeDef, String> {
+        self.resolve_cached(name, |name| self.load(name))
+    }
+}
+
 fn candidate(dir: &Path, name: &str) -> Result<Option<PathBuf>, String> {
     refuse_links(dir).map_err(|e| e.to_string())?;
     let entries = match fs::read_dir(dir) {
@@ -269,4 +286,42 @@ fn parse(name: &str, text: &str, source: String) -> Result<AgentTypeDef, String>
             },
         ),
     })
+}
+
+#[cfg(test)]
+mod concurrent_cache_tests {
+    use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn agent_types_do_not_hold_global_cache_mutex_across_io() {
+        let resolver = AgentTypes::new(PathBuf::new(), PathBuf::new(), &[]);
+        thread::scope(|scope| {
+            let (entered, in_load) = mpsc::channel();
+            let (release, waiting) = mpsc::channel();
+            let blocked = &resolver;
+            let first = scope.spawn(move || {
+                blocked.resolve_cached("first", |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv().unwrap();
+                    Err("blocked fixture released".into())
+                })
+            });
+            in_load.recv_timeout(Duration::from_secs(2)).unwrap();
+            let (done, available) = mpsc::channel();
+            let second = &resolver;
+            scope.spawn(move || {
+                let result =
+                    second.resolve_cached("second", |_| Err("other fixture loaded".into()));
+                done.send(result.unwrap_err()).unwrap();
+            });
+            let result = available.recv_timeout(Duration::from_secs(2));
+            release.send(()).unwrap();
+            assert_eq!(result.unwrap(), "other fixture loaded");
+            assert_eq!(
+                first.join().unwrap().unwrap_err(),
+                "blocked fixture released"
+            );
+        });
+    }
 }

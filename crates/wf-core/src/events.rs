@@ -1,10 +1,21 @@
 //! Durable, terminal-independent workflow observations.
 use crate::{AgentEvent, AgentKey, AgentOutcome, AgentSpec};
+use std::{future::Future, pin::Pin};
+
+pub type PersistFuture<'a> = Pin<Box<dyn Future<Output = Result<(), String>> + Send + 'a>>;
 
 pub trait EventSink: Send + Sync {
     /// # Errors
     /// Returns a persistence error; callers must fail rather than lose events.
     fn emit(&self, event: &RunEvent) -> Result<(), String>;
+
+    fn emit_async(&self, event: RunEvent) -> PersistFuture<'_> {
+        Box::pin(async move { self.emit(&event) })
+    }
+
+    fn record_host_read_async(&self, read: HostRead) -> PersistFuture<'_> {
+        Box::pin(async move { self.record_host_read(&read) })
+    }
 
     /// # Errors
     /// Reports inability to persist a deterministic repository observation.

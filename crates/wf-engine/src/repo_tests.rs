@@ -23,7 +23,7 @@ impl RepoProvider for FakeRepo {
 }
 
 async fn run(dir: &RunDir, content: &'static str, invalidate: bool) -> (Value, usize) {
-    let sink = Arc::new(RunSink::acquire(dir.clone()).unwrap());
+    let sink = Arc::new(RunSink::acquire(dir).unwrap());
     let entries = wf_store::read_journal(dir.journal_path()).unwrap();
     let repo = Arc::new(FakeRepo {
         content,

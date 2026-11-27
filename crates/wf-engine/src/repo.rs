@@ -215,7 +215,9 @@ impl RepoReads {
             result: result.clone(),
         };
         if let Some(sink) = sink {
-            sink.record_host_read(&record).map_err(HostError::Fatal)?;
+            sink.record_host_read_async(record.clone())
+                .await
+                .map_err(HostError::Fatal)?;
         }
         self.recorded
             .insert((record.key.clone(), record.occurrence), record);

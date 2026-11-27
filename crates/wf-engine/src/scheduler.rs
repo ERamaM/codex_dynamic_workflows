@@ -215,13 +215,44 @@ impl Scheduler {
         <Self as EngineHost>::start_agent(self, request.into())
     }
     fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
-        let mut spec = request.spec;
-        if let Some(name) = &spec.agent_type {
-            let def = self
+        let def = request
+            .spec
+            .agent_type
+            .as_ref()
+            .map(|name| {
+                self.agent_types
+                    .as_ref()
+                    .ok_or("agent type registry unavailable")?
+                    .resolve(name)
+            })
+            .transpose()?;
+        self.apply_agent_defaults(request, def)
+    }
+
+    async fn resolve_request(&self, request: AgentRequest) -> Result<AgentSpec, String> {
+        let def = if let Some(name) = request.spec.agent_type.clone() {
+            let registry = self
                 .agent_types
-                .as_ref()
-                .ok_or("agent type registry unavailable")?
-                .resolve(name)?;
+                .clone()
+                .ok_or("agent type registry unavailable")?;
+            Some(
+                tokio::task::spawn_blocking(move || registry.resolve(&name))
+                    .await
+                    .map_err(|e| e.to_string())??,
+            )
+        } else {
+            None
+        };
+        self.apply_agent_defaults(request, def)
+    }
+
+    fn apply_agent_defaults(
+        &self,
+        request: AgentRequest,
+        def: Option<wf_core::AgentTypeDef>,
+    ) -> Result<AgentSpec, String> {
+        let mut spec = request.spec;
+        if let Some(def) = def {
             if !request.sandbox_explicit {
                 spec.sandbox = def.sandbox.unwrap_or_default();
             }
@@ -379,6 +410,15 @@ impl Scheduler {
             .inspect_err(|message| self.fail(message.clone()))
     }
 
+    async fn persist_event(&self, event: RunEvent) -> Result<(), String> {
+        let result = if let Some(sink) = &self.sink {
+            sink.emit_async(event).await
+        } else {
+            self.record_inner(event)
+        };
+        result.inspect_err(|message| self.fail(message.clone()))
+    }
+
     fn record_inner(&self, event: RunEvent) -> Result<(), String> {
         if let Some(sink) = &self.sink {
             return sink.emit(&event);
@@ -411,7 +451,12 @@ impl Scheduler {
         }
     }
 
-    fn observe(&self, id: &str, event: AgentEvent, tokens: &mut Option<u64>) -> Result<(), String> {
+    async fn observe(
+        &self,
+        id: &str,
+        event: AgentEvent,
+        tokens: &mut Option<u64>,
+    ) -> Result<(), String> {
         if let AgentEvent::Tokens { input, output } = &event {
             let total = input.saturating_add(*output);
             *tokens = Some(tokens.unwrap_or_default().saturating_add(total));
@@ -428,10 +473,11 @@ impl Scheduler {
                 self.record(RunEvent::Limit { message: "token budget reached; no new agents will start, active agents can overshoot".into() })?;
             }
         }
-        self.record(RunEvent::AgentUpdate {
+        self.persist_event(RunEvent::AgentUpdate {
             id: id.into(),
             event,
         })
+        .await
     }
 
     async fn attempt(
@@ -470,14 +516,14 @@ impl Scheduler {
                 },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{
-                        if let Err(error) = self.observe(id,event,&mut execution.tokens) { break Err(error); }
+                        if let Err(error) = self.observe(id,event,&mut execution.tokens).await { break Err(error); }
                         let Some(deadline) = tokio::time::Instant::now().checked_add(stall) else { break Err("stall deadline exceeds the clock range".into()); };
                         timeout.as_mut().reset(deadline);
                     },
                     None=>receiving=false,
                 },
                 outcome=&mut future=>{
-                    while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens)?;}
+                    while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens).await?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
                 ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true,kind:FailureKind::Timeout})),
@@ -489,7 +535,7 @@ impl Scheduler {
             loop {
                 tokio::select! {
                     event = rx.recv(), if receiving => match event {
-                        Some(event) => if let Err(error) = self.observe(id, event, &mut execution.tokens) { persist_error.get_or_insert(error); },
+                        Some(event) => if let Err(error) = self.observe(id, event, &mut execution.tokens).await { persist_error.get_or_insert(error); },
                         None => receiving = false,
                     },
                     _ = &mut future => break,
@@ -501,7 +547,7 @@ impl Scheduler {
             .is_ok();
         rx.close();
         while let Ok(event) = rx.try_recv() {
-            if let Err(error) = self.observe(id, event, &mut execution.tokens) {
+            if let Err(error) = self.observe(id, event, &mut execution.tokens).await {
                 persist_error.get_or_insert(error);
             }
         }
@@ -925,19 +971,21 @@ impl Scheduler {
             Reservation::Reused { id, key, outcome } => {
                 self.remember_worktree(&outcome)?;
                 let report = AgentReport::from_outcome(&outcome, Some(id.clone()), Some(0), true);
-                self.record(RunEvent::AgentReused { id, key, outcome })?;
+                self.persist_event(RunEvent::AgentReused { id, key, outcome })
+                    .await?;
                 return Ok(report);
             }
             Reservation::Started { id, key } => (id, key),
         };
         spec.agent_id = Some(id.clone());
-        self.record(RunEvent::AgentStarted {
+        self.persist_event(RunEvent::AgentStarted {
             id: id.clone(),
             key,
             spec: Box::new(spec.clone()),
             attempt: 1,
             defaults: self.defaults.clone(),
-        })?;
+        })
+        .await?;
         let mut execution = AgentExecution {
             scope,
             deadline: spec
@@ -952,10 +1000,11 @@ impl Scheduler {
         self.remember_worktree(&final_outcome)?;
         let report =
             AgentReport::from_outcome(&final_outcome, Some(id.clone()), execution.tokens, false);
-        self.record(RunEvent::AgentFinished {
+        self.persist_event(RunEvent::AgentFinished {
             id,
             outcome: final_outcome,
-        })?;
+        })
+        .await?;
         Ok(report)
     }
 }
@@ -965,8 +1014,8 @@ impl EngineHost for Scheduler {
         self.cancel.clone()
     }
 
-    fn child_event(&self, event: RunEvent) -> Result<(), String> {
-        self.record(event)
+    fn child_event(&self, event: RunEvent) -> wf_core::PersistFuture<'_> {
+        Box::pin(self.persist_event(event))
     }
 
     fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
@@ -985,6 +1034,28 @@ impl EngineHost for Scheduler {
     fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
         Self::resolve_agent(self, request)
     }
+    fn resolve_agent_async(
+        &self,
+        request: AgentRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentSpec, String>> + Send + '_>> {
+        Box::pin(self.resolve_request(request))
+    }
+
+    fn load_workflow_async(
+        &self,
+        reference: crate::WorkflowRef,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::LoadedChild, String>> + Send + '_>> {
+        Box::pin(async move {
+            let source = self
+                .workflows
+                .clone()
+                .ok_or("workflow source unavailable")?;
+            tokio::task::spawn_blocking(move || source.load(&reference))
+                .await
+                .map_err(|e| e.to_string())?
+        })
+    }
+
     fn load_workflow(&self, reference: &crate::WorkflowRef) -> Result<crate::LoadedChild, String> {
         self.workflows
             .as_ref()
@@ -1021,7 +1092,10 @@ impl EngineHost for Scheduler {
         scope: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
         Box::pin(async move {
-            let spec = self.resolve_agent(request).map_err(HostError::Catchable)?;
+            let spec = self
+                .resolve_request(request)
+                .await
+                .map_err(HostError::Catchable)?;
             self.start_resolved_report(spec, scope).await
         })
     }

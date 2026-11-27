@@ -232,7 +232,7 @@ async fn fake_workflow_persists_and_resumes_with_all_cache_hits() {
             worktree: None,
         },
     };
-    let sink = Arc::new(RunSink::acquire(dir.clone()).unwrap());
+    let sink = Arc::new(RunSink::acquire(&dir).unwrap());
     let scheduler = Arc::new(
         Scheduler::new(
             Arc::new(FakeBackend::new(vec![plan("A"), plan("B")])),
@@ -257,7 +257,7 @@ async fn fake_workflow_persists_and_resumes_with_all_cache_hits() {
     let entries = read_journal(dir.journal_path()).unwrap();
     let policy = ReusePolicy::from_journal(&entries).unwrap();
     let backend = Arc::new(FakeBackend::new(vec![]));
-    let sink = Arc::new(RunSink::acquire(dir).unwrap());
+    let sink = Arc::new(RunSink::acquire(&dir).unwrap());
     let scheduler = Arc::new(
         Scheduler::new(backend.clone(), Limits::default(), Some(2))
             .unwrap()
@@ -298,7 +298,7 @@ async fn interrupted_usage_survives_multiple_resumes_without_double_counting() {
         journal.append(entry).unwrap();
     }
     drop(journal);
-    let sink = RunSink::acquire(dir.clone()).unwrap();
+    let sink = RunSink::acquire(&dir).unwrap();
     for id in ["agent-1", "agent-2"] {
         sink.emit(&RunEvent::AgentUpdate {
             id: id.into(),
@@ -313,7 +313,7 @@ async fn interrupted_usage_survives_multiple_resumes_without_double_counting() {
     // The finished agent's journal total (3) is authoritative; only unfinished
     // usage (7) must be recovered from events, on every subsequent resume.
     for _ in 0..2 {
-        let _sink = RunSink::acquire(dir.clone()).unwrap();
+        let _sink = RunSink::acquire(&dir).unwrap();
         let policy = ReusePolicy::from_journal_and_events(
             &read_journal(dir.journal_path()).unwrap(),
             &wf_store::read_events(&dir).unwrap(),

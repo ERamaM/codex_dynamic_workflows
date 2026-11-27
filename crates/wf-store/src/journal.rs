@@ -196,16 +196,9 @@ impl Journal {
             .write_all(&bytes)
             .map_err(|error| io_error(&self.path, error))?;
         self.known_len += bytes.len() as u64;
-        if matches!(
-            entry,
-            JournalEntry::AgentFinished { .. }
-                | JournalEntry::HostRead { .. }
-                | JournalEntry::RepoInvalidated { .. }
-        ) {
-            self.file
-                .sync_all()
-                .map_err(|error| io_error(&self.path, error))?;
-        }
+        self.file
+            .sync_all()
+            .map_err(|error| io_error(&self.path, error))?;
         Ok(())
     }
 

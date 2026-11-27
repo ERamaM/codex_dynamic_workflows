@@ -333,7 +333,7 @@ async fn captured_cli_returns_before_background_agent_finishes() {
 async fn second_runner_for_same_run_fails_clearly() {
     let root = tempfile::tempdir().unwrap();
     let dir = prepare_run(root.path(), SCRIPT, &config(root.path())).unwrap();
-    let _lease = wf_store::RunSink::acquire(dir.clone()).unwrap();
+    let _lease = wf_store::RunSink::acquire(&dir).unwrap();
     let error = execute(dir, Arc::new(FakeBackend::new(vec![])))
         .await
         .unwrap_err();
@@ -793,7 +793,7 @@ fn cli_apply_check_and_apply_patches_from_preserved_worktree() {
     std::fs::write(tree.path().join("added.txt"), "new file\n").unwrap();
     let tree = tree.finish().unwrap();
     {
-        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        let sink = wf_store::RunSink::acquire(&dir).unwrap();
         let spec = wf_core::AgentSpec::new("fixture");
         sink.emit(&RunEvent::AgentStarted {
             id: "agent-1".into(),
@@ -855,4 +855,43 @@ fn cli_apply_check_and_apply_patches_from_preserved_worktree() {
         std::fs::read_to_string(repo.join("other.txt")).unwrap(),
         "keep"
     );
+}
+
+#[tokio::test]
+async fn typescript_workflow_runs_and_replays_repo_diff_with_fake_agents() {
+    let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = fixture.path().join("state");
+    let repo = fixture.path().join("repo");
+    fixture_repository(&repo);
+    std::fs::write(repo.join("tracked.txt"), "first diff\n").unwrap();
+    let body = r"
+export const meta = {name: 'engine-v2', description: 'native fixture',
+    argsSchema: {type:'object', required:['prefix'], properties:{prefix:{type:'string'}}}} as const;
+const diff: string = (await repo.gitDiff('HEAD')).content;
+const reports = await parallel([1, 2, 3].map((i: number) => () => agent.try(args.prefix + i)), {concurrency: 2});
+return {diff, values: reports.map(report => report.value)};
+";
+    let mut cfg = RunConfig::new(repo.clone(), serde_json::json!({"prefix":"new-"}), None);
+    cfg.max_concurrent = Some(4);
+    let dir = prepare_run(&root, body, &cfg).unwrap();
+    let mut fixture_plan = plan("ok");
+    fixture_plan.delay = Duration::from_millis(100);
+    let first = Arc::new(FakeBackend::new(vec![fixture_plan; 3]));
+    let output = execute(dir.clone(), first.clone()).await.unwrap();
+    assert_eq!(output.status, RunStatus::Completed);
+    assert_eq!(
+        output.result["values"],
+        serde_json::json!(["ok", "ok", "ok"])
+    );
+    assert!(
+        output.result["diff"]
+            .as_str()
+            .unwrap()
+            .contains("+first diff")
+    );
+    assert_eq!(first.max_active(), 2);
+    std::fs::write(repo.join("tracked.txt"), "different diff\n").unwrap();
+    let replay = Arc::new(FakeBackend::new(vec![]));
+    assert_eq!(execute(dir, replay.clone()).await.unwrap(), output);
+    assert_eq!(replay.requests().unwrap().len(), 0);
 }

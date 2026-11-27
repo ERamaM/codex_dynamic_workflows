@@ -12,7 +12,7 @@ pub use backend::{
     AgentBackend, BackendRequest, CommandEvent, CommandRequest, HostRequest, SessionRequest,
     SessionResponse, SessionStatus,
 };
-pub use events::{EventSink, HostRead, RunEvent, RunStatus};
+pub use events::{EventSink, HostRead, PersistFuture, RunEvent, RunStatus};
 
 #[cfg(feature = "test-support")]
 pub mod fake;

@@ -5,6 +5,7 @@ use std::fs::{File, OpenOptions, TryLockError};
 #[derive(Debug)]
 pub struct RunLock {
     _file: File,
+    dir: RunDir,
 }
 
 impl RunLock {
@@ -28,7 +29,31 @@ impl RunLock {
         // Cleanup claims the run under this lease before releasing Windows' open
         // file handle for rename. Recheck after locking to close the acquisition race.
         refuse_cleanup(dir)?;
-        Ok(Self { _file: file })
+        Ok(Self {
+            _file: file,
+            dir: dir.clone(),
+        })
+    }
+
+    pub(crate) fn run_dir(&self) -> &RunDir {
+        &self.dir
+    }
+
+    /// # Errors
+    /// Reports an unreadable runner lock. This probe never creates a file.
+    pub fn is_held(dir: &RunDir) -> Result<bool, StoreError> {
+        let path = dir.path().join("runner.lock");
+        crate::refuse_links(&path)?;
+        let file = match OpenOptions::new().read(true).write(true).open(&path) {
+            Ok(file) => file,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
+            Err(error) => return Err(io_error(&path, error)),
+        };
+        match file.try_lock() {
+            Ok(()) => Ok(false),
+            Err(TryLockError::WouldBlock) => Ok(true),
+            Err(TryLockError::Error(error)) => Err(io_error(&path, error)),
+        }
     }
 }
 fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {

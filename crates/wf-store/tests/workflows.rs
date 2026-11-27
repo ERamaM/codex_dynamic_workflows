@@ -250,3 +250,64 @@ fn workflows_find_supports_ts_and_js_and_flags_same_name_collision() {
             .contains("ambiguous workflow typed")
     );
 }
+
+#[tokio::test]
+async fn run_sink_persists_high_frequency_events_without_losing_journal_durability() {
+    use std::time::Duration;
+    use wf_core::{AgentEvent, AgentOutcome, AgentSpec, EventSink, RunEvent};
+    let root = tempfile::tempdir().unwrap();
+    let run = RunDir::create(root.path(), "async-sink").unwrap();
+    let sink = wf_store::RunSink::acquire(&run).unwrap();
+    let spec = AgentSpec::new("test");
+    sink.emit_async(RunEvent::AgentStarted {
+        id: "agent-1".into(),
+        key: wf_core::agent_key(&spec, 0),
+        spec: Box::new(spec),
+        attempt: 1,
+        defaults: None,
+    })
+    .await
+    .unwrap();
+    assert_eq!(wf_store::read_journal(run.journal_path()).unwrap().len(), 1);
+    let lock = fs::OpenOptions::new()
+        .read(true)
+        .write(true)
+        .open(run.events_path())
+        .unwrap();
+    lock.lock().unwrap();
+    let unlock = std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(150));
+        lock.unlock().unwrap();
+    });
+    let observation = || RunEvent::AgentUpdate {
+        id: "agent-1".into(),
+        event: AgentEvent::Heartbeat,
+    };
+    let blocked =
+        tokio::time::timeout(Duration::from_millis(10), sink.emit_async(observation())).await;
+    unlock.join().unwrap();
+    assert!(blocked.is_err(), "event I/O blocked the runtime thread");
+    for _ in 0..512 {
+        sink.emit_async(observation()).await.unwrap();
+    }
+    sink.emit_async(RunEvent::AgentFinished {
+        id: "agent-1".into(),
+        outcome: AgentOutcome::Stopped,
+    })
+    .await
+    .unwrap();
+    let entries = wf_store::read_journal(run.journal_path()).unwrap();
+    assert_eq!(
+        entries
+            .iter()
+            .filter_map(wf_store::JournalEntry::seq)
+            .collect::<Vec<_>>(),
+        [1, 2]
+    );
+    let events = wf_store::read_events(&run).unwrap();
+    assert!(events.len() >= 514);
+    assert!(matches!(
+        events.last(),
+        Some(RunEvent::AgentFinished { .. })
+    ));
+}

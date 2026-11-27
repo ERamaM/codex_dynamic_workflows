@@ -44,6 +44,20 @@ pub trait EngineHost: Send + Sync {
     fn load_workflow(&self, _reference: &crate::WorkflowRef) -> Result<crate::LoadedChild, String> {
         Err("workflow source unavailable".into())
     }
+    fn resolve_agent_async(
+        &self,
+        request: AgentRequest,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentSpec, String>> + Send + '_>> {
+        Box::pin(async move { self.resolve_agent(request) })
+    }
+
+    fn load_workflow_async(
+        &self,
+        reference: crate::WorkflowRef,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::LoadedChild, String>> + Send + '_>> {
+        Box::pin(async move { self.load_workflow(&reference) })
+    }
+
     fn start_agent(
         &self,
         request: AgentRequest,
@@ -84,8 +98,8 @@ pub trait EngineHost: Send + Sync {
 
     /// # Errors
     /// Native hosts report unsuccessful persistence of the child lifecycle.
-    fn child_event(&self, _event: wf_core::RunEvent) -> Result<(), String> {
-        Ok(())
+    fn child_event(&self, _event: wf_core::RunEvent) -> wf_core::PersistFuture<'_> {
+        Box::pin(async { Ok(()) })
     }
     fn fatal(&self, _message: &str) {}
     fn phase(&self, title: &str);

@@ -8,7 +8,7 @@ use std::{
     fs,
     io::{Read, Write},
     path::{Component, Path, PathBuf},
-    sync::Mutex,
+    sync::{Arc, Mutex},
 };
 use wf_core::SourceIdentity;
 
@@ -30,8 +30,11 @@ pub struct StoredWorkflows {
     run: Option<PathBuf>,
     persist_snapshots: bool,
     expected: Vec<(WorkflowRef, SourceIdentity)>,
-    cache: Mutex<BTreeMap<String, LoadedChild>>,
+    cache: Mutex<BTreeMap<String, ChildSlot>>,
+    manifest: Mutex<()>,
 }
+type ChildSlot = Arc<Mutex<Option<LoadedChild>>>;
+
 impl StoredWorkflows {
     #[must_use]
     pub fn new(root: PathBuf, cwd: PathBuf) -> Self {
@@ -42,6 +45,7 @@ impl StoredWorkflows {
             persist_snapshots: true,
             expected: Vec::new(),
             cache: Mutex::new(BTreeMap::new()),
+            manifest: Mutex::new(()),
         }
     }
     #[must_use]
@@ -180,54 +184,85 @@ impl StoredWorkflows {
         let parsed = parse_script(&text).map_err(|e| e.to_string())?;
         let digest = digest(&text);
         self.verify(reference, &source, &digest)?;
-        if let Some(run) = &self.run
-            && self.persist_snapshots
-        {
-            let dir = run.join("workflows");
-            wf_store::refuse_links(&dir).map_err(|e| e.to_string())?;
-            fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
-            let path = dir.join(format!("{digest}.js"));
-            wf_store::refuse_links(&path).map_err(|e| e.to_string())?;
-            if path.exists() {
-                if read(&path)? != text {
-                    return Err("child snapshot content mismatch".into());
-                }
-            } else {
-                persist(&path, text.as_bytes(), false)?;
-            }
-            records.push(ChildRecord {
-                reference: Some(reference.clone()),
-                name: parsed.meta.name.clone(),
-                source: source.clone(),
-                digest: digest.clone(),
-            });
-            persist(
-                &dir.join("manifest.json"),
-                &serde_json::to_vec_pretty(&records).map_err(|e| e.to_string())?,
-                true,
-            )?;
-        }
-        Ok(LoadedChild {
+        let loaded = LoadedChild {
             parsed,
             digest,
             source,
-        })
+        };
+        if let Some(run) = &self.run
+            && self.persist_snapshots
+        {
+            self.record_snapshot(run, reference, &text, &loaded)?;
+        }
+        Ok(loaded)
     }
-}
-impl WorkflowSource for StoredWorkflows {
-    fn load(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
+
+    fn record_snapshot(
+        &self,
+        run: &Path,
+        reference: &WorkflowRef,
+        text: &str,
+        loaded: &LoadedChild,
+    ) -> Result<(), String> {
+        let _manifest = self
+            .manifest
+            .lock()
+            .map_err(|_| "child manifest lock poisoned")?;
+        let mut records = child_records(run)?;
+        let dir = run.join("workflows");
+        wf_store::refuse_links(&dir).map_err(|e| e.to_string())?;
+        fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        let path = dir.join(format!("{}.js", loaded.digest));
+        wf_store::refuse_links(&path).map_err(|e| e.to_string())?;
+        if path.exists() {
+            if read(&path)? != text {
+                return Err("child snapshot content mismatch".into());
+            }
+        } else {
+            persist(&path, text.as_bytes(), false)?;
+        }
+        records.push(ChildRecord {
+            reference: Some(reference.clone()),
+            name: loaded.parsed.meta.name.clone(),
+            source: loaded.source.clone(),
+            digest: loaded.digest.clone(),
+        });
+        persist(
+            &dir.join("manifest.json"),
+            &serde_json::to_vec_pretty(&records).map_err(|e| e.to_string())?,
+            true,
+        )
+    }
+
+    fn load_cached(
+        &self,
+        reference: &WorkflowRef,
+        load: impl FnOnce(&WorkflowRef) -> Result<LoadedChild, String>,
+    ) -> Result<LoadedChild, String> {
         let reference = self.normalized(reference)?;
         let key = serde_json::to_string(&reference).map_err(|e| e.to_string())?;
-        let mut cache = self
+        let slot = self
             .cache
             .lock()
-            .map_err(|_| "child source cache poisoned")?;
-        if let Some(loaded) = cache.get(&key) {
+            .map_err(|_| "child source cache poisoned")?
+            .entry(key)
+            .or_default()
+            .clone();
+        let mut slot = slot
+            .lock()
+            .map_err(|_| "child source cache slot poisoned")?;
+        if let Some(loaded) = &*slot {
             return Ok(loaded.clone());
         }
-        let loaded = self.load_inner(&reference)?;
-        cache.insert(key, loaded.clone());
+        let loaded = load(&reference)?;
+        *slot = Some(loaded.clone());
         Ok(loaded)
+    }
+}
+
+impl WorkflowSource for StoredWorkflows {
+    fn load(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
+        self.load_cached(reference, |reference| self.load_inner(reference))
     }
 }
 /// # Errors
@@ -280,4 +315,43 @@ fn persist(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         temp.persist_noclobber(path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod concurrent_cache_tests {
+    use super::*;
+    use std::{sync::mpsc, thread, time::Duration};
+
+    #[test]
+    fn child_sources_do_not_hold_global_cache_mutex_across_io() {
+        let resolver = StoredWorkflows::new(PathBuf::new(), PathBuf::new());
+        thread::scope(|scope| {
+            let (entered, in_load) = mpsc::channel();
+            let (release, waiting) = mpsc::channel();
+            let blocked = &resolver;
+            let first = scope.spawn(move || {
+                blocked.load_cached(&WorkflowRef::Name("first".into()), |_| {
+                    entered.send(()).unwrap();
+                    waiting.recv().unwrap();
+                    Err("blocked fixture released".into())
+                })
+            });
+            in_load.recv_timeout(Duration::from_secs(2)).unwrap();
+            let (done, available) = mpsc::channel();
+            let second = &resolver;
+            scope.spawn(move || {
+                let result = second.load_cached(&WorkflowRef::Name("second".into()), |_| {
+                    Err("other fixture loaded".into())
+                });
+                done.send(result.unwrap_err()).unwrap();
+            });
+            let result = available.recv_timeout(Duration::from_secs(2));
+            release.send(()).unwrap();
+            assert_eq!(result.unwrap(), "other fixture loaded");
+            assert_eq!(
+                first.join().unwrap().unwrap_err(),
+                "blocked fixture released"
+            );
+        });
+    }
 }

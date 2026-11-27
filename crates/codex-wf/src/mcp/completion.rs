@@ -112,8 +112,11 @@ fn in_progress(reason: &str) -> bool {
 fn classify(dir: &RunDir, status: &str) -> Result<(bool, &'static str), String> {
     match status {
         "completed" | "failed" | "stopped" | "interrupted" => Ok((true, "finished")),
-        "prepared" if runner::startup_pending(dir) => Ok((false, "starting")),
-        "prepared" => Ok((false, "not-started")),
+        "prepared" => {
+            let starting = runner::startup_pending(dir)
+                || wf_store::RunLock::is_held(dir).map_err(|e| e.to_string())?;
+            Ok((false, if starting { "starting" } else { "not-started" }))
+        }
         "paused" => Ok((false, "paused")),
         "running" => Ok((false, "running")),
         other => Err(format!("unrecognized workflow state: {other}")),

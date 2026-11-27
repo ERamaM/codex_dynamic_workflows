@@ -149,9 +149,9 @@ fn durable_sink_records_outcomes_and_owns_lease() {
     use wf_core::{AgentEvent, AgentOutcome, AgentSpec, EventSink, agent_key};
     let temp = tempdir().unwrap();
     let dir = RunDir::create(temp.path(), "run-1").unwrap();
-    let sink = crate::RunSink::acquire(dir.clone()).unwrap();
+    let sink = crate::RunSink::acquire(&dir).unwrap();
     assert!(matches!(
-        crate::RunSink::acquire(dir.clone()),
+        crate::RunSink::acquire(&dir),
         Err(StoreError::AlreadyRunning(_))
     ));
     let spec = AgentSpec::new("review");
@@ -199,7 +199,7 @@ fn reopening_sink_recovers_a_journal_outcome_after_event_append_failure_once() {
     use wf_core::{AgentOutcome, AgentSpec, EventSink, agent_key};
     let temp = tempdir().unwrap();
     let dir = RunDir::create(temp.path(), "write-ahead").unwrap();
-    let sink = crate::RunSink::acquire(dir.clone()).unwrap();
+    let sink = crate::RunSink::acquire(&dir).unwrap();
     let spec = AgentSpec::new("review");
     sink.emit(&RunEvent::AgentStarted {
         id: "agent-1".into(),
@@ -229,7 +229,7 @@ fn reopening_sink_recovers_a_journal_outcome_after_event_append_failure_once() {
     fs::remove_dir(dir.events_path()).unwrap();
     fs::rename(saved, dir.events_path()).unwrap();
     for _ in 0..2 {
-        let _sink = crate::RunSink::acquire(dir.clone()).unwrap();
+        let _sink = crate::RunSink::acquire(&dir).unwrap();
         let events = read_events(&dir).unwrap();
         assert_eq!(events.iter().filter(|event| **event == finish).count(), 1);
         assert_eq!(events.len(), 2);

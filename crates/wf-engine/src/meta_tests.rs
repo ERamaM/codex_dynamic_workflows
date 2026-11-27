@@ -104,3 +104,16 @@ fn args_schema_rejects_external_schemas_and_non_schema_values() {
     }
     assert!(parse_script(&format!("{head}{{type:'object'}}}};")).is_ok());
 }
+
+#[test]
+fn parse_script_reuses_syntax_runtime_without_leaking_state_between_scripts() {
+    let count = crate::meta::syntax_runtime_allocations();
+    for _ in 0..3 {
+        assert!(
+            parse_script("export const meta={name:'a',description:'b'}; const x = 1; return x;")
+                .is_ok()
+        );
+        assert!(parse_script("export const meta={name:'a',description:'b'}; const x = ;").is_err());
+    }
+    assert!(crate::meta::syntax_runtime_allocations() - count <= 1);
+}
