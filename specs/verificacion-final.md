@@ -1,5 +1,35 @@
 # Verificación final
 
+## Estado activo de v2
+
+Las secciones M9–M13 registran la verificación del código v2. A partir de
+«Endurecimiento tras la revisión de seguridad» se conserva el historial de
+v0.1.0. El prototipo de M0 queda fuera del workspace activo.
+
+## M10 — MCP v2 y configuración
+
+- La configuración jerárquica, el arranque unificado, el progreso MCP, el
+  catálogo condicional y las skills se integraron en `99328f0`, `0ea440b`,
+  `f8ad90d`, `76cfd7b` y `16297f6`. Las pruebas RED→GREEN se detallan en el
+  [plan de M10](M10-mcp-config-y-dx.md).
+- Windows y WSL pasaron `cargo xtask ci` sobre `f54774d`. La primera CI en WSL
+  detectó una feature de Tokio no declarada en el binario tras excluir M0.
+  La corrección fija `rt-multi-thread` explícitamente. Se registraron logs
+  locales en `.test-homes/m10-f54774d-windows-ci.log` y
+  `.test-homes/m10-f54774d-wsl-ci.log`.
+- El fixture nativo ejecutó QuickJS sin agentes a través de `workflow_run`.
+  Los tests de protocolo verificaron resultado inline, progreso, control,
+  aislamiento entre hilos y reconexión. Se vieron ocho herramientas en modo
+  directo y quince con una sesión viva. No se ejecutó un cliente Codex real
+  ni pruebas de cuota, por encargo del usuario.
+- Las cuatro skills pasaron `quick_validate.py` en WSL con PyYAML ya instalado.
+  Windows carecía de ese módulo. La retención desactivada se expresa con
+  `auto_clean_days = 0` en TOML. Los valores específicos de backend y presupuesto
+  se persisten para su aplicación en M12.
+- Se ejecutó `cargo clean --target-dir` únicamente sobre `$env:CODEX_WF_REPO\target`
+  tras las CI. Cargo informó de 18,2 GiB de archivos regenerables retirados.
+  Los logs y el paquete previo se mantuvieron.
+
 ## M9 — Verificación
 
 - Windows pasó `cargo xtask check` y `cargo test --workspace --locked` con `CARGO_NET_OFFLINE=true` para las tareas 1 y 2 en `a629ded` y `255e1b6`. Las pruebas de cuota permanecieron ignoradas. El plan del hito registra el criterio de reloj del watchdog, la compatibilidad con snapshots de roles legados y la decisión sobre reuso de lecturas.

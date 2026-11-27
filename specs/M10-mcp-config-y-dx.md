@@ -1,6 +1,6 @@
 # M10: MCP v2, configuración y DX
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M9 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
+**Estado:** completado en CI · pendiente prueba desde un cliente Codex real · **Rama:** `main` · **Requiere:** M9 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
 
 **Objetivo:** eliminar la fricción heredada del flujo de aprobación en dos pasos, reducir la superficie de herramientas MCP al mínimo útil en cada contexto, incorporar notificaciones MCP de progreso en tiempo real, implementar `~/.codex-wf/config.toml` y simplificar las skills y el workspace.
 
@@ -219,7 +219,13 @@ El prototipo M0 conserva sus fuentes como workspace independiente. Se retiraron 
 ## Aceptación de M10
 
 - [ ] Un workflow se lanza y devuelve resultado desde Codex con `workflow_run` (+ `workflow_wait` con `notifications/progress` si tarda) sin paso intermedio de preview literal.
-- [ ] En Codex directo, `tools/list` muestra ≤ 8 herramientas limpias sin tools inoperantes de `wf-watch`.
-- [ ] `~/.codex-wf/config.toml` y `.codex-wf/config.toml` configuran concurrencia, defaults y panel con precedencia y techos verificados.
-- [ ] Reiniciar el servidor MCP no deja huérfanos los runs del mismo `threadId`.
-- [ ] `cargo xtask ci` pasa en Windows y WSL.
+- [x] En Codex directo, `tools/list` muestra ≤ 8 herramientas limpias sin tools inoperantes de `wf-watch`.
+- [x] `~/.codex-wf/config.toml` y `.codex-wf/config.toml` configuran concurrencia, defaults y panel con precedencia y techos verificados.
+- [x] Reiniciar el servidor MCP no deja huérfanos los runs del mismo `threadId`.
+- [x] `cargo xtask ci` pasa en Windows y WSL.
+
+Verificación sobre `f54774d`: Windows y WSL pasaron `cargo xtask ci`. El proceso
+MCP nativo sin agentes devolvió el resultado en la misma llamada y el cliente
+en memoria comprobó las notificaciones de progreso. El uso desde un cliente
+Codex real queda pendiente por la exclusión de E2E del encargo. Las pruebas de
+protocolo, de CLI y de configuración no necesitaron login ni cuota.
