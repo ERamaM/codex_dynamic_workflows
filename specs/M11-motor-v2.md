@@ -1,6 +1,6 @@
 # M11: Motor de scripts v2 (`wf-engine`, `wf-core`, `wf-store`)
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M9, M10 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
+**Estado:** verificado en Windows y WSL · **Rama:** `main` · **Requiere:** M9, M10 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §3
 
 **Objetivo:** multiplicar la expresividad, determinismo y rendimiento del motor de workflows con primitivas deterministas de repositorio (`repo.*`), errores estructurados, control de concurrencia fino, TypeScript + `meta.argsSchema`, backoff adaptativo para 429s, reanudación flexible, worktrees nombrados y `RunSink` no bloqueante.
 
@@ -230,7 +230,7 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 
 ## Aceptación de M11
 
-- [ ] Un script TypeScript con `meta.argsSchema`, `repo.gitDiff()`, `agent.try()` y `parallel(..., { concurrency: 2 })` se ejecuta, reanuda deterministamente y pasa con backend falso.
-- [ ] `429` activa backoff + AIMD y cuota agotada auto-pausa la ejecución.
-- [ ] `workflow()` soporta hasta 4 niveles y detecta ciclos; `worktree` crea rama nombrada y `codex-wf apply --check` valida el parche.
-- [ ] `cargo xtask ci` pasa en Windows y WSL sin llamadas reales a modelos.
+- [x] Un script TypeScript con `meta.argsSchema`, `repo.gitDiff()`, `agent.try()` y `parallel(..., { concurrency: 2 })` se ejecuta, reanuda deterministamente y pasa con backend falso.
+- [x] `429` activa backoff + AIMD y cuota agotada auto-pausa la ejecución.
+- [x] `workflow()` soporta hasta 4 niveles y detecta ciclos; `worktree` crea rama nombrada y `codex-wf apply --check` valida el parche.
+- [x] `cargo xtask ci` pasa en Windows y WSL sin llamadas reales a modelos.

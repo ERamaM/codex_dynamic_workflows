@@ -6,6 +6,31 @@ Las secciones M9–M13 registran la verificación del código v2. A partir de
 «Endurecimiento tras la revisión de seguridad» se conserva el historial de
 v0.1.0. El prototipo de M0 queda fuera del workspace activo.
 
+## M11 — Motor de scripts v2
+
+- Las seis tareas se integraron en `78426cb`, `7108f65`, `f4c82c8`, `832a28e`,
+  `4449147` y `854335a`. Cada tarea pasó `cargo xtask check` y las pruebas
+  del workspace en Windows. Los casos RED y GREEN se recogen en el
+  [plan de M11](M11-motor-v2.md).
+- Windows y Ubuntu/WSL pasaron `cargo xtask ci` sobre `854335a`. Ambos gates
+  ejecutaron formato, Clippy, pruebas, documentación y las cuatro políticas
+  de `cargo-deny`. Logs de cada copia en
+  `.test-homes/m11-854335a-windows-ci.log` y
+  `.test-homes/m11-854335a-wsl-ci.log`. `CODEX_WF_E2E` quedó sin definir.
+- La prueba integrada ejecutó TypeScript con `argsSchema`, un diff de Git y
+  `agent.try` en paralelo con límite dos. Tras editar el repo, la reanudación
+  reutilizó los resultados y el diff del journal sin lanzar agentes nuevos.
+  Las regresiones cubrieron AIMD, pausa por cuota, ciclos, ramas nombradas
+  y `apply --check` en repositorios temporales.
+- Se usó libgit2 para consultar Git sin ejecutar filtros externos. La
+  reanudación selectiva invalida el sufijo del journal desde la primera
+  selección. En `race`, las ramas conservan la cancelación tras un `await`
+  usando `agent` o `workflow` del argumento de rama.
+- La prueba de fallo al sustituir `events.jsonl` verificó la recuperación
+  del resultado durable. Se mantuvo el lease durante el arranque asíncrono
+  para conservar la espera MCP. Se retiraron 18,1 GiB regenerables de
+  `$env:CODEX_WF_REPO\target` después del gate de Windows.
+
 ## M10 — MCP v2 y configuración
 
 - La configuración jerárquica, el arranque unificado, el progreso MCP, el
