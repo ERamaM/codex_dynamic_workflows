@@ -657,3 +657,202 @@ async fn prepared_execution_uses_saved_defaults_after_settings_change() {
     assert_eq!(request.model.as_deref(), Some("recorded-model"));
     assert_eq!(request.effort.as_deref(), Some("medium"));
 }
+
+#[test]
+fn apply_command_exposes_the_check_only_mode() {
+    let version = std::process::Command::new(env!("CARGO_BIN_EXE_codex-wf"))
+        .args(["apply", "--help"])
+        .output()
+        .unwrap();
+    assert!(
+        version.status.success(),
+        "{}",
+        String::from_utf8_lossy(&version.stderr)
+    );
+    let help = String::from_utf8(version.stdout).unwrap();
+    assert!(help.contains("--check"), "{help}");
+}
+
+fn fixture_repository(path: &std::path::Path) {
+    let git = git2::Repository::init(path).unwrap();
+    git.config()
+        .unwrap()
+        .set_bool("core.autocrlf", false)
+        .unwrap();
+    std::fs::write(path.join("tracked.txt"), "original\n").unwrap();
+    let mut index = git.index().unwrap();
+    index.add_path(std::path::Path::new("tracked.txt")).unwrap();
+    index.write().unwrap();
+    let tree = git.find_tree(index.write_tree().unwrap()).unwrap();
+    let sig = git2::Signature::now("Fixture", "fixture@example.invalid").unwrap();
+    git.commit(Some("HEAD"), &sig, &sig, "fixture", &tree, &[])
+        .unwrap();
+}
+
+fn plan(text: &str) -> FakePlan {
+    FakePlan {
+        delay: Duration::ZERO,
+        events: vec![],
+        outcome: AgentOutcome::Completed {
+            text: text.into(),
+            value: None,
+            worktree: None,
+        },
+    }
+}
+
+#[tokio::test]
+async fn resume_with_rerun_and_from_phase_recomputes_only_selected_scope() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'selective',description:'fixture'}; const a=await agent('first',{phase:'a'}); const b=await agent('second',{phase:'b'}); const c=await agent('third',{phase:'c'}); return [a,b,c];";
+    let dir = prepare_run(root.path(), source, &config(root.path())).unwrap();
+    let initial = Arc::new(FakeBackend::new(vec![plan("a"), plan("b"), plan("c")]));
+    assert_eq!(
+        execute(dir.clone(), initial).await.unwrap().result,
+        serde_json::json!(["a", "b", "c"])
+    );
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    let request = |agent: &str, phase: Option<&str>| codex_wf::mcp::RunWorkflowRequest {
+        resume_from: Some(id.clone()),
+        force: true,
+        rerun_agents: vec![agent.into()],
+        from_phase: phase.map(str::to_owned),
+        ..Default::default()
+    };
+    let prepared = codex_wf::mcp::inspect_workflow(root.path(), request("agent-3", None)).unwrap();
+    assert!(prepared.preview.contains("at most 2 cached agents"));
+    prepared.launch(|_| Ok(1)).unwrap();
+    let second = Arc::new(FakeBackend::new(vec![plan("C")]));
+    assert_eq!(
+        execute(dir.clone(), second.clone()).await.unwrap().result,
+        serde_json::json!(["a", "b", "C"])
+    );
+    assert_eq!(second.requests().unwrap().len(), 1);
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    let last = entries
+        .iter()
+        .rev()
+        .find_map(|entry| match entry {
+            wf_store::JournalEntry::AgentStarted { agent_id, .. } => Some(agent_id.as_str()),
+            _ => None,
+        })
+        .unwrap();
+    let prepared = codex_wf::mcp::inspect_workflow(root.path(), request(last, Some("b"))).unwrap();
+    assert!(prepared.preview.contains("at most 1 cached agents"));
+    prepared.launch(|_| Ok(1)).unwrap();
+    let third = Arc::new(FakeBackend::new(vec![plan("B"), plan("D")]));
+    assert_eq!(
+        execute(dir, third.clone()).await.unwrap().result,
+        serde_json::json!(["a", "B", "D"])
+    );
+    assert_eq!(third.requests().unwrap().len(), 2);
+}
+
+#[tokio::test]
+async fn read_only_cache_keys_change_when_the_opted_in_git_tree_changes() {
+    let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = fixture.path().join("state");
+    let repo = fixture.path().join("repo");
+    fixture_repository(&repo);
+    let script = "export const meta={name:'git-cache',description:'fixture',cacheByRepoState:true}; return await agent('read');";
+    let config = config(&repo);
+    let dir = prepare_run(&root, script, &config).unwrap();
+    let run = |text| Arc::new(FakeBackend::new(vec![plan(text)]));
+    assert_eq!(
+        execute(dir.clone(), run("before")).await.unwrap().result,
+        "before"
+    );
+    let cached = run("unused");
+    assert_eq!(
+        execute(dir.clone(), cached.clone()).await.unwrap().result,
+        "before"
+    );
+    assert_eq!(cached.requests().unwrap().len(), 0);
+    std::fs::write(repo.join("tracked.txt"), "new contents\n").unwrap();
+    let new = run("after");
+    assert_eq!(execute(dir, new.clone()).await.unwrap().result, "after");
+    assert_eq!(new.requests().unwrap().len(), 1);
+}
+
+#[test]
+fn cli_apply_check_and_apply_patches_from_preserved_worktree() {
+    use wf_core::{EventSink, RunEvent};
+    let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+    let root = fixture.path().join("state");
+    let repo = fixture.path().join("repo");
+    fixture_repository(&repo);
+    let dir = prepare_run(&root, SCRIPT, &config(&repo)).unwrap();
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    let tree = wf_codex::Worktree::create_named(
+        &repo,
+        &dir.path().join("worktrees/tree"),
+        &format!("codex-wf/{id}/agent-1"),
+    )
+    .unwrap();
+    std::fs::write(tree.path().join("tracked.txt"), "changed\n").unwrap();
+    std::fs::write(tree.path().join("added.txt"), "new file\n").unwrap();
+    let tree = tree.finish().unwrap();
+    {
+        let sink = wf_store::RunSink::acquire(dir.clone()).unwrap();
+        let spec = wf_core::AgentSpec::new("fixture");
+        sink.emit(&RunEvent::AgentStarted {
+            id: "agent-1".into(),
+            key: wf_core::agent_key(&spec, 0),
+            spec: Box::new(spec),
+            attempt: 1,
+            defaults: None,
+        })
+        .unwrap();
+        sink.emit(&RunEvent::AgentFinished {
+            id: "agent-1".into(),
+            outcome: AgentOutcome::Completed {
+                text: "fixture".into(),
+                value: None,
+                worktree: Some(tree),
+            },
+        })
+        .unwrap();
+    }
+    let apply = |flags: &[&str]| {
+        std::process::Command::new(env!("CARGO_BIN_EXE_codex-wf"))
+            .args(["apply", &id, "agent-1"])
+            .args(flags)
+            .env("CODEX_WF_HOME", &root)
+            .env("CODEX_HOME", root.join("codex-home"))
+            .output()
+            .unwrap()
+    };
+    let checked = apply(&["--check"]);
+    assert!(
+        checked.status.success(),
+        "{}",
+        String::from_utf8_lossy(&checked.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "original\n"
+    );
+    assert!(!repo.join("added.txt").exists());
+    std::fs::write(repo.join("other.txt"), "keep").unwrap();
+    let dirty = apply(&[]);
+    assert!(!dirty.status.success());
+    assert!(String::from_utf8_lossy(&dirty.stderr).contains("destination Git worktree is dirty"));
+    let applied = apply(&["--force"]);
+    assert!(
+        applied.status.success(),
+        "{}",
+        String::from_utf8_lossy(&applied.stderr)
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("tracked.txt")).unwrap(),
+        "changed\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("added.txt")).unwrap(),
+        "new file\n"
+    );
+    assert_eq!(
+        std::fs::read_to_string(repo.join("other.txt")).unwrap(),
+        "keep"
+    );
+}

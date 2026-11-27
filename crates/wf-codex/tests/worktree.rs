@@ -171,3 +171,21 @@ fn changed_worktree_is_kept_and_reuse_detects_content_and_head_changes() {
     let committed = second.finish().unwrap();
     assert!(committed.changed && committed.path.exists());
 }
+
+#[test]
+fn worktree_creates_named_branch_and_removes_branch_when_unchanged() {
+    let fixture = repo();
+    let root = fixture.path();
+    let tree = Worktree::create(root, &root.join("tree")).unwrap();
+    let result = tree.finish().unwrap();
+    assert!(result.branch.starts_with("codex-wf/"), "{}", result.branch);
+    assert!(!result.changed);
+    assert!(!result.path.exists());
+    let reference = format!("refs/heads/{}", result.branch);
+    let output = Command::new("git")
+        .current_dir(root)
+        .args(["show-ref", "--verify", "--quiet", &reference])
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(1));
+}

@@ -105,6 +105,8 @@ impl AgentSpec {
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct WorktreeInfo {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base_commit: Option<String>,
     pub path: PathBuf,
     pub branch: String,
     pub changed: bool,

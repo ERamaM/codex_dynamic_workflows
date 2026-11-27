@@ -33,6 +33,8 @@ pub struct WorkflowMeta {
     pub when_to_use: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub args_schema: Option<Value>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub cache_by_repo_state: bool,
 }
 
 impl WorkflowMeta {

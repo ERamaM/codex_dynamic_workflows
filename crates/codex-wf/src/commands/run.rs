@@ -153,6 +153,9 @@ pub(crate) fn preview_data(
         };
         writeln!(text, "Args schema: {}{suffix}", &summary[..end]).map_err(|e| e.to_string())?;
     }
+    if meta.cache_by_repo_state || cfg.invalidate_on_git_change {
+        text.push_str("Read-only agent cache keys include the current Git state.\n");
+    }
     let origin = cfg
         .source_origin
         .as_deref()

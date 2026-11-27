@@ -86,3 +86,53 @@ async fn repo_invalidate_flag_re_reads_live_tree_and_propagates_changes() {
     assert_eq!(changed[0]["content"], "now");
     assert_eq!(run(&dir, "again", false).await, (changed, 0));
 }
+
+#[tokio::test]
+async fn worktree_diff_accepts_only_a_worktree_returned_by_the_run() {
+    struct WorktreeFixture;
+    impl RepoProvider for WorktreeFixture {
+        fn read(&self, _: RepoRequest) -> RepoFuture<'_> {
+            Box::pin(async { Err("repo should not be called".into()) })
+        }
+
+        fn worktree_diff(&self, worktree: wf_core::WorktreeInfo, max: usize) -> RepoFuture<'_> {
+            Box::pin(async move { Ok(json!({"path": worktree.path, "bytes": max})) })
+        }
+    }
+    let tree = wf_core::WorktreeInfo {
+        base_commit: Some("base".into()),
+        path: "verified".into(),
+        branch: "codex-wf/test/agent-1".into(),
+        changed: true,
+        snapshot: None,
+    };
+    let backend = Arc::new(FakeBackend::new(vec![wf_core::fake::FakePlan {
+        delay: std::time::Duration::ZERO,
+        events: vec![],
+        outcome: wf_core::AgentOutcome::Completed {
+            text: "done".into(),
+            value: None,
+            worktree: Some(tree),
+        },
+    }]));
+    let limits = Limits::default();
+    let scheduler = Scheduler::new(backend, limits.clone(), None)
+        .unwrap()
+        .with_repo_provider(Arc::new(WorktreeFixture));
+    let source = "export const meta={name:'tree',description:'test',sandbox:'workspace-write'}; let bad; try {await worktree.diff({path:'outside'})} catch(err) {bad=String(err)} const response=await agent.try('test',{isolation:'worktree'}); return {bad, diff:await worktree.diff(response.worktree,{maxBytes:40})};";
+    let input = RunInput {
+        script: parse_script(source).unwrap(),
+        args: Value::Null,
+        budget_total: None,
+        limits,
+    };
+    let output = run_workflow(input, Arc::new(scheduler)).await;
+    assert_eq!(output.status, RunStatus::Completed);
+    assert!(
+        output.result["bad"]
+            .as_str()
+            .unwrap()
+            .contains("not registered")
+    );
+    assert_eq!(output.result["diff"], json!({"path":"verified","bytes":40}));
+}

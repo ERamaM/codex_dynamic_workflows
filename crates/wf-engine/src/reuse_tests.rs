@@ -19,6 +19,7 @@ fn history(specs: &[(AgentSpec, bool)], order: &[usize]) -> Vec<JournalEntry> {
             key: agent_key(spec, 0),
             sandbox: spec.sandbox,
             isolated: spec.isolation.is_some(),
+            phase: spec.phase.clone(),
         });
     }
     for (rank, &i) in order.iter().enumerate() {
@@ -135,6 +136,7 @@ fn missing_worktree_is_not_reused() {
     } = &mut entries[1]
     {
         *worktree = Some(WorktreeInfo {
+            base_commit: None,
             path: PathBuf::from("missing-tree"),
             snapshot: None,
             branch: "branch".into(),
@@ -166,6 +168,7 @@ fn worktree_reuse_requires_the_injected_state_verifier() {
     } = &mut entries[1]
     {
         *worktree = Some(WorktreeInfo {
+            base_commit: None,
             path: PathBuf::from("verified-tree"),
             snapshot: None,
             branch: "branch".into(),
@@ -194,6 +197,7 @@ fn interrupted_shared_write_invalidates_old_write_cache_even_if_removed_from_scr
         key: agent_key(&partial, 0),
         sandbox: partial.sandbox,
         isolated: false,
+        phase: None,
     });
     let mut policy = ReusePolicy::from_journal(&entries).unwrap();
     assert!(matches!(
@@ -287,6 +291,7 @@ async fn interrupted_usage_survives_multiple_resumes_without_double_counting() {
         key: agent_key(&spec, 0),
         sandbox: spec.sandbox,
         isolated: false,
+        phase: None,
     });
     let mut journal = wf_store::Journal::open(dir.journal_path()).unwrap();
     for entry in &entries {
@@ -336,7 +341,45 @@ proptest::proptest! {
             let (write,success,changed,_)=rows[i];let mut spec=specs[i].0.clone();if write&&changed{spec.prompt.push_str(" changed");}
             let reused=matches!(policy.decide(&agent_key(&spec,0),&spec),ReuseDecision::Reuse(_));
             if write{if writing_started||!success||changed{proptest::prop_assert!(!reused);writing_started=true;}else{proptest::prop_assert!(reused);}}
-            else{proptest::prop_assert_eq!(reused,success);}
+            else{proptest::prop_assert_eq!(reused,success && !writing_started);}
         }
     }
+}
+
+#[test]
+fn shared_write_invalidates_subsequent_read_only_agents_on_resume() {
+    let before = AgentSpec::new("before write");
+    let after = AgentSpec::new("after write");
+    let mut interrupted = AgentSpec::new("interrupted writer");
+    interrupted.sandbox = SandboxMode::WorkspaceWrite;
+    let mut entries = history(&[(before.clone(), true)], &[0]);
+    for (seq, id, spec) in [(3, "agent-2", &interrupted), (4, "agent-3", &after)] {
+        entries.push(JournalEntry::AgentStarted {
+            seq,
+            agent_id: id.into(),
+            key: agent_key(spec, 0),
+            sandbox: spec.sandbox,
+            isolated: false,
+            phase: None,
+        });
+    }
+    entries.push(JournalEntry::AgentFinished {
+        seq: 5,
+        agent_id: "agent-3".into(),
+        outcome: AgentOutcome::Completed {
+            text: "after".into(),
+            value: None,
+            worktree: None,
+        },
+        tokens: 0,
+    });
+    let mut policy = ReusePolicy::from_journal(&entries).unwrap();
+    assert!(matches!(
+        policy.decide(&agent_key(&before, 0), &before),
+        ReuseDecision::Reuse(_)
+    ));
+    assert_eq!(
+        policy.decide(&agent_key(&after, 0), &after),
+        ReuseDecision::Run
+    );
 }

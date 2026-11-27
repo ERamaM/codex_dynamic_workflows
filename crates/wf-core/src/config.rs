@@ -17,6 +17,7 @@ pub struct WorkflowConfig {
 #[serde(default, deny_unknown_fields)]
 pub struct LimitConfig {
     pub max_concurrent: usize,
+    pub max_child_depth: usize,
     pub large_warning: usize,
     pub default_stall_ms: u64,
     pub default_timeout_ms: u64,
@@ -27,6 +28,7 @@ impl Default for LimitConfig {
         let limits = Limits::default();
         Self {
             max_concurrent: limits.max_concurrent,
+            max_child_depth: limits.max_child_depth,
             large_warning: limits.large_warning,
             default_stall_ms: limits.default_agent_stall_ms,
             default_timeout_ms: 0,
@@ -145,6 +147,7 @@ impl WorkflowConfig {
     pub fn engine_limits(&self) -> Limits {
         Limits {
             max_concurrent: self.limits.max_concurrent,
+            max_child_depth: self.limits.max_child_depth,
             large_warning: self.limits.large_warning,
             default_agent_stall_ms: self.limits.default_stall_ms,
             ..Limits::default()
@@ -155,6 +158,9 @@ impl WorkflowConfig {
     pub fn validate(&self) -> Result<(), String> {
         if !(1..=16).contains(&self.limits.max_concurrent) {
             return Err("limits.max_concurrent must be between 1 and 16".into());
+        }
+        if self.limits.max_child_depth > 4 {
+            return Err("limits.max_child_depth must be at most 4".into());
         }
         if !(1..=1000).contains(&self.limits.large_warning) {
             return Err("limits.large_warning must be between 1 and 1000".into());

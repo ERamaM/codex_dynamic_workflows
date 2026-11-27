@@ -213,6 +213,7 @@ fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path(
                 text: "done".into(),
                 value: None,
                 worktree: Some(WorktreeInfo {
+                    base_commit: None,
                     path: tree.clone(),
                     branch: "test".into(),
                     changed: true,
@@ -301,4 +302,15 @@ fn saved_typescript_workflow_keeps_its_extension() {
         .unwrap();
     assert_eq!(dest.extension().unwrap(), "ts");
     assert_eq!(std::fs::read_to_string(dest).unwrap(), source);
+}
+
+#[test]
+fn workflow_run_decodes_selective_resume_arguments() {
+    let request = serde_json::from_value::<codex_wf::mcp::RunWorkflowRequest>(serde_json::json!({
+        "resume_from": "run-fixture",
+        "rerun_agents": ["agent-2"],
+        "from_phase": "docs",
+        "invalidate_on_git_change": true
+    }));
+    assert!(request.is_ok(), "{request:?}");
 }

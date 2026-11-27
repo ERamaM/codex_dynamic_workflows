@@ -1,4 +1,4 @@
-const {agent, workflow, parallel, pipeline, race, repo, phase, log, args, budget, __wfEncode} = (() => {
+const {agent, workflow, parallel, pipeline, race, repo, worktree, phase, log, args, budget, __wfEncode} = (() => {
 const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
 const __phase = globalThis.__wfPhase;
@@ -54,12 +54,13 @@ const __json = (value, context) => __stringify(value === undefined ? null : valu
   return v;
 });
 const __wfEncode = value => __json(value, 'workflow result');
-const workflow = async (reference, args) => {
+const __runWorkflow = async (reference, args, scope) => {
   if (typeof reference !== 'string' && (reference === null || typeof reference !== 'object' || __isArray(reference))) {
     throw new __TypeError('workflow requires a name or {scriptPath}');
   }
-  return __parse(await __child(__json(reference, 'workflow reference'), __json(args, 'workflow args')));
+  return __parse(await __child(__json(reference, 'workflow reference'), __json(args, 'workflow args'), scope));
 };
+const workflow = (reference, args) => __runWorkflow(reference, args, __scope);
 const __repoCall = async (op, opts, positional = {}) => {
   if (opts === null || typeof opts !== 'object' || __isArray(opts)) {
     throw new __TypeError('repository options must be an object');
@@ -73,6 +74,14 @@ const repo = __freeze({
   gitStatus: () => __repoCall('gitStatus', {}),
   gitDiff: (target = null, opts = {}) => __repoCall('gitDiff', opts, {target}),
   gitLog: (opts = {}) => __repoCall('gitLog', opts),
+});
+const worktree = __freeze({
+  diff: (tree, opts = {}) => {
+    if (tree === null || typeof tree !== 'object' || typeof tree.path !== 'string') {
+      throw new __TypeError('worktree.diff requires a returned worktree object');
+    }
+    return __repoCall('worktreeDiff', opts, {path: tree.path});
+  },
 });
 const budget = Object.freeze({
   total: __total,
@@ -167,7 +176,8 @@ const race = async thunks => {
       __scope = group;
       try {
         const thunk = thunks[index];
-        branches[index] = (async () => await thunk(__freeze({agent: scopedAgent})))();
+        const scopedWorkflow = (reference, args) => __runWorkflow(reference, args, group);
+        branches[index] = (async () => await thunk(__freeze({agent: scopedAgent, workflow: scopedWorkflow})))();
       } finally {
         __scope = parent;
       }
@@ -199,5 +209,5 @@ const __SafeDate = new Proxy(__OriginalDate, {
 });
 __define(__OriginalDate.prototype, 'constructor', { value: __SafeDate, writable: false, configurable: false });
 __define(globalThis, 'Date', { value: __SafeDate, writable: false, configurable: false });
-return {agent, workflow, parallel, pipeline, race, repo, phase, log, args, budget, __wfEncode};
+return {agent, workflow, parallel, pipeline, race, repo, worktree, phase, log, args, budget, __wfEncode};
 })();

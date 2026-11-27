@@ -83,6 +83,7 @@ impl RunSink {
                     key: key.clone(),
                     sandbox: spec.sandbox,
                     isolated: spec.isolation.is_some(),
+                    phase: spec.phase.clone(),
                 })?;
                 state.seq = next;
                 state.tokens.insert(id.clone(), 0);

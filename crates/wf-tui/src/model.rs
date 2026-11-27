@@ -288,6 +288,7 @@ impl RunModel {
                 );
             }
             RunEvent::Paused { paused } => self.paused = *paused,
+            RunEvent::ChildStarted { .. } | RunEvent::ChildFinished { .. } => {}
             RunEvent::Log { message } => {
                 remember(&mut self.logs, &mut self.logs_dropped, message.clone());
             }

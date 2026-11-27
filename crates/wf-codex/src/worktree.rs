@@ -277,11 +277,40 @@ impl LinkedMetadata {
     }
 }
 
+fn checked_out_branch(repo: &Path, branch: &str) -> Result<Option<PathBuf>, String> {
+    let listing = git(repo, None, &["worktree", "list", "--porcelain", "-z"])?;
+    let reference = format!("branch refs/heads/{branch}");
+    let mut path = None;
+    for field in listing.split(|byte| *byte == 0) {
+        if let Some(name) = field.strip_prefix(b"worktree ") {
+            path = Some(name);
+        } else if field.is_empty() {
+            path = None;
+        } else if field == reference.as_bytes() {
+            let path = path.ok_or("worktree listing has no path for the branch")?;
+            let path = std::str::from_utf8(path).map_err(|e| e.to_string())?;
+            return Ok(Some(PathBuf::from(path)));
+        }
+    }
+    Ok(None)
+}
+
+fn archive_branch(path: &Path, metadata: &LinkedMetadata, branch: &str) -> Result<String, String> {
+    let archived = format!("{branch}-attempt-{}", uuid::Uuid::new_v4().simple());
+    git(
+        path,
+        Some(&metadata.git_dir),
+        &["branch", "-m", "--", branch, &archived],
+    )?;
+    Ok(archived)
+}
+
 #[derive(Debug)]
 pub struct Worktree {
     repo: PathBuf,
     path: PathBuf,
     original_head: String,
+    branch: String,
     metadata: LinkedMetadata,
     finished: bool,
 }
@@ -289,6 +318,24 @@ impl Worktree {
     /// # Errors
     /// Reports a missing Git repository or unsuccessful worktree creation.
     pub fn create(repo: &Path, path: &Path) -> Result<Self, String> {
+        Self::create_named(
+            repo,
+            path,
+            &format!("codex-wf/standalone/{}", uuid::Uuid::new_v4().simple()),
+        )
+    }
+
+    /// # Errors
+    /// Rejects an invalid or occupied workflow branch and reports Git errors.
+    pub fn create_named(repo: &Path, path: &Path, branch: &str) -> Result<Self, String> {
+        if !branch.starts_with("codex-wf/")
+            || branch.len() > 256
+            || branch
+                .bytes()
+                .any(|byte| !(byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'/')))
+        {
+            return Err("invalid named workflow branch".into());
+        }
         let original_head = head(repo, None)
             .map_err(|e| format!("worktree requires a Git repository with a commit: {e}"))?;
         if let Some(parent) = path.parent() {
@@ -299,7 +346,8 @@ impl Worktree {
             &[
                 OsStr::new("worktree"),
                 OsStr::new("add"),
-                OsStr::new("--detach"),
+                OsStr::new("-b"),
+                OsStr::new(branch),
                 OsStr::new("--"),
                 git_path(path).as_os_str(),
                 OsStr::new(&original_head),
@@ -315,15 +363,34 @@ impl Worktree {
             repo: repo.into(),
             path: path.into(),
             original_head,
+            branch: branch.into(),
             metadata,
             finished: false,
         })
     }
+    pub(crate) fn create_attempt(repo: &Path, path: &Path, branch: &str) -> Result<Self, String> {
+        // A backend success can still fail scheduler schema validation. Preserve
+        // its tree under an attempt branch before reusing the same logical ID.
+        if let Some(previous) = checked_out_branch(repo, branch)? {
+            let parent = path.parent().ok_or("worktree parent missing")?;
+            let parent = parent.canonicalize().map_err(|e| e.to_string())?;
+            let previous = previous.canonicalize().map_err(|e| e.to_string())?;
+            if previous.parent() != Some(parent.as_path()) {
+                return Err(
+                    "workflow branch is occupied outside its run worktree directory".into(),
+                );
+            }
+            let metadata = LinkedMetadata::read(&previous)?;
+            archive_branch(&previous, &metadata, branch)?;
+        }
+        Self::create_named(repo, path, branch)
+    }
+
     #[must_use]
     pub fn path(&self) -> &Path {
         &self.path
     }
-    fn finish_inner(&mut self) -> Result<WorktreeInfo, String> {
+    fn finish_inner(&mut self, successful: bool) -> Result<WorktreeInfo, String> {
         if !LinkedMetadata::read(&self.path).is_ok_and(|current| current == self.metadata) {
             return Err("linked Git metadata changed after worktree creation".into());
         }
@@ -340,9 +407,13 @@ impl Worktree {
                 ],
             )?
             .is_empty();
+        if changed && !successful {
+            self.branch = archive_branch(&self.path, &self.metadata, &self.branch)?;
+        }
         let info = WorktreeInfo {
+            base_commit: Some(self.original_head.clone()),
             path: self.path.clone(),
-            branch: "(detached)".into(),
+            branch: self.branch.clone(),
             changed,
             snapshot: if changed {
                 snapshot(&self.path, &self.metadata)?
@@ -358,6 +429,16 @@ impl Worktree {
                     OsStr::new("remove"),
                     OsStr::new("--"),
                     git_path(&self.path).as_os_str(),
+                ],
+            )?;
+            git(
+                &self.repo,
+                None,
+                &[
+                    "update-ref",
+                    "-d",
+                    &format!("refs/heads/{}", self.branch),
+                    &self.original_head,
                 ],
             )?;
         }
@@ -381,12 +462,23 @@ impl Worktree {
     }
     /// # Errors
     /// Preserves the tree on inspection or cleanup failure and reports the reason.
-    pub fn finish(mut self) -> Result<WorktreeInfo, String> {
-        let result = self.finish_inner().map_err(|error| {
-            format!(
-                "worktree preserved at {} after inspection/cleanup error: {error}",
-                self.path.display()
-            )
+    pub fn finish(self) -> Result<WorktreeInfo, String> {
+        self.finish_attempt(true)
+    }
+
+    pub(crate) fn finish_attempt(mut self, successful: bool) -> Result<WorktreeInfo, String> {
+        let result = self.finish_inner(successful).map_err(|error| {
+            if self.path.exists() {
+                format!(
+                    "worktree preserved at {} after inspection/cleanup error: {error}",
+                    self.path.display()
+                )
+            } else {
+                format!(
+                    "worktree cleanup incomplete for branch {}: {error}",
+                    self.branch
+                )
+            }
         });
         self.finished = true;
         result
@@ -412,7 +504,7 @@ impl Worktree {
 impl Drop for Worktree {
     fn drop(&mut self) {
         if !self.finished {
-            let _ = self.finish_inner();
+            let _ = self.finish_inner(false);
         }
     }
 }

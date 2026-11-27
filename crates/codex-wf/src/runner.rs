@@ -38,6 +38,12 @@ pub struct RunConfig {
     pub source_origin: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) invalidate_repo: bool,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub(crate) rerun_agents: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub(crate) from_phase: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) invalidate_on_git_change: bool,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) typescript: bool,
     pub max_concurrent: Option<usize>,
@@ -83,6 +89,9 @@ impl RunConfig {
             source_path: None,
             source_origin: None,
             invalidate_repo: false,
+            rerun_agents: vec![],
+            from_phase: None,
+            invalidate_on_git_change: false,
             typescript: false,
             max_concurrent: None,
             settings: None,
@@ -247,10 +256,45 @@ impl WorktreeVerifier for GitVerifier {
     }
 }
 
-fn reuse_policy(dir: &RunDir, entries: &[JournalEntry], cwd: &Path) -> Result<ReusePolicy, String> {
+fn reuse_policy(
+    dir: &RunDir,
+    entries: &[JournalEntry],
+    config: &RunConfig,
+) -> Result<ReusePolicy, String> {
     let events = wf_store::read_events(dir).map_err(|e| e.to_string())?;
     Ok(ReusePolicy::from_journal_and_events(entries, &events)?
-        .with_verifier(Arc::new(GitVerifier(cwd.into()))))
+        .with_selection(&config.rerun_agents, config.from_phase.as_deref())?
+        .with_verifier(Arc::new(GitVerifier(config.cwd.clone()))))
+}
+
+async fn prepare_scheduler(
+    dir: &RunDir,
+    backend: Arc<dyn AgentBackend>,
+    config: &RunConfig,
+    limits: wf_core::Limits,
+    (meta, defaults): (&wf_engine::WorkflowMeta, wf_core::config::AgentDefaults),
+    entries: &[JournalEntry],
+    sink: &Arc<RunSink>,
+) -> Result<Scheduler, String> {
+    let repo = Arc::new(
+        crate::repo::NativeRepo::new(&config.cwd)?.with_worktrees(dir.path().join("worktrees")),
+    );
+    let mut scheduler = Scheduler::new(backend, limits, config.budget)?
+        .with_configured_defaults(defaults)
+        .with_sink(sink.clone())
+        .with_agent_types(agent_registry(dir, config)?, meta.sandbox)
+        .with_workflows(child_source(dir, config)?)
+        .with_repo_provider(repo.clone());
+    if config.invalidate_on_git_change || meta.cache_by_repo_state {
+        scheduler = scheduler.with_repository_state(repo.fingerprint().await?);
+    }
+    if !entries.is_empty() {
+        scheduler = scheduler.with_reuse(reuse_policy(dir, entries, config)?)?;
+    }
+    if config.invalidate_repo {
+        scheduler = scheduler.with_invalidated_repo();
+    }
+    Ok(scheduler)
 }
 
 fn append_revision(
@@ -303,19 +347,17 @@ pub async fn execute_with_notifier(
     if let Some(concurrency) = config.max_concurrent {
         limits.max_concurrent = concurrency;
     }
-    let mut scheduler = Scheduler::new(backend, limits.clone(), config.budget)?
-        .with_configured_defaults(settings.defaults)
-        .with_sink(sink.clone())
-        .with_agent_types(agent_registry(&dir, &config)?, script.meta.sandbox)
-        .with_workflows(child_source(&dir, &config)?)
-        .with_repo_provider(Arc::new(crate::repo::NativeRepo::new(&config.cwd)?));
-    if !entries.is_empty() {
-        scheduler = scheduler.with_reuse(reuse_policy(&dir, &entries, &config.cwd)?)?;
-    }
+    let scheduler = prepare_scheduler(
+        &dir,
+        backend,
+        &config,
+        limits.clone(),
+        (&script.meta, settings.defaults),
+        &entries,
+        &sink,
+    )
+    .await?;
     let revision = append_revision(&dir, &entries, &source, &sink, config.invalidate_repo)?;
-    if config.invalidate_repo {
-        scheduler = scheduler.with_invalidated_repo();
-    }
     let scheduler = Arc::new(scheduler);
     let (mut listener, endpoint) = control::listen(&dir)?;
     let state = Arc::new(std::sync::Mutex::new(RunnerState {

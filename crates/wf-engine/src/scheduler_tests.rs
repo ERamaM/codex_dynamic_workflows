@@ -492,6 +492,7 @@ async fn worktree_result_exposes_only_public_fields() {
     let mut plan = completed("done");
     if let AgentOutcome::Completed { worktree, .. } = &mut plan.outcome {
         *worktree = Some(wf_core::WorktreeInfo {
+            base_commit: None,
             path: "tree".into(),
             branch: "wf/test".into(),
             changed: true,

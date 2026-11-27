@@ -40,6 +40,15 @@ fn canonical(value: &Value, hash: &mut Sha256) {
 
 #[must_use]
 pub fn agent_key(spec: &AgentSpec, occurrence: u32) -> AgentKey {
+    agent_key_with_repo(spec, occurrence, None)
+}
+
+#[must_use]
+pub fn agent_key_with_repo(
+    spec: &AgentSpec,
+    occurrence: u32,
+    repository_state: Option<&str>,
+) -> AgentKey {
     let mut value = serde_json::json!({
         "prompt": spec.prompt,
         "schema": spec.schema,
@@ -51,6 +60,9 @@ pub fn agent_key(spec: &AgentSpec, occurrence: u32) -> AgentKey {
     });
     if let Some(resolved) = &spec.resolved_type {
         value["agent_type_digest"] = Value::String(resolved.digest.clone());
+    }
+    if let Some(state) = repository_state {
+        value["repository_state"] = Value::String(state.into());
     }
     let mut hash = Sha256::new();
     canonical(&value, &mut hash);

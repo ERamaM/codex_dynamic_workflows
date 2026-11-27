@@ -69,6 +69,19 @@ pub enum RunEvent {
         key: AgentKey,
         outcome: AgentOutcome,
     },
+    ChildStarted {
+        id: String,
+        parent_child_id: Option<String>,
+        name: String,
+        depth: usize,
+    },
+    ChildFinished {
+        id: String,
+        parent_child_id: Option<String>,
+        name: String,
+        depth: usize,
+        status: RunStatus,
+    },
     Retry {
         id: String,
         attempt: u32,

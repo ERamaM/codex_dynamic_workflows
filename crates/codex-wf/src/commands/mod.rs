@@ -1,3 +1,4 @@
+pub(crate) mod apply;
 mod clean;
 mod doctor;
 pub use clean::{CleanOptions, CleanReport, CleanSkip, clean_runs};

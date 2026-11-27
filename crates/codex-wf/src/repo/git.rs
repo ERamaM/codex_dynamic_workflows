@@ -104,6 +104,41 @@ impl ScopedGit {
         options
     }
 
+    fn fingerprint(&self) -> Result<String, String> {
+        use sha2::{Digest, Sha256};
+        let commit = self
+            .repo
+            .head()
+            .and_then(|head| head.peel_to_commit())
+            .map_err(|e| e.to_string())?;
+        let head = commit.tree().map_err(|e| e.to_string())?;
+        let head_id = commit.id();
+        let mut options = self.diff_options();
+        options
+            .include_untracked(true)
+            .recurse_untracked_dirs(true)
+            .show_untracked_content(true)
+            .show_binary(true);
+        let diff = self
+            .repo
+            .diff_tree_to_workdir_with_index(Some(&head), Some(&mut options))
+            .map_err(|e| e.to_string())?;
+        let mut hash = Sha256::new();
+        hash.update(head_id.as_bytes());
+        diff.print(DiffFormat::Patch, |_, _, line| {
+            hash.update(u32::from(line.origin()).to_le_bytes());
+            hash.update(line.content());
+            true
+        })
+        .map_err(|e| e.to_string())?;
+        let encoded = hash.finalize().iter().fold(String::new(), |mut out, byte| {
+            use std::fmt::Write as _;
+            let _ = write!(out, "{byte:02x}");
+            out
+        });
+        Ok(encoded)
+    }
+
     fn diff(&self, target: Option<&str>, stat_only: bool, max: usize) -> Result<Value, String> {
         let mut options = self.diff_options();
         let diff = match target {
@@ -127,32 +162,22 @@ impl ScopedGit {
             .and_then(|counts| counts.to_buf(DiffStatsFormat::SHORT, 80))
             .map_err(|e| e.to_string())?;
         let stat = std::str::from_utf8(&stat).map_err(|e| e.to_string())?;
-        let mut bytes = Vec::new();
-        let mut truncated = false;
-        if stat_only {
+        let (bytes, truncated) = if stat_only {
+            let mut bytes = Vec::new();
+            let mut truncated = false;
             append(&mut bytes, stat.as_bytes(), max, &mut truncated);
+            (bytes, truncated)
         } else {
-            let printed = diff.print(DiffFormat::Patch, |_, _, line| {
-                if matches!(line.origin(), '+' | '-' | ' ') {
-                    append(
-                        &mut bytes,
-                        &[u8::try_from(u32::from(line.origin())).unwrap_or(b' ')],
-                        max,
-                        &mut truncated,
-                    );
-                }
-                append(&mut bytes, line.content(), max, &mut truncated);
-                !truncated
-            });
-            if !truncated {
-                printed.map_err(|e| e.to_string())?;
-            }
-        }
+            render_patch(&diff, max)?
+        };
         let empty = diff.deltas().len() == 0;
-        let content = String::from_utf8_lossy(&bytes);
-        Ok(
-            json!({"target":target,"content":content,"stat":stat,"bytes":bytes.len(),"truncated":truncated,"empty":empty}),
-        )
+        Ok(PreservedPatch {
+            bytes,
+            stat: stat.into(),
+            truncated,
+            empty,
+        }
+        .into_json(target))
     }
 
     fn log(&self, range: Option<&str>, limit: usize) -> Result<Value, String> {
@@ -274,4 +299,126 @@ pub(super) fn read(cwd: &Path, request: RepoRequest) -> Result<Value, String> {
         RepoRequest::GitLog { range, limit } => git.log(range.as_deref(), limit),
         _ => Err("invalid Git operation".into()),
     }
+}
+
+pub(super) fn fingerprint(cwd: &Path) -> Result<String, String> {
+    ScopedGit::discover(cwd)
+        .map_err(|e| e.to_string())?
+        .fingerprint()
+}
+
+pub(crate) struct PreservedPatch {
+    pub(crate) bytes: Vec<u8>,
+    pub(crate) stat: String,
+    pub(crate) truncated: bool,
+    empty: bool,
+}
+
+impl PreservedPatch {
+    pub(crate) fn into_json(self, target: Option<&str>) -> Value {
+        let maximum = self.bytes.len();
+        let content = String::from_utf8_lossy(&self.bytes);
+        let end = content.floor_char_boundary(maximum.min(content.len()));
+        json!({"target":target,"content":&content[..end],"stat":self.stat,"bytes":end,"truncated":self.truncated || content.len()>maximum,"empty":self.empty})
+    }
+}
+
+pub(crate) fn preserved_patch(
+    cwd: &Path,
+    tree_root: &Path,
+    tree: &wf_core::WorktreeInfo,
+    max: usize,
+) -> Result<PreservedPatch, String> {
+    wf_store::refuse_links(tree_root).map_err(|e| e.to_string())?;
+    wf_store::refuse_links(&tree.path).map_err(|e| e.to_string())?;
+    let root = tree_root.canonicalize().map_err(|e| e.to_string())?;
+    let path = tree.path.canonicalize().map_err(|e| e.to_string())?;
+    if path.parent() != Some(root.as_path()) {
+        return Err("preserved worktree is outside the run worktree directory".into());
+    }
+    let source = ScopedGit::discover(&path).map_err(|e| e.to_string())?;
+    let destination = ScopedGit::discover(cwd).map_err(|e| e.to_string())?;
+    let common_dir = |repo: &Repository| repo.commondir().canonicalize().map_err(|e| e.to_string());
+    if !source.repo.is_worktree()
+        || !source.prefix.is_empty()
+        || common_dir(&source.repo)? != common_dir(&destination.repo)?
+    {
+        return Err("preserved worktree belongs to a different repository".into());
+    }
+    let expected = format!("refs/heads/{}", tree.branch);
+    let head = source.repo.head().map_err(|e| e.to_string())?;
+    if head.name().ok() != Some(expected.as_str()) || !tree.branch.starts_with("codex-wf/") {
+        return Err("preserved worktree does not check out its recorded workflow branch".into());
+    }
+    let base = tree
+        .base_commit
+        .as_deref()
+        .ok_or("preserved worktree has no recorded base commit")?;
+    let base = git2::Oid::from_str(base).map_err(|e| e.to_string())?;
+    let base = source
+        .repo
+        .find_commit(base)
+        .and_then(|commit| commit.tree())
+        .map_err(|e| e.to_string())?;
+    let mut options = source.diff_options();
+    options
+        .include_untracked(true)
+        .recurse_untracked_dirs(true)
+        .show_untracked_content(true)
+        .show_binary(true);
+    let diff = source
+        .repo
+        .diff_tree_to_workdir_with_index(Some(&base), Some(&mut options))
+        .map_err(|e| e.to_string())?;
+    let empty = diff.deltas().len() == 0;
+    let stat = diff
+        .stats()
+        .and_then(|counts| counts.to_buf(DiffStatsFormat::SHORT, 80))
+        .map_err(|e| e.to_string())?;
+    let stat = String::from_utf8_lossy(&stat).trim().to_owned();
+    let (bytes, truncated) = render_patch(&diff, max)?;
+    Ok(PreservedPatch {
+        bytes,
+        stat,
+        truncated,
+        empty,
+    })
+}
+
+fn render_patch(diff: &git2::Diff<'_>, max: usize) -> Result<(Vec<u8>, bool), String> {
+    let mut bytes = Vec::new();
+    let mut truncated = false;
+    let printed = diff.print(DiffFormat::Patch, |_, _, line| {
+        let prefix = match line.origin() {
+            '+' => b"+".as_slice(),
+            '-' => b"-".as_slice(),
+            ' ' => b" ".as_slice(),
+            _ => b"".as_slice(),
+        };
+        append(&mut bytes, prefix, max, &mut truncated);
+        append(&mut bytes, line.content(), max, &mut truncated);
+        !truncated
+    });
+    if !truncated {
+        printed.map_err(|e| e.to_string())?;
+    }
+    Ok((bytes, truncated))
+}
+
+pub(crate) fn apply_destination(
+    cwd: &Path,
+    allow_dirty: bool,
+) -> Result<std::path::PathBuf, String> {
+    let mut git = ScopedGit::discover(cwd).map_err(|e| e.to_string())?;
+    git.prefix.clear();
+    if !allow_dirty && git.status()?["dirty"] == true {
+        return Err(
+            "destination Git worktree is dirty; use --force to check or apply anyway".into(),
+        );
+    }
+    git.repo
+        .workdir()
+        .ok_or("bare Git repository")?
+        .canonicalize()
+        .map_err(|e| e.to_string())
 }

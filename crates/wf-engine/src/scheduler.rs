@@ -20,7 +20,7 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
     AgentBackend, AgentEvent, AgentKey, AgentOutcome, AgentSpec, FailureKind, Limits, RunEvent,
-    agent_key,
+    agent_key_with_repo,
 };
 
 pub use wf_core::EventSink;
@@ -54,6 +54,8 @@ pub struct Scheduler {
     reuse: Mutex<Option<ReusePolicy>>,
     repo: tokio::sync::Mutex<crate::repo::RepoReads>,
     repo_provider: Option<Arc<dyn crate::RepoProvider>>,
+    repository_state: Option<String>,
+    worktrees: Mutex<BTreeMap<std::path::PathBuf, wf_core::WorktreeInfo>>,
     controls: Mutex<BTreeMap<String, watch::Sender<AgentDirective>>>,
 }
 
@@ -167,6 +169,12 @@ fn validate_output(
 }
 
 impl Scheduler {
+    #[must_use]
+    pub fn with_repository_state(mut self, state: String) -> Self {
+        self.repository_state = Some(state);
+        self
+    }
+
     #[must_use]
     pub fn with_repo_provider(mut self, provider: Arc<dyn crate::RepoProvider>) -> Self {
         self.repo_provider = Some(provider);
@@ -284,6 +292,8 @@ impl Scheduler {
             reuse: Mutex::new(None),
             repo: tokio::sync::Mutex::default(),
             repo_provider: None,
+            repository_state: None,
+            worktrees: Mutex::new(BTreeMap::new()),
             controls: Mutex::new(BTreeMap::new()),
         })
     }
@@ -523,9 +533,14 @@ impl Scheduler {
             })?;
             return Err("agent limit reached".into());
         }
-        let base = agent_key(spec, 0);
+        let repository = if spec.sandbox == wf_core::SandboxMode::ReadOnly {
+            self.repository_state.as_deref()
+        } else {
+            None
+        };
+        let base = agent_key_with_repo(spec, 0, repository);
         let occurrence = state.occurrences.get(&base).copied().unwrap_or_default();
-        let key = agent_key(spec, occurrence);
+        let key = agent_key_with_repo(spec, occurrence, repository);
         let mut reuse = self.reuse.lock().map_err(|_| "reuse lock poisoned")?;
         let cached = reuse
             .as_ref()
@@ -844,6 +859,40 @@ impl Scheduler {
         }
     }
 
+    fn remember_worktree(&self, outcome: &AgentOutcome) -> Result<(), String> {
+        if let AgentOutcome::Completed {
+            worktree: Some(tree),
+            ..
+        } = outcome
+        {
+            self.worktrees
+                .lock()
+                .map_err(|_| "worktree registry lock poisoned")?
+                .insert(tree.path.clone(), tree.clone());
+        }
+        Ok(())
+    }
+
+    async fn worktree_diff(&self, path: &str, max_bytes: usize) -> Result<Value, HostError> {
+        let tree = self
+            .worktrees
+            .lock()
+            .map_err(|_| HostError::Fatal("worktree registry lock poisoned".into()))?
+            .get(std::path::Path::new(path))
+            .cloned()
+            .ok_or_else(|| {
+                HostError::Catchable("worktree is not registered for this run".into())
+            })?;
+        let provider = self
+            .repo_provider
+            .as_deref()
+            .ok_or_else(|| HostError::Catchable("worktree diff provider unavailable".into()))?;
+        provider
+            .worktree_diff(tree, max_bytes)
+            .await
+            .map_err(HostError::Catchable)
+    }
+
     async fn agent(
         &self,
         mut spec: AgentSpec,
@@ -874,6 +923,7 @@ impl Scheduler {
         let (id, key) = match self.reserve(&spec)? {
             Reservation::Stopped => return Ok(AgentReport::stopped()),
             Reservation::Reused { id, key, outcome } => {
+                self.remember_worktree(&outcome)?;
                 let report = AgentReport::from_outcome(&outcome, Some(id.clone()), Some(0), true);
                 self.record(RunEvent::AgentReused { id, key, outcome })?;
                 return Ok(report);
@@ -899,6 +949,7 @@ impl Scheduler {
         let final_outcome = self
             .run_attempts(&id, spec, validator.as_ref(), &mut execution)
             .await?;
+        self.remember_worktree(&final_outcome)?;
         let report =
             AgentReport::from_outcome(&final_outcome, Some(id.clone()), execution.tokens, false);
         self.record(RunEvent::AgentFinished {
@@ -910,8 +961,19 @@ impl Scheduler {
 }
 
 impl EngineHost for Scheduler {
+    fn workflow_stop_token(&self) -> CancellationToken {
+        self.cancel.clone()
+    }
+
+    fn child_event(&self, event: RunEvent) -> Result<(), String> {
+        self.record(event)
+    }
+
     fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
         Box::pin(async move {
+            if let crate::RepoRequest::WorktreeDiff { path, max_bytes } = request {
+                return self.worktree_diff(&path, max_bytes).await;
+            }
             self.repo
                 .lock()
                 .await

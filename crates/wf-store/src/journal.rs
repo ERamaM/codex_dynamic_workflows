@@ -31,6 +31,8 @@ pub enum JournalEntry {
         key: AgentKey,
         sandbox: SandboxMode,
         isolated: bool,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        phase: Option<String>,
     },
     AgentFinished {
         seq: u64,

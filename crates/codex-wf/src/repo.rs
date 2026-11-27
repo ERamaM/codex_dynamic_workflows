@@ -10,7 +10,7 @@ use std::{
     sync::Arc,
     time::{Duration, Instant},
 };
-mod git;
+pub(crate) mod git;
 
 use wf_engine::{RepoFuture, RepoProvider, RepoRequest};
 
@@ -18,6 +18,7 @@ use wf_engine::{RepoFuture, RepoProvider, RepoRequest};
 pub(crate) struct NativeRepo {
     cwd: PathBuf,
     root: Arc<Dir>,
+    worktree_root: Option<PathBuf>,
 }
 
 impl NativeRepo {
@@ -25,27 +26,64 @@ impl NativeRepo {
         let cwd = cwd.canonicalize().map_err(|e| e.to_string())?;
         let root =
             Arc::new(Dir::open_ambient_dir(&cwd, ambient_authority()).map_err(|e| e.to_string())?);
-        Ok(Self { cwd, root })
+        Ok(Self {
+            cwd,
+            root,
+            worktree_root: None,
+        })
     }
+}
+
+impl NativeRepo {
+    pub(crate) fn with_worktrees(mut self, root: PathBuf) -> Self {
+        self.worktree_root = Some(root);
+        self
+    }
+
+    pub(crate) async fn fingerprint(&self) -> Result<String, String> {
+        let repo = self.clone();
+        blocking(move || git::fingerprint(&repo.cwd)).await
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    task: impl FnOnce() -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    tokio::time::timeout(Duration::from_secs(20), async {
+        static READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
+        let permit = READERS.acquire().await.map_err(|error| error.to_string())?;
+        tokio::task::spawn_blocking(move || {
+            let _permit = permit;
+            task()
+        })
+        .await
+        .map_err(|error| error.to_string())?
+    })
+    .await
+    .map_err(|_| "repository read exceeded 20 second limit".to_owned())?
 }
 
 impl RepoProvider for NativeRepo {
     fn read(&self, request: RepoRequest) -> RepoFuture<'_> {
         let repo = self.clone();
-        Box::pin(async move {
-            tokio::time::timeout(Duration::from_secs(20), async {
-                static READERS: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(4);
-                let permit = READERS.acquire().await.map_err(|error| error.to_string())?;
-                tokio::task::spawn_blocking(move || {
-                    let _permit = permit;
-                    execute(&repo, request)
-                })
-                .await
-                .map_err(|error| error.to_string())?
-            })
-            .await
-            .map_err(|_| "repository read exceeded 20 second limit".to_owned())?
-        })
+        Box::pin(blocking(move || execute(&repo, request)))
+    }
+
+    fn worktree_diff(&self, tree: wf_core::WorktreeInfo, max_bytes: usize) -> RepoFuture<'_> {
+        let repo = self.clone();
+        Box::pin(blocking(move || {
+            if !tree.changed {
+                return Ok(
+                    serde_json::json!({"target": tree.base_commit, "content":"", "stat":"", "bytes":0, "truncated":false, "empty":true}),
+                );
+            }
+            let root = repo
+                .worktree_root
+                .as_deref()
+                .ok_or("worktree root unavailable")?;
+            let patch = git::preserved_patch(&repo.cwd, root, &tree, max_bytes)?;
+            Ok(patch.into_json(tree.base_commit.as_deref()))
+        }))
     }
 }
 

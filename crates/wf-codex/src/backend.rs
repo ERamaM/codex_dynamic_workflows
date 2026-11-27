@@ -337,23 +337,38 @@ impl CodexBackend {
         if spec.isolation.is_none() {
             return Box::pin(self.execute(spec, events, cancel)).await;
         }
-        let path = self.run_dir.join("worktrees").join(format!(
-            "tree-{}-{}",
-            std::process::id(),
-            TRACE.fetch_add(1, Ordering::Relaxed)
-        ));
+        let run_id = self
+            .run_dir
+            .file_name()
+            .and_then(std::ffi::OsStr::to_str)
+            .filter(|id| branch_component(id));
+        let agent_id = spec.agent_id.as_deref().filter(|id| branch_component(id));
+        let nonce = TRACE.fetch_add(1, Ordering::Relaxed);
+        let path = self
+            .run_dir
+            .join("worktrees")
+            .join(format!("tree-{}-{nonce}", std::process::id()));
         let repo = self.cwd.clone();
         let create_path = path.clone();
-        let worktree =
-            tokio::task::spawn_blocking(move || crate::Worktree::create(&repo, &create_path))
-                .await
-                .map_err(|error| error.to_string())??;
+        let branch = run_id
+            .zip(agent_id)
+            .map(|(run, agent)| format!("codex-wf/{run}/{agent}"));
+        let worktree = tokio::task::spawn_blocking(move || {
+            if let Some(branch) = branch {
+                crate::Worktree::create_attempt(&repo, &create_path, &branch)
+            } else {
+                crate::Worktree::create(&repo, &create_path)
+            }
+        })
+        .await
+        .map_err(|error| error.to_string())??;
         let backend = Self {
             cwd: path,
             ..self.clone()
         };
         let outcome = Box::pin(backend.execute(spec, events.clone(), cancel)).await;
-        let inspected = tokio::task::spawn_blocking(move || worktree.finish())
+        let successful = matches!(&outcome, Ok(AgentOutcome::Completed { .. }));
+        let inspected = tokio::task::spawn_blocking(move || worktree.finish_attempt(successful))
             .await
             .map_err(|error| error.to_string())
             .and_then(|result| result);
@@ -394,4 +409,12 @@ impl CodexBackend {
             other => other,
         })
     }
+}
+
+fn branch_component(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 120
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
 }

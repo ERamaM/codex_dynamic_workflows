@@ -98,9 +98,24 @@ pub enum Command {
         run_id: Option<String>,
     },
     Resume(ResumeOptions),
+    /// Check or apply the patch from a preserved agent worktree.
+    Apply(ApplyOptions),
 }
 
 #[derive(Debug, clap::Args)]
+pub struct ApplyOptions {
+    run_id: String,
+    agent_id: String,
+    /// Check that the patch applies without modifying the destination.
+    #[arg(long)]
+    check: bool,
+    /// Permit a dirty destination if the patch still applies cleanly.
+    #[arg(long)]
+    force: bool,
+}
+
+#[derive(Debug, clap::Args)]
+#[allow(clippy::struct_excessive_bools)] // Independent CLI switches, including the compatible --yes.
 pub struct ResumeOptions {
     run_id: Option<String>,
     #[arg(long)]
@@ -108,6 +123,15 @@ pub struct ResumeOptions {
     /// Re-evaluate repository reads against the current worktree.
     #[arg(long)]
     invalidate_repo: bool,
+    /// Re-run these agents and the dependent suffix of the journal.
+    #[arg(long = "rerun", value_delimiter = ',')]
+    rerun_agents: Vec<String>,
+    /// Re-run this phase and later work.
+    #[arg(long)]
+    from_phase: Option<String>,
+    /// Bind read-only cache keys to the current Git state.
+    #[arg(long)]
+    invalidate_on_git_change: bool,
     /// Compatibility option; resumption starts directly without a prompt.
     #[arg(long)]
     yes: bool,
@@ -205,6 +229,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,
+        Command::Apply(options) => apply_cli(root, options).await?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
         Command::Pause { run_id } => print_control(&root, run_id, ControlCommand::Pause).await?,
         Command::Continue { run_id } => {
@@ -255,6 +280,22 @@ async fn print_control(
     Ok(())
 }
 
+async fn apply_cli(root: PathBuf, options: ApplyOptions) -> Result<(), String> {
+    let message = tokio::task::spawn_blocking(move || {
+        commands::apply::apply(
+            &root,
+            &options.run_id,
+            &options.agent_id,
+            options.check,
+            options.force,
+        )
+    })
+    .await
+    .map_err(|e| e.to_string())??;
+    println!("{message}");
+    Ok(())
+}
+
 fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), String> {
     let dir = commands::select_run(root, options.run_id.as_deref())?;
     let request = crate::mcp::RunWorkflowRequest {
@@ -267,6 +308,9 @@ fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), Str
         resume_from: Some(commands::run_id(&dir)?),
         force: options.force,
         invalidate_repo: options.invalidate_repo,
+        rerun_agents: options.rerun_agents.clone(),
+        from_phase: options.from_phase.clone(),
+        invalidate_on_git_change: options.invalidate_on_git_change,
         ..crate::mcp::RunWorkflowRequest::default()
     };
     launch_workflow_cli(root, request)

@@ -10,6 +10,10 @@ pub type RepoFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + S
 
 pub trait RepoProvider: Send + Sync {
     fn read(&self, request: RepoRequest) -> RepoFuture<'_>;
+
+    fn worktree_diff(&self, _worktree: wf_core::WorktreeInfo, _max_bytes: usize) -> RepoFuture<'_> {
+        Box::pin(async { Err("worktree diff provider unavailable".into()) })
+    }
 }
 
 const MAX_READS: u16 = 4096;
@@ -46,6 +50,11 @@ pub enum RepoRequest {
         max_bytes: usize,
         start_line: Option<usize>,
         end_line: Option<usize>,
+    },
+    WorktreeDiff {
+        path: String,
+        #[serde(default = "default_diff")]
+        max_bytes: usize,
     },
     GitStatus,
     GitDiff {
@@ -101,7 +110,9 @@ impl RepoRequest {
                     return Err("repository line range must be one-based and increasing".into());
                 }
             }
-            Self::GitDiff { max_bytes, .. } => *max_bytes = (*max_bytes).min(MAX_BYTES),
+            Self::GitDiff { max_bytes, .. } | Self::WorktreeDiff { max_bytes, .. } => {
+                *max_bytes = (*max_bytes).min(MAX_BYTES);
+            }
             Self::GitLog { limit, .. } => *limit = (*limit).min(4096),
             Self::GitStatus => {}
         }

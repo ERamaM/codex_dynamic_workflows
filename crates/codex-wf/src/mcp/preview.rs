@@ -9,6 +9,7 @@ use std::{fmt::Write as _, path::Path, path::PathBuf};
 
 #[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)] // The public MCP request exposes independent boolean switches.
 pub struct RunWorkflowRequest {
     pub script: Option<String>,
     pub script_path: Option<PathBuf>,
@@ -24,6 +25,11 @@ pub struct RunWorkflowRequest {
     /// Re-evaluate repo.* reads when resuming.
     #[serde(default)]
     pub invalidate_repo: bool,
+    #[serde(default)]
+    pub rerun_agents: Vec<String>,
+    pub from_phase: Option<String>,
+    #[serde(default)]
+    pub invalidate_on_git_change: bool,
     pub max_concurrent: Option<usize>,
     #[serde(default)]
     pub dry_run: bool,
@@ -107,13 +113,14 @@ pub(crate) fn inspect(
         cwd,
         request
             .args
+            .take()
             .or_else(|| previous.as_ref().map(|c| c.args.clone()))
             .unwrap_or(Value::Null),
         request
             .budget
             .or_else(|| previous.as_ref().and_then(|c| c.budget)),
     );
-    config.invalidate_repo = request.invalidate_repo;
+    apply_resume_options(&mut config, &mut request, previous.as_ref());
     config.settings = previous.as_ref().and_then(|config| config.settings.clone());
     config.max_concurrent = request
         .max_concurrent
@@ -152,7 +159,7 @@ pub(crate) fn inspect(
         preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
     }
     if let Some(original) = &resume {
-        append_resume_preview(&mut preview, original, config.invalidate_repo)?;
+        append_resume_preview(&mut preview, original, &config)?;
     }
     Ok(ValidatedWorkflow {
         root: root.into(),
@@ -195,14 +202,29 @@ impl ValidatedWorkflow {
         })
     }
 }
+fn apply_resume_options(
+    config: &mut RunConfig,
+    request: &mut RunWorkflowRequest,
+    previous: Option<&RunConfig>,
+) {
+    config.invalidate_repo = request.invalidate_repo;
+    config.rerun_agents = std::mem::take(&mut request.rerun_agents);
+    config.from_phase = request.from_phase.take();
+    config.invalidate_on_git_change = request.invalidate_on_git_change
+        || previous.is_some_and(|config| config.invalidate_on_git_change);
+}
+
 fn resolve_resume(
     root: &std::path::Path,
     request: &RunWorkflowRequest,
     owner: Option<&WorkflowOwner>,
 ) -> Result<Option<wf_store::RunDir>, String> {
     let Some(id) = request.resume_from.as_deref() else {
-        return if request.invalidate_repo {
-            Err("invalidate_repo requires resume_from".into())
+        return if request.invalidate_repo
+            || !request.rerun_agents.is_empty()
+            || request.from_phase.is_some()
+        {
+            Err("repository refresh, rerun_agents and from_phase require resume_from".into())
         } else {
             Ok(None)
         };
@@ -292,16 +314,17 @@ fn select_source(
 fn append_resume_preview(
     preview: &mut String,
     original: &wf_store::RunDir,
-    invalidate_repo: bool,
+    config: &RunConfig,
 ) -> Result<(), String> {
-    if invalidate_repo {
+    if config.invalidate_repo {
         preview.push_str("Repository reads will be refreshed from the current worktree.\n");
     }
     let entries = wf_store::read_journal(original.journal_path()).map_err(|e| e.to_string())?;
     let reuse = wf_engine::ReusePolicy::from_journal_and_events(
         &entries,
         &wf_store::read_events(original).map_err(|e| e.to_string())?,
-    )?;
+    )?
+    .with_selection(&config.rerun_agents, config.from_phase.as_deref())?;
     writeln!(
         preview,
         "Resume {}: at most {} cached agents",

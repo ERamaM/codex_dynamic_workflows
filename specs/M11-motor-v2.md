@@ -68,7 +68,7 @@ const winner  = await race(thunks); // cancela el resto al completarse el primer
 - `race_returns_first_winner_and_cancels_losers`.
 - `agent_wall_timeout_ms_stops_active_agent_despite_heartbeats`.
 
-**Progreso:** implementada y probada con agentes simulados. QuickJS no propaga el contexto de una rama por un `await` arbitrario. Para conservar la cancelaci?n tras una suspensi?n, la rama usa el `agent` que recibe, por ejemplo `async ({ agent }) => { await preparar(); return agent(prompt); }`. El agente global captura el contexto durante la invocaci?n inicial de la rama.
+**Progreso:** implementada y probada con agentes simulados. QuickJS no propaga el contexto de una rama por un `await` arbitrario. Para conservar la cancelaci?n tras una suspensi?n, la rama usa el `agent` o `workflow` que recibe, por ejemplo `async ({ agent }) => { await preparar(); return agent(prompt); }`. El agente global captura el contexto durante la invocaci?n inicial de la rama.
 
 **Commit:** `feat(engine): add typed ScriptAgentOptions, agent.try, parallel.settled, race and timeoutMs`
 
@@ -197,6 +197,8 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 - `nested_workflows_support_depth_4_and_reject_cycles`.
 - `worktree_creates_named_branch_and_removes_branch_when_unchanged`.
 - `cli_apply_check_and_apply_patches_from_preserved_worktree`.
+
+**Progreso:** implementada. La reanudación invalida desde la primera selección según el orden durable del journal. El sufijo es conservador porque JavaScript puede ramificar o consumir resultados sin declarar dependencias. El límite de profundidad es configurable hasta cuatro y los slots por profundidad acotan el total de memoria QuickJS a 256 MiB. El journal de eventos guarda el identificador del hijo, el de su padre y su estado. Los worktrees se registran antes de exponer su diff y `apply --check` verifica el parche sobre el repositorio original sin modificarlo.
 
 **Commit:** `feat(engine,codex): add selective resume, cycle-safe nested workflows and named worktrees`
 

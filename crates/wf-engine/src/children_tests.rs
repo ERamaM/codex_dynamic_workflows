@@ -115,7 +115,7 @@ async fn non_json_child_result_is_an_error() {
     assert_eq!(out.result, Value::Null);
 }
 #[tokio::test]
-async fn nested_workflow_throws() {
+async fn missing_nested_workflow_throws() {
     let (out, _, _) = run(
         "return await workflow('child');",
         &[(
@@ -125,12 +125,7 @@ async fn nested_workflow_throws() {
         SandboxMode::ReadOnly,
     )
     .await;
-    assert!(
-        out.result
-            .as_str()
-            .unwrap()
-            .contains("nested workflows are limited to one level")
-    );
+    assert!(out.result.as_str().unwrap().contains("missing child"));
 }
 #[tokio::test]
 async fn read_only_child_cannot_write_under_writable_parent() {
@@ -424,4 +419,83 @@ async fn child_workflow_validates_args_against_its_args_schema() {
         out.result
     );
     assert_eq!(backend.requests().unwrap(), [] as [wf_core::AgentSpec; 0]);
+}
+
+#[tokio::test]
+async fn nested_workflows_support_depth_4_and_reject_cycles() {
+    let children = [
+        ("one", "return await workflow('two');"),
+        ("two", "return await workflow('three');"),
+        ("three", "return await workflow('four');"),
+        ("four", "return 42;"),
+    ];
+    let (success, _, scheduler) = run(
+        "return await workflow('one');",
+        &children,
+        SandboxMode::ReadOnly,
+    )
+    .await;
+    assert_eq!(success.result, 42);
+    let events = scheduler.events().unwrap();
+    assert!(events.iter().any(|event| matches!(event, RunEvent::ChildStarted {name,depth:4,parent_child_id: Some(parent), ..} if name=="four" && parent=="child-3")));
+    assert!(events.iter().any(|event| matches!(event, RunEvent::ChildFinished {name,depth:4,status:RunStatus::Completed,..} if name=="four")));
+    let children = [
+        ("one", "return await workflow('two');"),
+        ("two", "return await workflow('one');"),
+    ];
+    let (cycle, _, _) = run(
+        "try {await workflow('one')} catch(error) {return String(error)}",
+        &children,
+        SandboxMode::ReadOnly,
+    )
+    .await;
+    assert!(
+        cycle.result.as_str().unwrap().contains("one -> two -> one"),
+        "{:?}",
+        cycle.result
+    );
+}
+
+#[tokio::test(start_paused = true)]
+async fn race_cancels_scoped_child_workflows_and_waits_for_their_agents() {
+    struct KeyedBackend;
+    impl wf_core::AgentBackend for KeyedBackend {
+        fn run(
+            &self,
+            spec: wf_core::AgentSpec,
+            _: tokio::sync::mpsc::Sender<wf_core::AgentEvent>,
+            cancel: tokio_util::sync::CancellationToken,
+        ) -> std::pin::Pin<Box<dyn std::future::Future<Output = AgentOutcome> + Send + '_>>
+        {
+            Box::pin(async move {
+                if spec.prompt == "slow" {
+                    cancel.cancelled().await;
+                    return AgentOutcome::Stopped;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+                AgentOutcome::Completed {
+                    text: "fast".into(),
+                    value: None,
+                    worktree: None,
+                }
+            })
+        }
+    }
+
+    let scheduler = Arc::new(
+        Scheduler::new(Arc::new(KeyedBackend), Limits::default(), None)
+            .unwrap()
+            .with_workflows(sources(&[("child", "return await agent('slow');")])),
+    );
+    let result = run_workflow(input("return await race([async ({workflow}) => {await Promise.resolve(); return await workflow('child')},()=>agent('fast')]);", SandboxMode::ReadOnly), scheduler.clone()).await;
+    assert_eq!(result.result, "fast");
+    let events = scheduler.events().unwrap();
+    assert!(events.iter().any(|event| matches!(event,RunEvent::ChildFinished { name,status:RunStatus::Stopped,.. } if name == "child")));
+    assert!(events.iter().any(|event| matches!(
+        event,
+        RunEvent::AgentFinished {
+            outcome: AgentOutcome::Stopped,
+            ..
+        }
+    )));
 }

@@ -1,9 +1,5 @@
 //! Content reuse with a conservative barrier for shared workspace writes.
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    fmt,
-    sync::Arc,
-};
+use std::{collections::BTreeMap, fmt, sync::Arc};
 use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, SandboxMode, WorktreeInfo};
 use wf_store::{JournalEntry, StoredOutcome};
 
@@ -28,16 +24,22 @@ struct Started {
     key: AgentKey,
     sandbox: SandboxMode,
     isolated: bool,
+    phase: Option<String>,
+    seq: u64,
+    revision: u32,
 }
 #[derive(Debug, Clone)]
 struct Completed {
     started: Started,
     id: String,
     outcome: StoredOutcome,
+    finish_seq: u64,
 }
 
 pub struct ReusePolicy {
     completed: BTreeMap<AgentKey, Completed>,
+    starts: BTreeMap<String, Started>,
+    uncertain_writes: BTreeMap<u32, u64>,
     pub(crate) repo: crate::repo::RepoReads,
     writing_started: bool,
     spent: u64,
@@ -74,12 +76,13 @@ impl ReusePolicy {
         }
         let mut repo = crate::repo::RepoReads::default();
         let mut active = BTreeMap::new();
-        let mut seen = BTreeSet::new();
+        let mut starts = BTreeMap::new();
+        let mut uncertain_writes = BTreeMap::new();
         let mut completed = BTreeMap::new();
         let mut spent = 0_u64;
         let mut next_id = 0;
         let mut previous_seq = 0;
-        let mut writing_started = false;
+        let mut revision = 0;
         for entry in entries {
             let seq = entry.seq();
             if let Some(seq) = seq {
@@ -94,9 +97,18 @@ impl ReusePolicy {
                     key,
                     sandbox,
                     isolated,
-                    ..
+                    phase,
+                    seq,
                 } => {
-                    if !seen.insert(agent_id.clone()) {
+                    let started = Started {
+                        key: key.clone(),
+                        sandbox: *sandbox,
+                        isolated: *isolated,
+                        phase: phase.clone(),
+                        seq: *seq,
+                        revision,
+                    };
+                    if starts.insert(agent_id.clone(), started.clone()).is_some() {
                         return Err("duplicate journal agent id".into());
                     }
                     if let Some(number) = agent_id
@@ -105,20 +117,13 @@ impl ReusePolicy {
                     {
                         next_id = next_id.max(number);
                     }
-                    active.insert(
-                        agent_id.clone(),
-                        Started {
-                            key: key.clone(),
-                            sandbox: *sandbox,
-                            isolated: *isolated,
-                        },
-                    );
+                    active.insert(agent_id.clone(), started);
                 }
                 JournalEntry::AgentFinished {
                     agent_id,
                     outcome,
                     tokens,
-                    ..
+                    seq,
                 } => {
                     let started = active
                         .remove(agent_id)
@@ -133,41 +138,74 @@ impl ReusePolicy {
                                 started,
                                 id: agent_id.clone(),
                                 outcome: outcome.clone(),
+                                finish_seq: *seq,
                             },
                         );
-                    } else if started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated {
-                        writing_started = true;
+                    } else {
+                        mark_uncertain_write(&mut uncertain_writes, &started);
                     }
                 }
                 JournalEntry::HostRead { read, .. } => repo.load(read)?,
                 JournalEntry::RepoInvalidated { .. } => repo.invalidate(),
-                JournalEntry::ScriptRevision { .. } => {}
+                JournalEntry::ScriptRevision {
+                    revision: current, ..
+                } => revision = *current,
             }
         }
-        for event in events {
-            if let RunEvent::AgentUpdate {
-                id,
-                event: AgentEvent::Tokens { input, output },
-            } = event
-                && active.contains_key(id)
-            {
-                spent = spent
-                    .checked_add(*input)
-                    .and_then(|total| total.checked_add(*output))
-                    .ok_or("interrupted token counter overflow")?;
-            }
+        spent = recover_usage(spent, events, &active)?;
+        for started in active.values() {
+            mark_uncertain_write(&mut uncertain_writes, started);
         }
-        writing_started |= active
-            .values()
-            .any(|started| started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated);
+        restore_legacy_phases(&mut starts, events);
+        let next_id = next_id.max(starts.len());
         Ok(Self {
             completed,
+            starts,
+            uncertain_writes,
             repo,
-            writing_started,
             spent,
-            next_id: next_id.max(seen.len()),
+            next_id,
+            writing_started: false,
             verifier: Arc::new(NoWorktreeReuse),
         })
+    }
+
+    /// Invalidate the first selected start or phase and any subsequent cached outcomes.
+    /// A workflow can branch on arbitrary JavaScript, so the journal order is a
+    /// conservative dependency boundary.
+    /// # Errors
+    /// Rejects unknown agent IDs, unknown phases and unsupported input sizes.
+    pub fn with_selection(
+        mut self,
+        rerun: &[String],
+        from_phase: Option<&str>,
+    ) -> Result<Self, String> {
+        if rerun.len() > 1000 {
+            return Err("rerun accepts at most 1000 agent IDs".into());
+        }
+        if rerun.is_empty() && from_phase.is_none() {
+            return Ok(self);
+        }
+        let mut cutoff = u64::MAX;
+        for id in rerun {
+            let started = self
+                .starts
+                .get(id)
+                .ok_or_else(|| format!("resume agent not found: {id}"))?;
+            cutoff = cutoff.min(started.seq);
+        }
+        if let Some(phase) = from_phase {
+            let start = self
+                .starts
+                .values()
+                .filter(|started| started.phase.as_deref() == Some(phase))
+                .map(|started| started.seq)
+                .min()
+                .ok_or_else(|| format!("resume phase not found: {phase}"))?;
+            cutoff = cutoff.min(start);
+        }
+        self.completed.retain(|_, entry| entry.finish_seq < cutoff);
+        Ok(self)
     }
 
     #[must_use]
@@ -222,14 +260,63 @@ impl ReusePolicy {
         }
         if spec.sandbox == SandboxMode::WorkspaceWrite {
             if !self.writing_started
+                && self.uncertain_writes.is_empty()
                 && let Some(cached) = cached
             {
                 return ReuseDecision::Reuse(cached.outcome.clone());
             }
             return ReuseDecision::Run;
         }
-        cached.map_or(ReuseDecision::Run, |cached| {
-            ReuseDecision::Reuse(cached.outcome.clone())
-        })
+        cached
+            .filter(|cached| {
+                !self.writing_started
+                    && self
+                        .uncertain_writes
+                        .get(&cached.started.revision)
+                        .is_none_or(|start| cached.finish_seq < *start)
+            })
+            .map_or(ReuseDecision::Run, |cached| {
+                ReuseDecision::Reuse(cached.outcome.clone())
+            })
+    }
+}
+
+fn mark_uncertain_write(boundaries: &mut BTreeMap<u32, u64>, started: &Started) {
+    if started.sandbox == SandboxMode::WorkspaceWrite && !started.isolated {
+        let cutoff = boundaries.entry(started.revision).or_insert(started.seq);
+        *cutoff = (*cutoff).min(started.seq);
+    }
+}
+
+fn recover_usage(
+    mut spent: u64,
+    events: &[RunEvent],
+    active: &BTreeMap<String, Started>,
+) -> Result<u64, String> {
+    for event in events {
+        if let RunEvent::AgentUpdate {
+            id,
+            event: AgentEvent::Tokens { input, output },
+        } = event
+            && active.contains_key(id)
+        {
+            spent = spent
+                .checked_add(*input)
+                .and_then(|total| total.checked_add(*output))
+                .ok_or("interrupted token counter overflow")?;
+        }
+    }
+    Ok(spent)
+}
+
+fn restore_legacy_phases(starts: &mut BTreeMap<String, Started>, events: &[RunEvent]) {
+    // Old journal records did not include phase. The matching event is its source.
+    for event in events {
+        if let RunEvent::AgentStarted { id, spec, .. } = event
+            && let Some(started) = starts.get_mut(id)
+            && started.phase.is_none()
+        {
+            started.phase.clone_from(&spec.phase);
+        }
     }
 }

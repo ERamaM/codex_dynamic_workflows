@@ -82,12 +82,20 @@ pub trait EngineHost: Send + Sync {
         Box::pin(async { Err(HostError::Catchable("repo provider unavailable".into())) })
     }
 
+    /// # Errors
+    /// Native hosts report unsuccessful persistence of the child lifecycle.
+    fn child_event(&self, _event: wf_core::RunEvent) -> Result<(), String> {
+        Ok(())
+    }
     fn fatal(&self, _message: &str) {}
     fn phase(&self, title: &str);
     fn log(&self, message: &str);
     fn spent(&self) -> u64;
     fn limit(&self, message: &str) {
         self.log(message);
+    }
+    fn workflow_stop_token(&self) -> CancellationToken {
+        CancellationToken::new()
     }
     fn stopped(&self) -> bool {
         false
@@ -321,10 +329,11 @@ fn bind_agent(
 pub(crate) async fn execute(
     input: RunInput,
     host: Arc<dyn EngineHost>,
-    depth: usize,
+    ancestry: Vec<crate::children::ChildFrame>,
     children: Arc<crate::children::ChildRuntime>,
 ) -> Result<Value, String> {
-    if input.limits.script_memory > 64 * 1024 * 1024 {
+    let memory_limit = crate::children::memory_limit(ancestry.len());
+    if input.limits.script_memory > memory_limit && ancestry.is_empty() {
         host.limit("script memory capped at 64 MiB");
     }
     if input.limits.script_stall > std::time::Duration::from_secs(30) {
@@ -332,7 +341,7 @@ pub(crate) async fn execute(
     }
     let runtime = AsyncRuntime::new().map_err(|error| error.to_string())?;
     runtime
-        .set_memory_limit(input.limits.script_memory.min(64 * 1024 * 1024))
+        .set_memory_limit(input.limits.script_memory.min(memory_limit))
         .await;
     let clock = Arc::new(Mutex::new(ScriptClock::default()));
     input.script.meta.validate_args(&input.args)?;
@@ -371,7 +380,7 @@ pub(crate) async fn execute(
                 &ctx,
                 host.clone(),
                 input.script.meta.sandbox,
-                scopes,
+                scopes.clone(),
                 errors.clone(),
                 fatal.clone(),
             )
@@ -380,10 +389,10 @@ pub(crate) async fn execute(
                 &ctx,
                 host.clone(),
                 input.clone(),
-                depth,
+                ancestry,
                 children.clone(),
                 clock.clone(),
-                errors.clone(),
+                (errors.clone(), scopes),
             )
             .map_err(convert)?;
             bind_activity(&ctx, host.clone(), children).map_err(convert)?;
@@ -426,20 +435,23 @@ fn bind_child(
     ctx: &rquickjs::Ctx<'_>,
     host: Arc<dyn EngineHost>,
     input: RunInput,
-    depth: usize,
+    ancestry: Vec<crate::children::ChildFrame>,
     children: Arc<crate::children::ChildRuntime>,
     clock: Arc<Mutex<ScriptClock>>,
-    errors: Arc<AtomicUsize>,
+    (errors, scopes): (Arc<AtomicUsize>, Arc<crate::race::RaceScopes>),
 ) -> rquickjs::Result<()> {
     let child = Function::new(
         ctx.clone(),
-        Async(move |reference: String, args: String| {
+        Async(move |reference: String, args: String, group: u32| {
             let host = host.clone();
             let input = input.clone();
+            let ancestry = ancestry.clone();
             let children = children.clone();
             let clock = clock.clone();
             let errors = errors.clone();
+            let scope = scopes.enter(group);
             async move {
+                let scope = scope.map_err(host_error)?;
                 host_call(&errors, async move {
                     let reference =
                         serde_json::from_str(&reference).map_err(|e| host_error(e.to_string()))?;
@@ -447,7 +459,15 @@ fn bind_child(
                     let args =
                         serde_json::from_str(&args).map_err(|e| host_error(e.to_string()))?;
                     // A child has a watchdog for its own VM. Charge the parent only for its own work.
-                    let run = crate::children::run(reference, args, input, host, depth, children);
+                    let run = crate::children::run(
+                        reference,
+                        args,
+                        input,
+                        host,
+                        ancestry,
+                        children,
+                        scope.token(),
+                    );
                     metered(&clock, run, false)
                         .await
                         .map(|value| (value, true))
@@ -549,7 +569,7 @@ pub async fn run_workflow(input: RunInput, host: Arc<dyn EngineHost>) -> RunOutp
     let result = execute(
         input,
         host.clone(),
-        0,
+        Vec::new(),
         Arc::new(crate::children::ChildRuntime::default()),
     )
     .await;
