@@ -23,10 +23,10 @@ pub fn uninstall_with_purge(paths: &InstallPaths, purge: bool) -> Result<Install
     let (before, mut doc) = install::config(paths)?;
     let mut report = InstallReport::default();
     if let Some(server) = doc.get("mcp_servers").and_then(|m| m.get("codex-wf")) {
-        if server.to_string() == manifest.server {
+        if install::owned_server(paths, &manifest, server) {
             if let Some(table) = doc
                 .get_mut("mcp_servers")
-                .and_then(toml_edit::Item::as_table_mut)
+                .and_then(toml_edit::Item::as_table_like_mut)
             {
                 table.remove("codex-wf");
             }

@@ -1,7 +1,8 @@
 use std::path::Path;
 use wf_watch::{SessionHost, SessionRef};
 pub(super) fn hosted(root: &Path, thread: Option<&str>) -> Result<Option<SessionRef>, String> {
-    let Some(host) = std::env::var_os("CODEX_WF_SESSION_HOST") else {
+    let Some(host) = std::env::var_os("CODEX_WF_SESSION_HOST").filter(|host| !host.is_empty())
+    else {
         return Ok(None);
     };
     let host = host.into_string().map_err(|_| "invalid host id")?;

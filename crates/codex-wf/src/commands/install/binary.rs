@@ -39,25 +39,40 @@ pub(super) fn ensure_inactive(root: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn copy(paths: &InstallPaths, old: Option<&Manifest>) -> Result<(String, bool), String> {
-    let source = read_file(&paths.executable)?.ok_or("source binary missing")?;
-    let hash = digest(&source);
+pub(super) fn verify_target(
+    paths: &InstallPaths,
+    source: &[u8],
+    known: &[&Manifest],
+) -> Result<bool, String> {
     let target = paths.installed_binary();
     if let Some(bytes) = read_file(&target)? {
         if bytes == source {
-            return Ok((hash, false));
+            return Ok(false);
         }
-        if old
-            .and_then(|m| m.binary_hash.as_ref())
-            .is_none_or(|owned| *owned != digest(&bytes))
+        let actual = digest(&bytes);
+        if !known
+            .iter()
+            .any(|manifest| manifest.binary_hash.as_ref() == Some(&actual))
         {
             return Err(
                 "installed binary has user changes or no ownership manifest; preserving it".into(),
             );
         }
     }
+    Ok(true)
+}
+
+pub(super) fn copy(
+    paths: &InstallPaths,
+    source: &[u8],
+    known: &[&Manifest],
+) -> Result<bool, String> {
+    if !verify_target(paths, source, known)? {
+        return Ok(false);
+    }
+    let target = paths.installed_binary();
     safe_dir(&paths.state_root.join("bin"))?;
-    atomic(&target, &source)
+    replace(&target, source)
         .map_err(|e| format!("cannot replace binary; close active processes and retry: {e}"))?;
     #[cfg(unix)]
     {
@@ -65,7 +80,41 @@ pub(super) fn copy(paths: &InstallPaths, old: Option<&Manifest>) -> Result<(Stri
         fs::set_permissions(&target, fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
-    Ok((hash, true))
+    Ok(true)
+}
+
+#[cfg(not(windows))]
+fn replace(target: &Path, source: &[u8]) -> Result<(), String> {
+    atomic(target, source)
+}
+
+#[cfg(windows)]
+fn replace(target: &Path, source: &[u8]) -> Result<(), String> {
+    let Err(error) = atomic(target, source) else {
+        return Ok(());
+    };
+    if !target.is_file() {
+        return Err(error);
+    }
+    let previous = target.with_file_name(format!(
+        "codex-wf-replaced-{}.exe",
+        uuid::Uuid::new_v4().simple()
+    ));
+    fs::rename(target, &previous)
+        .map_err(|rename| format!("{error}; cannot stage existing binary: {rename}"))?;
+    if let Err(error) = atomic(target, source) {
+        fs::rename(&previous, target).map_err(|restore| {
+            format!("{error}; cannot restore {}: {restore}", previous.display())
+        })?;
+        return Err(error);
+    }
+    if let Err(error) = fs::remove_file(&previous) {
+        eprintln!(
+            "Could not remove replaced binary {}: {error}",
+            previous.display()
+        );
+    }
+    Ok(())
 }
 pub(super) fn remove(
     paths: &InstallPaths,

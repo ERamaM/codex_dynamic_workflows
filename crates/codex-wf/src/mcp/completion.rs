@@ -38,10 +38,10 @@ pub async fn wait_for_result(root: &Path, id: &str, timeout: Duration) -> Result
             let (terminal, reason) =
                 classify(result["status"].as_str().ok_or("missing workflow status")?)?;
             let timed_out = reason == "running" && tokio::time::Instant::now() >= deadline;
-            if reason == "running" && !timed_out {
+            if reason == "running" && !timed_out && !timeout.is_zero() {
                 continue;
             }
-            result["wait"] = json!({"terminal":terminal,"timedOut":timed_out,"reason":reason});
+            result["wait"] = json!({"terminal":terminal,"timedOut":timed_out && !timeout.is_zero(),"reason":reason});
             return Ok(result);
         }
         tokio::time::sleep_until(

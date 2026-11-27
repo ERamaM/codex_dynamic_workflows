@@ -38,20 +38,40 @@ impl WatchState {
         self.app.extend_runs(models);
         Ok(())
     }
-    pub(super) fn poll_watches(&mut self) -> Result<(), String> {
+    pub(super) fn poll_watches(&mut self, discover: bool) -> Result<(), String> {
         for entry in &mut self.watches {
             let model = self
                 .app
                 .models
                 .get_mut(entry.index)
                 .ok_or("watcher panel model missing")?;
+            if !entry
+                .paths
+                .state()
+                .try_exists()
+                .map_err(|error| error.to_string())?
+            {
+                self.app.notice = Some(format!("Watcher {} was removed", entry.paths.id()));
+                self.app.set_alive(entry.paths.id(), false);
+                continue;
+            }
+            if !discover && model.terminal.is_some() {
+                continue;
+            }
             for event in entry.reader.poll().map_err(|e| e.to_string())? {
                 if matches!(&event,RunEvent::RunStarted{run_id,..} if run_id!=entry.paths.id()) {
                     return Err("watcher log id mismatch".into());
                 }
                 model.apply(&event);
             }
-            let state = watcher::status(&self.root, entry.paths.id())?;
+            let state = match watcher::status(&self.root, entry.paths.id()) {
+                Ok(state) => state,
+                Err(_) if entry.paths.state().try_exists().is_ok_and(|exists| !exists) => {
+                    self.app.set_alive(entry.paths.id(), false);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let alive = state.status == "running";
             if !alive
                 && !matches!(state.status.as_str(), "prepared" | "approved")

@@ -1,3 +1,4 @@
+use super::tokens::StagedRun;
 use super::{PendingStart, WorkflowService};
 use crate::{
     commands,
@@ -114,7 +115,11 @@ impl WorkflowService {
                 .budget
                 .or_else(|| previous.as_ref().and_then(|c| c.budget)),
         );
-        config.source_path = source_path;
+        config.source_path = source_path.or_else(|| {
+            previous
+                .as_ref()
+                .and_then(|config| config.source_path.clone())
+        });
         config.source_origin = origin;
         if let Some(WorkflowOwner::Hosted(session)) = &owner {
             config.notification_session = Some(session.clone());
@@ -129,6 +134,7 @@ impl WorkflowService {
             })
         });
         let candidate = commands::prepare_run(&self.root, &source, &config)?;
+        let staging = StagedRun(Some(candidate.clone()));
         let (mut preview, references) =
             commands::preview_with_references(&candidate, resume.as_ref())?;
         config.prepared_references = references;
@@ -148,7 +154,7 @@ impl WorkflowService {
         }
         let run_id = commands::run_id(&candidate)?;
         let token = uuid::Uuid::new_v4().to_string();
-        let pending = PendingStart::new(candidate, resume, preview.clone())?;
+        let pending = PendingStart::new(candidate, resume, preview.clone(), staging)?;
         self.tokens.insert(token.clone(), pending);
         Ok(PreparedWorkflow {
             token,
@@ -212,7 +218,7 @@ fn select_source(
                 .and_then(|workflow| workflow.source.file_path().map(PathBuf::from))
         })
         .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
-        .map(|p| p.canonicalize().map_err(|e| e.to_string()))
+        .map(|p| wf_store::canonicalize_display(&p).map_err(|e| e.to_string()))
         .transpose()?;
     let source = if let Some(script) = request.script.take() {
         script

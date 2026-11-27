@@ -62,7 +62,7 @@ async fn wait_timeout_does_not_stop_or_restart_the_live_workflow() {
             .unwrap();
         assert_eq!(result["status"], "running");
         assert_eq!(result["wait"]["terminal"], false);
-        assert_eq!(result["wait"]["timedOut"], true);
+        assert_eq!(result["wait"]["timedOut"], false);
         assert_eq!(backend.active(), 1);
         assert!(
             tokio::time::timeout(

@@ -13,7 +13,7 @@ pub struct WatchPaths {
 }
 impl WatchPaths {
     /// # Errors
-    /// Rejects nonportable ids, relative roots and linked/reparse ancestors.
+    /// Rejects nonportable ids, relative roots and links within the state root.
     pub fn open(root: &Path, id: &str) -> Result<Self, String> {
         if !root.is_absolute()
             || id.is_empty()
@@ -24,8 +24,14 @@ impl WatchPaths {
         {
             return Err("invalid watcher root or id".into());
         }
-        let directory = root.join("watchers").join(id);
-        for ancestor in directory.ancestors() {
+        let root = match wf_store::canonicalize_display(root) {
+            Ok(root) => root,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => root.to_path_buf(),
+            Err(error) => return Err(error.to_string()),
+        };
+        let watchers = root.join("watchers");
+        let directory = watchers.join(id);
+        for ancestor in [&watchers, &directory] {
             let meta = match fs::symlink_metadata(ancestor) {
                 Ok(meta) => meta,
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
@@ -42,7 +48,7 @@ impl WatchPaths {
             }
         }
         Ok(Self {
-            root: root.into(),
+            root,
             directory,
             id: id.into(),
         })

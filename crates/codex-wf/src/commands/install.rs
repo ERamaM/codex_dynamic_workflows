@@ -127,7 +127,21 @@ pub(super) fn safe_dir(path: &Path) -> Result<(), String> {
                 builder.mode(0o700);
                 builder
             };
-            builder.create(path).map_err(|e| e.to_string())
+            match builder.create(path) {
+                Ok(()) => Ok(()),
+                Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {
+                    let meta = fs::symlink_metadata(path).map_err(|error| error.to_string())?;
+                    if meta.is_dir() && !linked(&meta) {
+                        Ok(())
+                    } else {
+                        Err(format!(
+                            "refusing linked or non-directory path: {}",
+                            path.display()
+                        ))
+                    }
+                }
+                Err(error) => Err(error.to_string()),
+            }
         }
         Err(e) => Err(e.to_string()),
     }
@@ -186,10 +200,59 @@ pub(super) fn lock(paths: &InstallPaths) -> Result<fs::File, String> {
         .map_err(|e| format!("another installation operation is active: {e}"))?;
     Ok(file)
 }
-pub(super) fn manifest(paths: &InstallPaths) -> Result<Option<Manifest>, String> {
-    read_file(&paths.state_root.join("install.json"))?
+fn read_manifest(paths: &InstallPaths, name: &str) -> Result<Option<Manifest>, String> {
+    read_file(&paths.state_root.join(name))?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
         .transpose()
+}
+pub(super) fn manifest(paths: &InstallPaths) -> Result<Option<Manifest>, String> {
+    read_manifest(paths, "install.json")
+}
+
+pub(super) fn pending_manifest(paths: &InstallPaths) -> Result<Option<Manifest>, String> {
+    read_manifest(paths, "install.pending.json")
+}
+
+pub(super) fn same_server(saved: &str, current: &Item) -> bool {
+    fn semantic(value: &str) -> Option<serde_json::Value> {
+        if value.trim_start().starts_with('{') {
+            return toml_edit::de::from_str::<serde_json::Value>(&format!("server = {value}"))
+                .ok()?
+                .get("server")
+                .cloned();
+        }
+        toml_edit::de::from_str(value).ok()
+    }
+    let current = if saved.trim_start().starts_with('{') {
+        let Ok(value) = current.clone().into_value() else {
+            return false;
+        };
+        value.to_string()
+    } else {
+        current.to_string()
+    };
+    semantic(saved).is_some_and(|saved| semantic(&current).as_ref() == Some(&saved))
+}
+
+pub(super) fn owned_server(paths: &InstallPaths, manifest: &Manifest, item: &Item) -> bool {
+    if !same_server(&manifest.server, item) {
+        return false;
+    }
+    manifest.server.trim_start().starts_with('{')
+        || item
+            .get("env")
+            .and_then(Item::as_table_like)
+            .is_some_and(|env| {
+                env.len() == 2
+                    && [
+                        ("CODEX_HOME", &paths.codex_home),
+                        ("CODEX_WF_HOME", &paths.state_root),
+                    ]
+                    .into_iter()
+                    .all(|(key, path)| {
+                        env.get(key).and_then(Item::as_str).map(Path::new) == Some(path.as_path())
+                    })
+            })
 }
 pub(super) fn config(paths: &InstallPaths) -> Result<(Option<Vec<u8>>, DocumentMut), String> {
     let bytes = read_file(&paths.codex_home.join("config.toml"))?;
@@ -248,67 +311,106 @@ pub async fn install(
     let _lock = lock(paths)?;
     safe_dir(&paths.codex_home)?;
     let old = manifest(paths)?;
+    let pending = pending_manifest(paths)?;
     binary::ensure_inactive(&paths.state_root)?;
-    if let Some(version) = old.as_ref().and_then(|m| m.version.as_deref())
-        && semver::Version::parse(version).map_err(|e| e.to_string())?
-            > semver::Version::parse(env!("CARGO_PKG_VERSION")).map_err(|e| e.to_string())?
-    {
-        return Err("refusing an installation downgrade".into());
-    }
-    if old.as_ref().is_some_and(|m| m.home != paths.codex_home) {
-        return Err("state root belongs to a different CODEX_HOME".into());
-    }
+    let known = [old.as_ref(), pending.as_ref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    validate_manifests(paths, &known)?;
     let (before, mut doc) = config(paths)?;
     let existing = doc.get("mcp_servers").and_then(|m| m.get("codex-wf"));
     if let Some(server) = existing
-        && old.as_ref().is_none_or(|m| m.server != server.to_string())
+        && !known
+            .iter()
+            .any(|manifest| owned_server(paths, manifest, server))
     {
         return Err(
             "reserved MCP name codex-wf is already configured or was modified; preserving it"
                 .into(),
         );
     }
-    validate_assets(paths, old.as_ref())?;
+    let (files, writes) = plan_assets(paths, &known)?;
     let server = registered_server(paths, backend).await?;
-    if doc.get("mcp_servers").is_none() {
-        let mut table = Table::new();
-        table.set_implicit(true);
-        doc["mcp_servers"] = Item::Table(table);
+    let server_text = server
+        .clone()
+        .into_value()
+        .map_err(|_| "MCP registration must be a TOML value")?
+        .to_string();
+    if !existing.is_some_and(|current| same_server(&server_text, current)) {
+        let servers = table_entry(doc.as_table_mut(), "mcp_servers")?;
+        servers.insert("codex-wf", server);
     }
-    doc["mcp_servers"]["codex-wf"] = server;
     let after = doc.to_string();
     let changed = before.as_deref() != Some(after.as_bytes());
     let mut report = InstallReport {
         changed,
         ..InstallReport::default()
     };
-    let mut files = old.as_ref().map(|m| m.files.clone()).unwrap_or_default();
     // Detect a separate Codex/editor write while the disposable CLI was running.
     if read_file(&paths.codex_home.join("config.toml"))? != before {
         return Err("config.toml changed during installation; preserving the newer file".into());
     }
-    let (binary_hash, binary_changed) = binary::copy(paths, old.as_ref())?;
+    let source = read_file(&paths.executable)?.ok_or("source binary missing")?;
+    let binary_hash = digest(&source);
+    let manifest = Manifest {
+        home: paths.codex_home.clone(),
+        executable: paths.installed_binary(),
+        binary_hash: Some(binary_hash),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        server: server_text,
+        files,
+        config_existed: known.first().map_or(before.is_some(), |m| m.config_existed),
+    };
+    let pending_path = paths.state_root.join("install.pending.json");
+    let encoded = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+    binary::verify_target(paths, &source, &known)?;
+    atomic(&pending_path, &encoded)?;
+    let binary_changed = binary::copy(paths, &source, &known)?;
     report.changed |= binary_changed;
     report.binary = Some(paths.installed_binary());
     if changed {
         report.backup = backup(paths, before.as_deref())?;
         atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
     }
-    install_assets(paths, &mut files, &mut report)?;
-    let manifest = Manifest {
-        home: paths.codex_home.clone(),
-        executable: paths.installed_binary(),
-        binary_hash: Some(binary_hash),
-        version: Some(env!("CARGO_PKG_VERSION").into()),
-        server: doc["mcp_servers"]["codex-wf"].to_string(),
-        files,
-        config_existed: old.as_ref().map_or(before.is_some(), |m| m.config_existed),
-    };
-    atomic(
-        &paths.state_root.join("install.json"),
-        &serde_json::to_vec_pretty(&manifest).map_err(|e| e.to_string())?,
-    )?;
+    for (relative, content) in writes {
+        atomic(&paths.codex_home.join(relative), content.as_bytes())?;
+        report.changed = true;
+    }
+    atomic(&paths.state_root.join("install.json"), &encoded)?;
+    fs::remove_file(pending_path).map_err(|error| error.to_string())?;
     Ok(report)
+}
+
+fn validate_manifests(paths: &InstallPaths, manifests: &[&Manifest]) -> Result<(), String> {
+    for manifest in manifests {
+        if manifest.home != paths.codex_home || manifest.executable != paths.installed_binary() {
+            return Err("state root belongs to a different installation".into());
+        }
+        if let Some(version) = manifest.version.as_deref()
+            && semver::Version::parse(version).map_err(|error| error.to_string())?
+                > semver::Version::parse(env!("CARGO_PKG_VERSION"))
+                    .map_err(|error| error.to_string())?
+        {
+            return Err("refusing an installation downgrade".into());
+        }
+    }
+    Ok(())
+}
+
+fn table_entry<'a>(
+    parent: &'a mut dyn toml_edit::TableLike,
+    key: &str,
+) -> Result<&'a mut dyn toml_edit::TableLike, String> {
+    if parent.get(key).is_none() {
+        let mut table = Table::new();
+        table.set_implicit(true);
+        parent.insert(key, Item::Table(table));
+    }
+    parent
+        .get_mut(key)
+        .and_then(Item::as_table_like_mut)
+        .ok_or_else(|| format!("{key} must be a TOML table"))
 }
 
 async fn registered_server(
@@ -338,23 +440,39 @@ async fn registered_server(
     let defaults = crate::embedded::MCP_CONFIG
         .parse::<DocumentMut>()
         .map_err(|e| e.to_string())?;
-    server["args"] = defaults["mcp_servers"]["codex-wf"]["args"].clone();
+    let args = defaults
+        .get("mcp_servers")
+        .and_then(|item| item.get("codex-wf"))
+        .and_then(|item| item.get("args"))
+        .cloned()
+        .ok_or("embedded MCP args missing")?;
+    let server_table = server
+        .as_table_like_mut()
+        .ok_or("MCP registration must be a TOML table")?;
+    server_table.insert("args", args);
     let mut variables = toml_edit::Array::new();
     for name in ENV_VARS {
         variables.push(*name);
     }
-    server["env_vars"] = value(variables);
-    server["env"]["CODEX_HOME"] = value(
-        paths
-            .codex_home
-            .to_str()
-            .ok_or("CODEX_HOME is not Unicode")?,
+    server_table.insert("env_vars", value(variables));
+    let env = table_entry(server_table, "env")?;
+    env.insert(
+        "CODEX_HOME",
+        value(
+            paths
+                .codex_home
+                .to_str()
+                .ok_or("CODEX_HOME is not Unicode")?,
+        ),
     );
-    server["env"]["CODEX_WF_HOME"] = value(
-        paths
-            .state_root
-            .to_str()
-            .ok_or("state root is not Unicode")?,
+    env.insert(
+        "CODEX_WF_HOME",
+        value(
+            paths
+                .state_root
+                .to_str()
+                .ok_or("state root is not Unicode")?,
+        ),
     );
     Ok(server)
 }
@@ -369,39 +487,33 @@ pub(super) fn remove_binary(
     binary::remove(paths, manifest)
 }
 
-fn validate_assets(paths: &InstallPaths, old: Option<&Manifest>) -> Result<(), String> {
-    for (relative, contents) in SKILLS {
-        let target = paths.codex_home.join(relative);
-        if let Some(bytes) = read_file(&target)? {
-            let unchanged = old
-                .and_then(|m| m.files.get(*relative))
-                .is_some_and(|hash| *hash == digest(&bytes));
-            if !unchanged && bytes != contents.as_bytes() {
-                return Err(format!(
-                    "skill file has user changes; preserving {}",
-                    target.display()
-                ));
-            }
-        }
-    }
-    Ok(())
-}
+type AssetPlan = (BTreeMap<String, String>, Vec<(&'static str, &'static str)>);
 
-fn install_assets(
-    paths: &InstallPaths,
-    files: &mut BTreeMap<String, String>,
-    report: &mut InstallReport,
-) -> Result<(), String> {
-    for (relative, contents) in SKILLS {
-        let path = paths.codex_home.join(relative);
-        let current = read_file(&path)?;
-        if current.as_deref() != Some(contents.as_bytes()) {
-            atomic(&path, contents.as_bytes())?;
-            files.insert((*relative).into(), digest(contents.as_bytes()));
-            report.changed = true;
-        } else if files.contains_key(*relative) {
-            files.insert((*relative).into(), digest(contents.as_bytes()));
+fn plan_assets(paths: &InstallPaths, known: &[&Manifest]) -> Result<AssetPlan, String> {
+    let mut files = BTreeMap::new();
+    let mut writes = Vec::new();
+    for &(relative, contents) in SKILLS {
+        let target = paths.codex_home.join(relative);
+        let current = read_file(&target)?;
+        let desired = Some(contents.as_bytes());
+        let owned = current.as_ref().is_some_and(|bytes| {
+            let hash = digest(bytes);
+            known
+                .iter()
+                .any(|manifest| manifest.files.get(relative) == Some(&hash))
+        });
+        if current.is_some() && current.as_deref() != desired && !owned {
+            return Err(format!(
+                "skill file has user changes; preserving {}",
+                target.display()
+            ));
+        }
+        if owned || current.as_deref() != desired {
+            files.insert(relative.into(), digest(contents.as_bytes()));
+        }
+        if current.as_deref() != desired {
+            writes.push((relative, contents));
         }
     }
-    Ok(())
+    Ok((files, writes))
 }

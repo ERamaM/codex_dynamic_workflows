@@ -7,6 +7,7 @@ use std::{
 };
 use wf_core::{AgentOutcome, RunEvent};
 use wf_store::{JournalEntry, RunDir, RunLock};
+mod resources;
 
 #[derive(Debug, Clone)]
 pub struct CleanOptions {
@@ -132,14 +133,23 @@ pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, St
             return Err("cleanup root cannot contain links".into());
         }
     }
-    let runs = root.join("runs");
-    if !runs.try_exists().map_err(|e| e.to_string())? {
-        return Ok(report);
-    }
-    if linked(&runs)? {
-        return Err("runs directory cannot be linked".into());
-    }
-    let runs = runs.canonicalize().map_err(|e| e.to_string())?;
+    let runs = existing_dir(&root.join("runs"))?;
+    let trash = if options.apply {
+        let trash = root.join("trash");
+        if runs.is_some() || trash.try_exists().map_err(|error| error.to_string())? {
+            super::install::safe_dir(&trash)?;
+            let trash = trash.canonicalize().map_err(|error| error.to_string())?;
+            drain_tombstones(&trash, &mut report)?;
+            if let Some(runs) = &runs {
+                drain_tombstones(runs, &mut report)?;
+            }
+            Some(trash)
+        } else {
+            None
+        }
+    } else {
+        None
+    };
     for dir in commands::list_runs(root)? {
         let check = guard_tree(dir.path()).and_then(|()| eligible(&dir, options));
         let lease = match check.and_then(|()| RunLock::acquire(&dir).map_err(|e| e.to_string())) {
@@ -153,48 +163,110 @@ pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, St
             }
         };
         report.candidates.push(dir.path().into());
-        if !options.apply {
+        let (Some(runs), Some(trash)) = (&runs, &trash) else {
             continue;
+        };
+        match remove_run(&dir, runs, trash, options, lease) {
+            Ok(path) => report.removed.push(path),
+            Err(reason) => report.skipped.push(CleanSkip {
+                path: dir.path().into(),
+                reason,
+            }),
         }
-        // Recheck under the kernel lease, then remove only a direct child of the
-        // resolved runs directory. Rename prevents a new runner claiming this path.
-        guard_tree(dir.path())?;
-        eligible(&dir, options)?;
-        let target = dir.path().canonicalize().map_err(|e| e.to_string())?;
-        if target.parent() != Some(runs.as_path()) {
-            return Err("cleanup target escaped runs directory".into());
-        }
-        let tombstone = runs.join(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
-        if tombstone.parent() != Some(runs.as_path()) {
-            return Err("cleanup destination escaped runs directory".into());
-        }
-        let marker = target.join(".cleaning");
-        // Windows refuses renaming a directory containing a locked file. Claim
-        // persistently while leased; all new RunLock acquisitions reject the claim.
-        let claim = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(&marker)
-            .map_err(|e| e.to_string())?;
-        claim.sync_all().map_err(|e| e.to_string())?;
-        drop(claim);
-        drop(lease);
-        if let Err(error) = fs::rename(&target, &tombstone) {
-            fs::remove_file(&marker)
-                .map_err(|e| format!("cleanup claim retained at {}: {e}", marker.display()))?;
-            return Err(format!(
-                "cannot claim cleanup target {}: {error}",
-                target.display()
-            ));
-        }
-        guard_tree(&tombstone)?;
-        fs::remove_dir_all(&tombstone).map_err(|e| {
-            format!(
-                "cleanup incomplete; retained at {}: {e}",
-                tombstone.display()
-            )
-        })?;
-        report.removed.push(target);
+    }
+    if options.apply {
+        resources::prune(root, options, &mut report)?;
     }
     Ok(report)
+}
+
+fn existing_dir(path: &Path) -> Result<Option<PathBuf>, String> {
+    wf_store::refuse_links(path).map_err(|error| error.to_string())?;
+    match path.canonicalize() {
+        Ok(path) if path.is_dir() => Ok(Some(path)),
+        Ok(_) => Err("expected cleanup directory".into()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error.to_string()),
+    }
+}
+
+fn direct_child(path: &Path, parent: &Path) -> Result<PathBuf, String> {
+    wf_store::refuse_links(path).map_err(|error| error.to_string())?;
+    let canonical = path.canonicalize().map_err(|error| error.to_string())?;
+    if canonical.parent() != Some(parent) {
+        return Err("cleanup target escaped its directory".into());
+    }
+    Ok(canonical)
+}
+
+fn remove_tombstone(path: &Path, parent: &Path) -> Result<PathBuf, String> {
+    let target = direct_child(path, parent)?;
+    guard_tree(&target)?;
+    if !target.join(".cleaning").is_file() {
+        return Err("cleanup marker missing; preserving directory".into());
+    }
+    fs::remove_dir_all(&target).map_err(|error| {
+        format!(
+            "cleanup incomplete; retained at {}: {error}",
+            target.display()
+        )
+    })?;
+    Ok(target)
+}
+
+fn drain_tombstones(parent: &Path, report: &mut CleanReport) -> Result<(), String> {
+    for entry in fs::read_dir(parent).map_err(|error| error.to_string())? {
+        let entry = entry.map_err(|error| error.to_string())?;
+        if entry
+            .file_name()
+            .to_str()
+            .and_then(|name| name.strip_prefix("cleaning-"))
+            .is_none_or(|id| uuid::Uuid::parse_str(id).is_err())
+        {
+            continue;
+        }
+        let path = entry.path();
+        match remove_tombstone(&path, parent) {
+            Ok(target) => report.removed.push(target),
+            Err(reason) => report.skipped.push(CleanSkip { path, reason }),
+        }
+    }
+    Ok(())
+}
+
+fn remove_run(
+    dir: &RunDir,
+    runs: &Path,
+    trash: &Path,
+    options: &CleanOptions,
+    lease: RunLock,
+) -> Result<PathBuf, String> {
+    guard_tree(dir.path())?;
+    eligible(dir, options)?;
+    let target = direct_child(dir.path(), runs)?;
+    let tombstone = trash.join(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
+    let marker = target.join(".cleaning");
+    // Release the kernel lock after publishing the claim so Windows can rename the directory.
+    let claim = fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&marker)
+        .map_err(|error| error.to_string())?;
+    let synced = claim.sync_all();
+    drop(claim);
+    if let Err(error) = synced {
+        let _ = fs::remove_file(&marker);
+        return Err(error.to_string());
+    }
+    drop(lease);
+    if let Err(error) = fs::rename(&target, &tombstone) {
+        fs::remove_file(&marker)
+            .map_err(|error| format!("cleanup claim retained at {}: {error}", marker.display()))?;
+        return Err(format!(
+            "cannot claim cleanup target {}: {error}",
+            target.display()
+        ));
+    }
+    remove_tombstone(&tombstone, trash)?;
+    Ok(target)
 }

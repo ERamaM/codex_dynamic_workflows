@@ -1,7 +1,7 @@
 use crate::{commands, control, runner};
 use std::{
     path::{Path, PathBuf},
-    time::{Duration, SystemTime},
+    time::{Duration, Instant, SystemTime},
 };
 use wf_core::{ControlCommand, RunEvent, RunStatus};
 use wf_store::RunDir;
@@ -23,6 +23,7 @@ pub struct WatchState {
     only: Option<String>,
     entries: Vec<Entry>,
     watches: Vec<watches::WatchEntry>,
+    last_discovery: Option<Instant>,
 }
 impl WatchState {
     /// # Errors
@@ -34,15 +35,17 @@ impl WatchState {
             only: only.map(str::to_owned),
             entries: vec![],
             watches: vec![],
+            last_discovery: None,
         };
         state.poll()?;
         Ok(state)
     }
     fn discover(&mut self) -> Result<(), String> {
         let dirs = if let Some(id) = &self.only {
-            if commands::watcher::WatchPaths::open(&self.root, id)?
-                .spec()
-                .is_file()
+            if commands::watcher::WatchPaths::open(&self.root, id)
+                .is_ok_and(|paths| paths.spec().is_file())
+                || self.entries.iter().any(|entry| entry.id == *id)
+                || self.watches.iter().any(|entry| entry.paths.id() == id)
             {
                 vec![]
             } else {
@@ -92,13 +95,33 @@ impl WatchState {
     /// # Errors
     /// Waits for missing/partial event files; rejects corrupt complete data and mismatched run ids.
     pub fn poll(&mut self) -> Result<(), String> {
-        self.discover()?;
+        let discover = self
+            .last_discovery
+            .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
+            || (self.entries.is_empty() && self.watches.is_empty());
+        if discover {
+            self.discover()?;
+            self.last_discovery = Some(Instant::now());
+        }
         for entry in &mut self.entries {
             let model = self
                 .app
                 .models
                 .get_mut(entry.index)
                 .ok_or("panel model missing")?;
+            if !entry
+                .dir
+                .state_path()
+                .try_exists()
+                .map_err(|error| error.to_string())?
+            {
+                self.app.notice = Some(format!("Run {} was removed", entry.id));
+                self.app.set_alive(&entry.id, false);
+                continue;
+            }
+            if !discover && model.terminal.is_some() {
+                continue;
+            }
             for event in entry.reader.poll().map_err(|e| e.to_string())? {
                 if let RunEvent::RunStarted { run_id, .. } = &event
                     && *run_id != entry.id
@@ -112,7 +135,21 @@ impl WatchState {
                     .ok()
                     .and_then(|m| m.created().ok());
             }
-            let state = runner::status(&entry.dir)?;
+            let state = match runner::status(&entry.dir) {
+                Ok(state) => state,
+                Err(_)
+                    if entry
+                        .dir
+                        .state_path()
+                        .try_exists()
+                        .is_ok_and(|exists| !exists) =>
+                {
+                    self.app.notice = Some(format!("Run {} was removed", entry.id));
+                    self.app.set_alive(&entry.id, false);
+                    continue;
+                }
+                Err(error) => return Err(error),
+            };
             let alive = matches!(state.status.as_str(), "running" | "paused");
             model.paused = state.paused;
             if alive {
@@ -132,8 +169,8 @@ impl WatchState {
             let controls_ready = alive && model.terminal.is_none();
             self.app.set_alive(&entry.id, controls_ready);
         }
+        self.poll_watches(discover)?;
         self.app.reconcile_selection();
-        self.poll_watches()?;
         Ok(())
     }
     /// # Errors

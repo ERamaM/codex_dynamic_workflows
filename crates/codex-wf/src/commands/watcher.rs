@@ -103,6 +103,10 @@ pub fn status(root: &Path, id: &str) -> Result<WatcherState, String> {
             .map_err(|e| e.to_string())?;
         match file.try_lock() {
             Ok(()) => {
+                state = paths.saved_state()?;
+                if state.status != "running" {
+                    return Ok(state);
+                }
                 let definition = paths.definition()?;
                 let closed = !SessionHost::is_alive(root, definition.session())?;
                 state.status = if closed {
@@ -125,6 +129,15 @@ pub fn status(root: &Path, id: &str) -> Result<WatcherState, String> {
 /// Creates an idempotent stop request for this exact watcher id.
 pub fn request_stop(root: &Path, id: &str) -> Result<(), String> {
     let paths = WatchPaths::open(root, id)?;
+    match OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(paths.stop_marker())
+    {
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::AlreadyExists => {}
+        Err(error) => return Err(error.to_string()),
+    }
     let state = status(root, id)?;
     if matches!(state.status.as_str(), "prepared" | "approved") {
         WatcherState {
@@ -134,15 +147,7 @@ pub fn request_stop(root: &Path, id: &str) -> Result<(), String> {
         }
         .save(&paths)?;
     }
-    match OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(paths.stop_marker())
-    {
-        Ok(_) => Ok(()),
-        Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => Ok(()),
-        Err(e) => Err(e.to_string()),
-    }
+    Ok(())
 }
 /// # Errors
 /// Lists only well-formed, unlinked watcher directories; never traverses another root.

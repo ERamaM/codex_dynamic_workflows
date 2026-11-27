@@ -18,6 +18,9 @@ pub fn list_runs(root: &Path) -> Result<Vec<RunDir>, String> {
             .file_name()
             .into_string()
             .map_err(|_| "invalid run directory name")?;
+        if name.starts_with("cleaning-") {
+            continue;
+        }
         let dir = RunDir::open(root, &name).map_err(|e| e.to_string())?;
         if dir.state_path().is_file() {
             runs.push(dir);

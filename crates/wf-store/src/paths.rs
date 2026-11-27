@@ -1,9 +1,33 @@
 //! Run paths derived from the current environment, never from a shell.
 use crate::{StoreError, error::io_error};
 use std::{
+    borrow::Cow,
     env, fs,
     path::{Path, PathBuf},
 };
+
+/// Remove the verbatim prefix from ordinary Windows drive paths for external tools.
+#[must_use]
+pub fn windows_display_path(path: &Path) -> Cow<'_, Path> {
+    if let Some(rest) = path.to_str().and_then(|path| path.strip_prefix(r"\\?\"))
+        && let [drive, b':', b'\\', ..] = rest.as_bytes()
+        && drive.is_ascii_alphabetic()
+    {
+        return Cow::Owned(PathBuf::from(rest));
+    }
+    Cow::Borrowed(path)
+}
+
+/// # Errors
+/// Reports paths that cannot be resolved by the filesystem.
+pub fn canonicalize_display(path: &Path) -> std::io::Result<PathBuf> {
+    let canonical = path.canonicalize()?;
+    if cfg!(windows) {
+        Ok(windows_display_path(&canonical).into_owned())
+    } else {
+        Ok(canonical)
+    }
+}
 
 /// # Errors
 /// Returns an error when no home is configured or the working directory is unavailable.

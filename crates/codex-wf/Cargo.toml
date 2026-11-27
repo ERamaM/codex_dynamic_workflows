@@ -27,7 +27,7 @@ sha2 = "0.11"
 process-wrap = { version = "10.0.1", default-features = false, features = ["std", "process-session", "creation-flags"] }
 rmcp = { version = "3.9", features = ["server", "transport-io", "elicitation"] }
 schemars = "1"
-toml_edit = "0.25"
+toml_edit = { version = "0.25", features = ["serde"] }
 semver = "1"
 
 [target.'cfg(windows)'.dependencies]

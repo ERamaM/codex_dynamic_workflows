@@ -86,7 +86,14 @@ pub async fn deliver(
     let session = crate::runner::RunConfig::load(&dir)?
         .notification_session
         .ok_or("workflow has no hosted caller")?;
-    let notice: Notice = crate::runner::read_json(&dir.path().join("notification.json"))?;
+    let notice_path = dir.path().join("notification.json");
+    let notice: Notice = crate::runner::read_json(&notice_path)?;
+    let modified = || {
+        std::fs::metadata(&notice_path)
+            .and_then(|meta| meta.modified())
+            .map_err(|error| error.to_string())
+    };
+    let published_at = modified()?;
     let text = serde_json::to_string(&notice).map_err(|e| e.to_string())?;
     let message = wf_watch::wrap_external_event(
         "workflow finished",
@@ -94,11 +101,16 @@ pub async fn deliver(
         &[text],
     );
     let sending = async {
+        let mut delay = std::time::Duration::from_secs(1);
         loop {
+            if modified()? != published_at || crate::runner::status(&dir)?.status != notice.status {
+                return Ok("superseded");
+            }
             match delivery.send(&session, &message).await {
                 Ok(()) => return Ok("queued"),
                 Err(wf_watch::DeliveryError::Busy | wf_watch::DeliveryError::Transient(_)) => {
-                    tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+                    tokio::time::sleep(delay).await;
+                    delay = (delay * 2).min(std::time::Duration::from_secs(30));
                 }
                 Err(e) => return Err(e.to_string()),
             }
@@ -112,7 +124,12 @@ pub async fn deliver(
             tokio::time::sleep(std::time::Duration::from_millis(100)).await;
         }
     };
-    let result = tokio::select! {r=sending=>r,r=closed=>r};
+    let elapsed = published_at.elapsed().unwrap_or_default();
+    let ttl = std::time::Duration::from_mins(15).saturating_sub(elapsed);
+    let result = tokio::select! { biased; ()=tokio::time::sleep(ttl)=>Ok("expired"), r=closed=>r, r=sending=>r };
+    if modified()? != published_at {
+        return Ok(());
+    }
     crate::runner::write_json(
         &dir.path().join("notification-delivery.json"),
         &serde_json::json!({"state":result.as_ref().ok(),"error":result.as_ref().err()}),

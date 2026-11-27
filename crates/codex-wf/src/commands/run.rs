@@ -329,7 +329,7 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
             break;
         }
         if crate::runner::status(dir)?.status != "prepared"
-            || started.elapsed() > Duration::from_secs(1)
+            || started.elapsed() > Duration::from_secs(5)
         {
             break;
         }

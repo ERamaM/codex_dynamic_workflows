@@ -25,11 +25,18 @@ pub(crate) fn temporary_socket(
     prefix: &str,
     filename: &str,
 ) -> io::Result<(tempfile::TempDir, PathBuf)> {
-    let directory = tempfile::Builder::new().prefix(prefix).tempdir()?;
+    let mut builder = tempfile::Builder::new();
+    builder.prefix(prefix);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        builder.permissions(std::fs::Permissions::from_mode(0o700));
+    }
+    let directory = builder.tempdir()?;
     let path = directory.path().join(filename);
     #[cfg(unix)]
     if socket_endpoint(&path).is_err() {
-        let directory = tempfile::Builder::new().prefix(prefix).tempdir_in("/tmp")?;
+        let directory = builder.tempdir_in("/tmp")?;
         let path = directory.path().join(filename);
         socket_endpoint(&path)?;
         return Ok((directory, path));

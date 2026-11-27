@@ -49,7 +49,11 @@ impl RunConfig {
     #[must_use]
     pub fn new(cwd: PathBuf, args: Value, budget: Option<u64>) -> Self {
         Self {
-            cwd,
+            cwd: if cfg!(windows) {
+                wf_store::windows_display_path(&cwd).into_owned()
+            } else {
+                cwd
+            },
             args,
             budget,
             source_path: None,
@@ -147,9 +151,24 @@ pub(crate) fn terminal_status(status: &RunStatus) -> &'static str {
 /// # Errors
 /// Reports serialization or filesystem errors.
 pub fn write_json(path: &Path, value: &impl Serialize) -> Result<(), String> {
+    write_atomic(path, |temp| {
+        serde_json::to_writer(temp, value).map_err(|e| e.to_string())
+    })
+}
+
+pub(crate) fn write_bytes(path: &Path, bytes: &[u8]) -> Result<(), String> {
+    write_atomic(path, |temp| {
+        temp.write_all(bytes).map_err(|error| error.to_string())
+    })
+}
+
+fn write_atomic(
+    path: &Path,
+    write: impl FnOnce(&mut tempfile::NamedTempFile) -> Result<(), String>,
+) -> Result<(), String> {
     let parent = path.parent().ok_or("file has no parent")?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
-    serde_json::to_writer(&mut temp, value).map_err(|e| e.to_string())?;
+    write(&mut temp)?;
     temp.flush().map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
     temp.persist(path).map_err(|e| e.to_string())?;

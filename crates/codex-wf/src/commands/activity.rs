@@ -2,11 +2,12 @@
 use super::install::{read_file, safe_dir};
 use std::{
     fs::{self, File, OpenOptions, TryLockError},
-    path::Path,
+    path::{Path, PathBuf},
 };
 #[derive(Debug)]
 pub struct ActivityLease {
-    _file: File,
+    file: Option<File>,
+    path: PathBuf,
 }
 impl ActivityLease {
     /// # Errors
@@ -22,19 +23,23 @@ impl ActivityLease {
             .truncate(false)
             .open(gate)
             .map_err(|e| e.to_string())?;
-        gate.try_lock()
+        gate.try_lock_shared()
             .map_err(|e| format!("installation is in progress: {e}"))?;
         let directory = root.join("processes");
         safe_dir(&directory)?;
         let path = directory.join(format!("{}.lock", uuid::Uuid::new_v4().simple()));
-        let file = OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(path)
-            .map_err(|e| e.to_string())?;
-        file.try_lock().map_err(|e| e.to_string())?;
-        Ok(Self { _file: file })
+        let temp =
+            tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
+        temp.as_file()
+            .try_lock()
+            .map_err(|error| error.to_string())?;
+        let file = temp
+            .persist_noclobber(&path)
+            .map_err(|error| error.to_string())?;
+        Ok(Self {
+            file: Some(file),
+            path,
+        })
     }
     /// # Errors
     /// Inaccessible/unrecognized process state prevents replacing an owned binary.
@@ -44,23 +49,43 @@ impl ActivityLease {
             return Ok(false);
         }
         safe_dir(&directory)?;
+        let mut active = false;
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let path = entry.map_err(|e| e.to_string())?.path();
             if path.extension().is_none_or(|e| e != "lock") {
                 continue;
             }
-            read_file(&path)?;
-            let file = OpenOptions::new()
-                .read(true)
-                .write(true)
-                .open(path)
-                .map_err(|e| e.to_string())?;
+            match fs::symlink_metadata(&path) {
+                Ok(metadata) if metadata.is_file() && !metadata.file_type().is_symlink() => {}
+                Ok(_) => return Err(format!("invalid activity lock: {}", path.display())),
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            }
+            let file = match OpenOptions::new().read(true).write(true).open(&path) {
+                Ok(file) => file,
+                Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+                Err(error) => return Err(error.to_string()),
+            };
             match file.try_lock() {
-                Ok(()) => {}
-                Err(TryLockError::WouldBlock) => return Ok(true),
+                Ok(()) => {
+                    drop(file);
+                    if let Err(error) = fs::remove_file(&path)
+                        && error.kind() != std::io::ErrorKind::NotFound
+                    {
+                        return Err(error.to_string());
+                    }
+                }
+                Err(TryLockError::WouldBlock) => active = true,
                 Err(TryLockError::Error(e)) => return Err(e.to_string()),
             }
         }
-        Ok(false)
+        Ok(active)
+    }
+}
+
+impl Drop for ActivityLease {
+    fn drop(&mut self) {
+        drop(self.file.take());
+        let _ = fs::remove_file(&self.path);
     }
 }

@@ -276,3 +276,24 @@ fn finished_elapsed_does_not_keep_growing() {
     std::thread::sleep(Duration::from_millis(20));
     assert_eq!(watch.elapsed(), first);
 }
+
+#[test]
+fn watch_survives_external_clean_without_exiting() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare(root.path());
+    let id = run_id(&dir).unwrap();
+    let mut watch = WatchState::open(root.path(), Some(&id)).unwrap();
+    codex_wf::commands::clean_runs(
+        root.path(),
+        &codex_wf::commands::CleanOptions {
+            older_than: Duration::ZERO,
+            apply: true,
+            now: std::time::SystemTime::now(),
+        },
+    )
+    .unwrap();
+    assert!(!dir.path().exists());
+    watch.poll().unwrap();
+    assert!(watch.app.notice.as_deref().unwrap().contains("was removed"));
+    assert!(watch.app.read_only());
+}

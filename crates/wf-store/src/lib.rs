@@ -15,7 +15,7 @@ pub use error::StoreError;
 pub use events::{append_event, read_events};
 pub use journal::{Journal, JournalEntry, StoredOutcome, read_journal};
 pub use lock::RunLock;
-pub use paths::{RunDir, state_root};
+pub use paths::{RunDir, canonicalize_display, state_root, windows_display_path};
 pub use sink::RunSink;
 pub use workflows::refuse_links;
 pub use workflows::{CODE_REVIEW_WORKFLOW, WorkflowSourceRef};

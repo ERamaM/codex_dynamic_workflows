@@ -57,11 +57,10 @@ fn wsl_terminal_gets_distro_and_cwd_from_environment_as_single_arguments() {
     );
     assert!(
         command
-            .focus
-            .unwrap()
             .args
-            .ends_with(&["move-focus".into(), "left".into()])
+            .ends_with(&[";".into(), "move-focus".into(), "previous".into()])
     );
+    assert!(command.focus.is_none());
 }
 #[test]
 fn powershell_in_windows_terminal_splits_and_fallback_opens_a_native_window() {
@@ -100,7 +99,7 @@ fn linux_without_terminal_or_missing_tmux_pane_returns_a_safe_manual_command() {
     ));
 }
 #[test]
-fn spawn_failure_falls_back_to_manual_without_failing_run_and_focus_failure_is_visible() {
+fn spawn_failure_falls_back_to_manual_and_split_returns_focus_in_one_invocation() {
     let mut env = env(Platform::Windows);
     env.wt_session = Some("session".into());
     let result = open_with(&env, "run-test", Path::new("C:/repo"), |_| {
@@ -112,12 +111,34 @@ fn spawn_failure_falls_back_to_manual_without_failing_run_and_focus_failure_is_v
     let mut calls = 0;
     let result = open_with(&env, "run-test", Path::new("C:/repo"), |_: &CommandSpec| {
         calls += 1;
-        if calls == 2 {
-            Err("focus failed".into())
-        } else {
-            Ok(())
-        }
+        Ok(())
     });
     assert!(result.opened);
-    assert!(result.warning.unwrap().contains("focus failed"));
+    assert_eq!(calls, 1);
+    assert!(result.warning.is_none());
+}
+
+#[test]
+fn wt_command_escapes_semicolons_and_strips_windows_verbatim_prefix() {
+    let mut env = env(Platform::Windows);
+    env.wt_session = Some("session".into());
+    env.executable = PathBuf::from(r"\\?\C:\Tools;bin\codex-wf.exe");
+    let cwd = Path::new(r"\\?\C:\Repo;work");
+    let PanelPlan::WindowsTerminal(command) = plan_panel(&env, "run-test", cwd) else {
+        unreachable!()
+    };
+    assert!(
+        command
+            .args
+            .windows(2)
+            .any(|args| args == ["-d", r"C:\Repo\;work"])
+    );
+    assert!(
+        command
+            .args
+            .iter()
+            .any(|arg| arg == r"C:\Tools\;bin\codex-wf.exe")
+    );
+    assert_eq!(command.cwd, PathBuf::from(r"C:\Repo;work"));
+    assert_eq!(command.args.iter().filter(|arg| *arg == ";").count(), 1);
 }

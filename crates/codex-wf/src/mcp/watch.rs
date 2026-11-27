@@ -66,6 +66,7 @@ impl WatchService {
         request: MonitorRequest,
         session: SessionRef,
     ) -> Result<PreparedWatch, String> {
+        self.check_capacity()?;
         let id = format!("monitor-{}", uuid::Uuid::new_v4().simple());
         let endpoint = SessionHost::endpoint(&self.root, &session)?;
         let environment = if request.outside_sandbox {
@@ -113,6 +114,7 @@ impl WatchService {
         session: SessionRef,
         now: SystemTime,
     ) -> Result<PreparedWatch, String> {
+        self.check_capacity()?;
         if [
             request.every.is_some(),
             request.cron.is_some(),
@@ -179,11 +181,14 @@ impl WatchService {
         );
         self.insert(paths, preview)
     }
-    fn insert(&mut self, paths: WatchPaths, preview: String) -> Result<PreparedWatch, String> {
+    fn check_capacity(&mut self) -> Result<(), String> {
         self.tokens.retain(|_, p| p.fresh(Instant::now()));
         if self.tokens.len() >= 256 {
             return Err("too many pending approval tokens".into());
         }
+        Ok(())
+    }
+    fn insert(&mut self, paths: WatchPaths, preview: String) -> Result<PreparedWatch, String> {
         let token = uuid::Uuid::new_v4().to_string();
         let prepared = PreparedWatch {
             id: paths.id().into(),
@@ -260,14 +265,15 @@ impl WatchService {
             return Err("not inside an active approved loop".into());
         }
         let mut job: Job = read_json(&paths.path().join("job.json"))?;
-        job.schedule_wakeup(SystemTime::now(), delay, stop)
+        let now = SystemTime::now();
+        job.schedule_wakeup(now, delay, stop)
             .map_err(|e| e.to_string())?;
         if stop {
             watcher::request_stop(&self.root, id)?;
         } else {
             write_json(
                 &paths.path().join("wakeup.json"),
-                &json!({"delay":delay.as_secs(),"requestId":uuid::Uuid::new_v4().to_string()}),
+                &json!({"delay":delay.as_secs(),"requestedAt":now,"requestId":uuid::Uuid::new_v4().to_string()}),
             )?;
         }
         Ok(job)

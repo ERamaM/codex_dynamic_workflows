@@ -32,7 +32,13 @@ fn request(paths: &WatchPaths, job: &mut Job, last: &mut String) -> Result<(), S
             .ok_or("invalid wakeup request")?;
         if id != last {
             job.schedule_wakeup(
-                SystemTime::now(),
+                value
+                    .get("requestedAt")
+                    .cloned()
+                    .map(serde_json::from_value)
+                    .transpose()
+                    .map_err(|error| error.to_string())?
+                    .unwrap_or_else(SystemTime::now),
                 Duration::from_secs(value["delay"].as_u64().ok_or("invalid wakeup delay")?),
                 false,
             )
@@ -124,13 +130,14 @@ pub(super) async fn run(
     }
     let mut last = String::new();
     let result = async {
-        loop {
+        while job.ended().is_none() {
             if paths
                 .stop_marker()
                 .try_exists()
                 .map_err(|e| e.to_string())?
             {
                 job.stop(JobEnd::Stopped);
+                break;
             }
             if !delivery.is_alive(&job.session).map_err(|e| e.to_string())? {
                 job.stop(JobEnd::SessionClosed);
@@ -169,6 +176,8 @@ pub(super) async fn run(
                 RunStatus::Failed {
                     message: "loop delivery failed; see result.json".into(),
                 }
+            } else if matches!(job.ended(), Some(JobEnd::Stopped | JobEnd::SessionClosed)) {
+                RunStatus::Stopped
             } else {
                 RunStatus::Completed
             },

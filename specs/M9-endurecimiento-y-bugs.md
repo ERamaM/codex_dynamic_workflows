@@ -221,6 +221,12 @@
 
 ## Tarea 6: CLI, Instalador, `clean`, `terminal.rs` y Watchers (`codex-wf`)
 
+**Progreso:** implementadas las correcciones y reproducidas las regresiones de leases, TOML, tombstones y reanudación.
+La instalación conserva un manifiesto pendiente para reconocer sus escrituras parciales. La reanudación incluye los
+eventos en la huella y restaura los archivos si falla el arranque antes de que se publique una ejecución nueva.
+La validación de hito queda pendiente.
+
+
 **Bugs cubiertos:** 2.2 (carrera 1 s `start`/`wait`), 2.3 (leaks `prepared` en resume y en `watch.rs`), 2.4 (mutación no atómica en resume y `events.jsonl` fuera de fingerprint), 2.6 (`CODEX_WF_SESSION_HOST=""`), 2.8 (resume borra `source_path`), 2.9 (`schedule_wakeup` desincronizado), 3.1 (`clean --apply` tombstone brickea todo), 3.2 (`toml_edit` panic + `InlineTable` + decor), 3.3 (fallo parcial de `install` brickea upgrades + bloqueo de binario Windows), 3.4 (`watcher::status` TOCTOU), 3.5 (`loops.rs` emite `Completed` al parar), 3.6 (`\\?\` en Windows), 3.7 (`wt.exe ;` injection y `-w 0`), 3.9 (`ActivityLease` lock exclusivo y leak de `.lock`), 3.11 (`watch` crashea tras `clean`), 3.12 (`print_control` y symlinks OS), 3.13 (`notify` sin límite), 3.14 (`doctor` incompleto).
 
 **Archivos:** modifica `crates/codex-wf/src/{cli.rs,terminal.rs,notify.rs}`, `crates/codex-wf/src/commands/{clean.rs,install.rs,install/binary.rs,uninstall.rs,doctor.rs,activity.rs,status.rs,run.rs,watcher.rs,watcher/loops.rs,watch.rs,watch/watches.rs}`, `crates/codex-wf/src/mcp/{caller.rs,preview.rs,tokens.rs,watch.rs,completion.rs}`.

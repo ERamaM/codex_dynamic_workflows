@@ -58,6 +58,9 @@ async fn hosted_completion_sends_only_notice_after_result_is_durable() {
         &Notice::new(&id, &RunStatus::Completed).unwrap(),
     )
     .unwrap();
+    let mut state = codex_wf::runner::status(&dir).unwrap();
+    state.status = "completed".into();
+    state.save(&dir).unwrap();
     let delivery = DeliveryFixture::default();
     codex_wf::notify::deliver(root.path(), &id, &delivery)
         .await

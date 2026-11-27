@@ -246,6 +246,50 @@ async fn resume_changes_original_only_after_a_validated_start() {
     );
 }
 
+#[tokio::test]
+async fn resume_cleans_staging_dir_and_preserves_source_path() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'original',description:'resume'}; return 1;";
+    let source_path = root.path().join("original.js");
+    std::fs::write(&source_path, source).unwrap();
+    let mut config = codex_wf::runner::RunConfig::new(root.path().into(), json!(null), None);
+    config.source_path = Some(source_path.clone());
+    let dir = codex_wf::commands::prepare_run(root.path(), source, &config).unwrap();
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    codex_wf::runner::execute(
+        dir.clone(),
+        std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![])),
+    )
+    .await
+    .unwrap();
+    let mut service = WorkflowService::new(root.path().into());
+    let request = || {
+        serde_json::from_value(
+            json!({"resume_from":id,"force":true,"script":source.replace("return 1", "return 2")}),
+        )
+        .unwrap()
+    };
+    let prepared = service.prepare(request()).unwrap();
+    assert!(
+        service
+            .take(&prepared.token, &prepared.preview, Instant::now())
+            .unwrap()
+            .launch(|_| Err("fixture launch failed".into()))
+            .is_err()
+    );
+    assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "completed");
+    assert_eq!(std::fs::read_to_string(dir.script_path()).unwrap(), source);
+    let prepared = service.prepare(request()).unwrap();
+    service
+        .take(&prepared.token, &prepared.preview, Instant::now())
+        .unwrap()
+        .launch(|_| Ok(123))
+        .unwrap();
+    let original_after = codex_wf::runner::RunConfig::load(&dir).unwrap();
+    assert_eq!(original_after.source_path, Some(source_path));
+    assert_eq!(codex_wf::commands::list_runs(root.path()).unwrap(), [dir]);
+}
+
 #[test]
 fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path() {
     use wf_core::{AgentOutcome, AgentSpec, RunEvent, RunStatus, WorktreeInfo};

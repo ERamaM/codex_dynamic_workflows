@@ -220,9 +220,7 @@ async fn print_control(
     cmd: ControlCommand,
 ) -> Result<(), String> {
     if let Some(id) = &id
-        && commands::watcher::WatchPaths::open(root, id)?
-            .spec()
-            .is_file()
+        && commands::watcher::WatchPaths::open(root, id).is_ok_and(|paths| paths.spec().is_file())
     {
         if cmd != ControlCommand::Stop {
             return Err("monitors accept stop only".into());

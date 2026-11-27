@@ -89,12 +89,24 @@ pub enum PanelPlan {
 }
 fn panel_args(env: &TerminalEnv, id: &str) -> Vec<OsString> {
     vec![
-        env.executable.as_os_str().into(),
+        display_path(&env.executable, env.platform)
+            .as_os_str()
+            .into(),
         "watch".into(),
         id.into(),
         "--state-root".into(),
-        env.state_root.as_os_str().into(),
+        display_path(&env.state_root, env.platform)
+            .as_os_str()
+            .into(),
     ]
+}
+
+fn display_path(path: &Path, platform: Platform) -> std::borrow::Cow<'_, Path> {
+    if platform == Platform::Windows {
+        wf_store::windows_display_path(path)
+    } else {
+        std::borrow::Cow::Borrowed(path)
+    }
 }
 fn quote(value: &OsStr, platform: Platform) -> String {
     let value = value.to_string_lossy();
@@ -131,6 +143,8 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
     if wf_store::RunDir::open(&env.state_root, run_id).is_err() {
         return fallback("invalid run identifier");
     }
+    let displayed = display_path(cwd, env.platform);
+    let cwd = displayed.as_ref();
     if env.platform == Platform::Linux && env.tmux.is_some() {
         let (Some(program), Some(pane)) = (&env.tmux_program, &env.tmux_pane) else {
             return fallback("tmux executable or calling pane is unavailable");
@@ -167,11 +181,21 @@ pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
             command.args.extend(["-d".into(), cwd.as_os_str().into()]);
         }
         command.args.extend(panel_args(env, run_id));
-        command.focus = Some(Box::new(CommandSpec::new(
-            wt.clone(),
-            cwd,
-            &["-w", "0", "move-focus", "left"],
-        )));
+        let Some(escaped) = command
+            .args
+            .iter()
+            .map(|arg| {
+                arg.to_str()
+                    .map(|arg| OsString::from(arg.replace(';', "\\;")))
+            })
+            .collect::<Option<Vec<_>>>()
+        else {
+            return fallback("Windows Terminal arguments must be Unicode");
+        };
+        command.args = escaped;
+        command
+            .args
+            .extend([";", "move-focus", "previous"].map(OsString::from));
         return PanelPlan::WindowsTerminal(command);
     }
     if env.platform == Platform::Windows

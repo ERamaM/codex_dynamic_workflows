@@ -89,7 +89,7 @@ fn inspect(
     }
     report.add(
         "codex_home",
-        if paths.codex_home.is_dir() {
+        if paths.codex_home.is_dir() && wf_store::refuse_links(&paths.codex_home).is_ok() {
             "ok"
         } else {
             "error"
@@ -154,6 +154,19 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
                             a.len() != 1
                                 || a.get(0).and_then(toml_edit::Value::as_str) != Some("mcp")
                         })
+                    || ![
+                        ("CODEX_HOME", &paths.codex_home),
+                        ("CODEX_WF_HOME", &paths.state_root),
+                    ]
+                    .into_iter()
+                    .all(|(key, path)| {
+                        server
+                            .get("env")
+                            .and_then(|env| env.get(key))
+                            .and_then(toml_edit::Item::as_str)
+                            .map(Path::new)
+                            == Some(path.as_path())
+                    })
                     || server
                         .get("env_vars")
                         .and_then(toml_edit::Item::as_array)
@@ -196,10 +209,16 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
         }
         Err(error) => report.add("mcp", "error", error),
     }
-    let skill = paths.codex_home.join("skills/workflow/SKILL.md");
-    report.add(
-        "skill",
-        if skill.is_file() { "ok" } else { "error" },
-        skill.display().to_string(),
-    );
+    for (relative, _) in install::SKILLS {
+        let skill = paths.codex_home.join(relative);
+        report.add(
+            "skill",
+            if skill.is_file() && wf_store::refuse_links(&skill).is_ok() {
+                "ok"
+            } else {
+                "error"
+            },
+            skill.display().to_string(),
+        );
+    }
 }

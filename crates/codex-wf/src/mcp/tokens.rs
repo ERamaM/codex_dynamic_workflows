@@ -17,6 +17,20 @@ pub struct PendingStart {
     fingerprint: String,
     resume_fingerprint: Option<String>,
     issued: Instant,
+    _staging: StagedRun,
+}
+
+#[derive(Debug)]
+pub(super) struct StagedRun(pub(super) Option<RunDir>);
+
+impl Drop for StagedRun {
+    fn drop(&mut self) {
+        if let Some(dir) = &self.0
+            && wf_store::refuse_links(dir.path()).is_ok()
+        {
+            let _ = std::fs::remove_dir_all(dir.path());
+        }
+    }
 }
 impl PendingStart {
     /// # Errors
@@ -41,14 +55,21 @@ impl PendingStart {
         candidate: RunDir,
         resume: Option<RunDir>,
         preview: String,
+        mut staging: StagedRun,
     ) -> Result<Self, String> {
+        let fingerprint = fingerprint(&candidate)?;
+        let resume_fingerprint = resume.as_ref().map(resume_fingerprint).transpose()?;
+        if resume.is_none() {
+            staging.0 = None;
+        }
         Ok(Self {
-            fingerprint: fingerprint(&candidate)?,
-            resume_fingerprint: resume.as_ref().map(resume_fingerprint).transpose()?,
+            fingerprint,
+            resume_fingerprint,
             candidate,
             resume,
             preview,
             issued: Instant::now(),
+            _staging: staging,
         })
     }
     fn verify(&self, now: Instant) -> Result<(), String> {
@@ -79,44 +100,97 @@ impl PendingStart {
                 "static references changed since workflow preparation; prepare again".into(),
             );
         }
-        let target = if let Some(original) = &self.resume {
-            let _lease = wf_store::RunLock::acquire(original).map_err(|e| e.to_string())?;
-            self.verify(Instant::now())?;
-            let source = std::fs::read(self.candidate.script_path()).map_err(|e| e.to_string())?;
-            let meta: serde_json::Value =
-                crate::runner::read_json(&self.candidate.path().join("meta.json"))?;
-            std::fs::write(original.script_path(), source).map_err(|e| e.to_string())?;
-            crate::runner::write_json(&original.path().join("meta.json"), &meta)?;
-            crate::runner::write_json(&original.path().join("run.json"), &config)?;
-            crate::runner::write_json(&original.path().join("args.json"), &config.args)?;
-            crate::runner::RunnerState {
-                status: "prepared".into(),
-                pid: None,
-                paused: false,
-                endpoint: None,
-                updated_at: None,
-            }
-            .save(original)?;
-            original.clone()
+        if let Some(original) = &self.resume {
+            self.launch_resume(original, launch)?;
+            commands::run_id(original)
         } else {
-            self.candidate
-        };
-        launch(&target)?;
-        commands::run_id(&target)
+            launch(&self.candidate)?;
+            commands::run_id(&self.candidate)
+        }
+    }
+
+    fn launch_resume(
+        &self,
+        original: &RunDir,
+        launch: impl FnOnce(&RunDir) -> Result<u32, String>,
+    ) -> Result<(), String> {
+        let lease = wf_store::RunLock::acquire(original).map_err(|error| error.to_string())?;
+        self.verify(Instant::now())?;
+        let before = resume_files(original)?;
+        let proposed = resume_files(&self.candidate)?;
+        let log = log_fingerprint(original)?;
+        if let Err(error) = apply_resume_files(original, &proposed) {
+            return Err(restore_error(original, &before, error));
+        }
+        drop(lease);
+        if let Err(error) = launch(original) {
+            let _lease = wf_store::RunLock::acquire(original).map_err(|lease| {
+                format!("{error}; cannot restore resume while runner holds its lease: {lease}")
+            })?;
+            if log_fingerprint(original)? == log && resume_files(original)? == proposed {
+                return Err(restore_error(original, &before, error));
+            }
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+const RESUME_FILES: [&str; 5] = [
+    "script.js",
+    "meta.json",
+    "run.json",
+    "args.json",
+    "state.json",
+];
+
+fn resume_files(dir: &RunDir) -> Result<Vec<Vec<u8>>, String> {
+    RESUME_FILES
+        .iter()
+        .map(|name| std::fs::read(dir.path().join(name)).map_err(|error| error.to_string()))
+        .collect()
+}
+
+fn apply_resume_files(dir: &RunDir, bytes: &[Vec<u8>]) -> Result<(), String> {
+    for (name, content) in RESUME_FILES.into_iter().zip(bytes) {
+        let path = dir.path().join(name);
+        wf_store::refuse_links(&path).map_err(|error| error.to_string())?;
+        crate::runner::write_bytes(&path, content)?;
+    }
+    Ok(())
+}
+
+fn restore_error(dir: &RunDir, before: &[Vec<u8>], error: String) -> String {
+    match apply_resume_files(dir, before) {
+        Ok(()) => error,
+        Err(restore) => format!("{error}; could not restore the original resume files: {restore}"),
     }
 }
 
 fn resume_fingerprint(dir: &RunDir) -> Result<String, String> {
-    let journal = std::fs::read(dir.journal_path()).map_err(|e| e.to_string())?;
     let state = std::fs::read(dir.state_path()).map_err(|e| e.to_string())?;
     Ok(commands::digest(
         format!(
             "{}:{}:{}",
             fingerprint(dir)?,
-            commands::digest(&journal),
+            log_fingerprint(dir)?,
             commands::digest(&state)
         )
         .as_bytes(),
+    ))
+}
+
+fn log_fingerprint(dir: &RunDir) -> Result<String, String> {
+    let journal = std::fs::read(dir.journal_path()).map_err(|error| error.to_string())?;
+    let events = match std::fs::read(dir.events_path()) {
+        Ok(events) => events,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Vec::new(),
+        Err(error) => return Err(error.to_string()),
+    };
+    Ok(format!(
+        "{}:{}",
+        commands::digest(&journal),
+        commands::digest(&events)
     ))
 }
 

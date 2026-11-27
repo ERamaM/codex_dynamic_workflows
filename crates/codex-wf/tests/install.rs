@@ -72,6 +72,80 @@ fn paths(root: &Path) -> InstallPaths {
 }
 
 #[tokio::test]
+async fn install_handles_inline_mcp_servers_without_panic_and_ignores_trailing_comments() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let config = paths.codex_home.join("config.toml");
+    std::fs::write(
+        &config,
+        "mcp_servers = { other = { command = 'foreign' } } # retained\n",
+    )
+    .unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    let after = std::fs::read_to_string(&config).unwrap();
+    assert!(after.contains("foreign") && after.contains("# retained"));
+    let edited = after.replace("# retained", "# edited comment");
+    std::fs::write(&config, &edited).unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), edited);
+    uninstall(&paths).unwrap();
+    let remaining = std::fs::read_to_string(config).unwrap();
+    assert!(remaining.contains("foreign") && remaining.contains("# edited comment"));
+}
+
+#[test]
+fn concurrent_activity_leases_succeed_and_clean_up_on_drop() {
+    use codex_wf::commands::activity::ActivityLease;
+    let root = tempfile::tempdir().unwrap();
+    let gate_file = root.path().join("install.lock");
+    let gate = std::fs::File::create(&gate_file).unwrap();
+    gate.lock_shared().unwrap();
+    let first = ActivityLease::claim(root.path()).unwrap();
+    let second = ActivityLease::claim(root.path()).unwrap();
+    assert!(ActivityLease::has_active(root.path()).unwrap());
+    drop(first);
+    assert!(ActivityLease::has_active(root.path()).unwrap());
+    drop(second);
+    assert!(!ActivityLease::has_active(root.path()).unwrap());
+    assert!(
+        std::fs::read_dir(root.path().join("processes"))
+            .unwrap()
+            .next()
+            .is_none()
+    );
+}
+
+#[tokio::test]
+async fn interrupted_clean_tombstone_does_not_block_install_uninstall_or_retry_clean() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let original = codex_wf::commands::prepare_run(
+        &paths.state_root,
+        "export const meta={name:'old',description:'interrupted cleanup'}; return 1;",
+        &codex_wf::runner::RunConfig::new(root.path().into(), serde_json::Value::Null, None),
+    )
+    .unwrap();
+    std::fs::write(original.path().join(".cleaning"), []).unwrap();
+    let tombstone = original
+        .path()
+        .with_file_name(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
+    std::fs::rename(original.path(), &tombstone).unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    uninstall(&paths).unwrap();
+    codex_wf::commands::clean_runs(
+        &paths.state_root,
+        &codex_wf::commands::CleanOptions {
+            older_than: std::time::Duration::ZERO,
+            apply: true,
+            now: std::time::SystemTime::now(),
+        },
+    )
+    .unwrap();
+    assert!(!tombstone.exists());
+}
+
+#[tokio::test]
 async fn install_and_uninstall_handle_code_review_skill() {
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());
@@ -371,4 +445,18 @@ async fn doctor_flags_disabled_or_incomplete_mcp_registration() {
             .iter()
             .any(|c| c.name == "mcp" && c.level == "error")
     );
+}
+
+#[tokio::test]
+async fn install_recovers_ownership_when_manifest_commit_was_interrupted() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let committed = paths.state_root.join("install.json");
+    let pending = paths.state_root.join("install.pending.json");
+    std::fs::rename(&committed, &pending).unwrap();
+    install(&paths, &AdminFixture).await.unwrap();
+    assert!(committed.is_file());
+    assert!(!pending.exists());
+    uninstall(&paths).unwrap();
 }
