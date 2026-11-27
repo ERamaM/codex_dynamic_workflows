@@ -329,3 +329,57 @@ async fn concurrent_mcp_calls_do_not_stall_on_git_or_disk_io() {
     drop(reader);
     task.await.unwrap();
 }
+
+#[tokio::test]
+async fn workflow_wait_emits_mcp_progress_notifications_when_token_present() {
+    let root = tempfile::tempdir().unwrap();
+    let server = codex_wf::mcp::McpServer::with_launcher(root.path().into(), |_| Ok(42));
+    let (mut reader, mut writer, task) = connect_test(server).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'progress',description:'fixture'};return 1;","cwd":root.path()}}})).await;
+    let response = read(&mut reader).await;
+    let id = response["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap();
+    let dir = codex_wf::commands::select_run(root.path(), Some(id)).unwrap();
+    let lease = wf_store::RunLock::acquire(&dir).unwrap();
+    let mut state = codex_wf::runner::status(&dir).unwrap();
+    state.status = "running".into();
+    state.save(&dir).unwrap();
+    wf_store::append_event(
+        &dir,
+        &wf_core::RunEvent::Phase {
+            title: "Review".into(),
+        },
+    )
+    .unwrap();
+
+    write(&mut writer,json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workflow_wait","_meta":{"progressToken":"fixture-progress"},"arguments":{"runId":id,"timeout_seconds":55}}})).await;
+    let progress = read(&mut reader).await;
+    assert_eq!(progress["method"], "notifications/progress", "{progress}");
+    assert_eq!(progress["params"]["progressToken"], "fixture-progress");
+    assert!(
+        progress["params"]["message"]
+            .as_str()
+            .unwrap()
+            .contains("Review")
+    );
+
+    state.status = "stopped".into();
+    state.save(&dir).unwrap();
+    drop(lease);
+    loop {
+        let message = read(&mut reader).await;
+        if message["id"] == 3 {
+            assert_eq!(
+                message["result"]["structuredContent"]["wait"]["terminal"],
+                true
+            );
+            break;
+        }
+        assert_eq!(message["method"], "notifications/progress");
+    }
+
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
+}

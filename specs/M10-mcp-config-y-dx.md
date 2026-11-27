@@ -130,6 +130,11 @@ pub struct RunWorkflowRequest {
 
 ## Tarea 3: Espera dirigida por eventos y notificaciones `notifications/progress`
 
+**Progreso:** las tres pruebas de progreso, instantánea y margen de arranque dieron RED antes del cambio.
+La espera detecta cambios de archivo con backoff de 100–500 ms, conserva una sonda periódica de la lease
+y construye el sobre completo al devolver. Las llamadas con token de progreso admiten hasta 300 s.
+
+
 **Archivos:** modifica `crates/codex-wf/src/mcp/{completion.rs,tools.rs}`, `crates/codex-wf/src/control.rs`.
 
 **Comportamiento:**

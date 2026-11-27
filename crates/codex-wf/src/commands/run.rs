@@ -306,6 +306,8 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
     ));
     #[cfg(unix)]
     command.wrap(process_wrap::std::ProcessSession);
+    let startup = crate::runner::startup_path(dir);
+    write_json(&startup, &SystemTime::now())?;
     let spawned = command.spawn();
     #[cfg(windows)]
     let spawned = match spawned {
@@ -324,6 +326,7 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
         other => other,
     };
     let mut child = spawned.map_err(|e| {
+        let _ = fs::remove_file(&startup);
         format!(
             "cannot start background runner: {e}; log: {}",
             dir.path().join("runner.log").display()
@@ -334,6 +337,7 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
     loop {
         if let Some(exit) = child.try_wait().map_err(|e| e.to_string())? {
             if !exit.success() {
+                let _ = fs::remove_file(&startup);
                 return Err(format!(
                     "runner exited {exit}; see {}",
                     dir.path().join("runner.log").display()
@@ -341,9 +345,11 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
             }
             break;
         }
-        if crate::runner::status(dir)?.status != "prepared"
-            || started.elapsed() > Duration::from_secs(5)
-        {
+        if crate::runner::status(dir)?.status != "prepared" {
+            let _ = fs::remove_file(&startup);
+            break;
+        }
+        if started.elapsed() > Duration::from_secs(5) {
             break;
         }
         std::thread::sleep(Duration::from_millis(10));

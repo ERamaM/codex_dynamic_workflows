@@ -40,7 +40,7 @@ struct WaitRequest {
     run_id: String,
     /// Bounded wait below common MCP tool timeouts; zero is an immediate snapshot.
     #[serde(default = "default_wait_seconds")]
-    #[schemars(range(min = 0, max = 50))]
+    #[schemars(range(min = 0, max = 300))]
     timeout_seconds: u64,
 }
 const fn default_wait_seconds() -> u64 {
@@ -279,21 +279,26 @@ impl McpServer {
         )
     }
     #[tool(
-        description = "Wait up to 45 seconds by default (maximum 50) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_run to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
+        description = "Wait up to 45 seconds by default (maximum 50 without a progress token, or 300 with one) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_run to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
     )]
     async fn workflow_wait(
         &self,
         Parameters(request): Parameters<WaitRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let progress = context
+            .meta
+            .get_progress_token()
+            .map(|token| (context.peer, token));
         if let Err(error) = self.owned_run(&request.run_id, context.meta) {
             return reply(Err(error));
         }
         reply(
-            super::wait_for_result(
+            super::completion::wait_with_progress(
                 &self.root,
                 &request.run_id,
                 Duration::from_secs(request.timeout_seconds),
+                progress,
             )
             .await,
         )
@@ -471,6 +476,10 @@ impl McpServer {
         request: RunWorkflowRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<serde_json::Value, String> {
+        let progress = context
+            .meta
+            .get_progress_token()
+            .map(|token| (context.peer, token));
         let owner = self.workflow_caller(context.meta)?;
         let wait = Duration::from_secs(request.wait_seconds);
         if wait > Duration::from_secs(50) {
@@ -499,7 +508,7 @@ impl McpServer {
         });
         response["panel"] = panel["panel"].clone();
         if !wait.is_zero() {
-            match super::wait_for_result(&self.root, &id, wait).await {
+            match super::completion::wait_with_progress(&self.root, &id, wait, progress).await {
                 Ok(result) if result["wait"]["terminal"] == true => response["result"] = result,
                 Ok(result) => response["wait"] = result["wait"].clone(),
                 Err(error) => response["waitWarning"] = json!(error),

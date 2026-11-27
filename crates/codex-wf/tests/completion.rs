@@ -154,3 +154,43 @@ fn direct_prepare_announces_the_required_return_path() {
             .contains(&"workflow_wait".into())
     );
 }
+
+#[tokio::test]
+async fn workflow_wait_zero_returns_snapshot_without_timed_out_true() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare(root.path());
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    let response = wait_for_result(root.path(), &id, Duration::ZERO)
+        .await
+        .unwrap();
+    assert_eq!(
+        response["wait"],
+        json!({"terminal":false,"timedOut":false,"snapshot":true,"reason":"not-started"})
+    );
+}
+
+#[tokio::test]
+async fn workflow_wait_respects_starting_grace_window_without_false_not_started() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = prepare_run(
+        root.path(),
+        "export const meta={name:'startup',description:'fixture startup'};return 4;",
+        &RunConfig::new(root.path().into(), Value::Null, None),
+    )
+    .unwrap();
+    let id = codex_wf::commands::run_id(&dir).unwrap();
+    std::fs::write(dir.path().join("starting.json"), "{}").unwrap();
+    let run = async {
+        tokio::time::sleep(Duration::from_millis(40)).await;
+        codex_wf::runner::execute(dir, Arc::new(FakeBackend::new(vec![])))
+            .await
+            .unwrap()
+    };
+    let (result, _) = tokio::join!(
+        wait_for_result(root.path(), &id, Duration::from_secs(1)),
+        run
+    );
+    let result = result.unwrap();
+    assert_eq!(result["wait"]["terminal"], true, "{result}");
+    assert_eq!(result["result"], 4);
+}

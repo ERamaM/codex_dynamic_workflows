@@ -71,6 +71,9 @@ fn kept_outcome(outcome: &AgentOutcome) -> Result<bool, String> {
 }
 fn eligible(dir: &RunDir, options: &CleanOptions) -> Result<(), String> {
     let state: runner::RunnerState = runner::read_json(&dir.state_path())?;
+    if state.status == "prepared" && runner::startup_pending(dir) {
+        return Err("runner startup is in progress".into());
+    }
     if !matches!(
         state.status.as_str(),
         "completed" | "failed" | "stopped" | "interrupted" | "prepared"

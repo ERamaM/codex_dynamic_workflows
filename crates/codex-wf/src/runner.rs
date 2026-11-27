@@ -14,6 +14,20 @@ use wf_engine::{
 };
 use wf_store::{JournalEntry, RunDir, RunLock, RunSink, read_journal};
 
+pub(crate) fn startup_path(dir: &RunDir) -> PathBuf {
+    dir.path().join("starting.json")
+}
+
+pub(crate) fn startup_pending(dir: &RunDir) -> bool {
+    fs::symlink_metadata(startup_path(dir)).is_ok_and(|metadata| {
+        metadata.is_file()
+            && metadata.modified().is_ok_and(|stamp| {
+                stamp
+                    .elapsed()
+                    .is_ok_and(|age| age < std::time::Duration::from_secs(10))
+            })
+    })
+}
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct RunConfig {
     pub cwd: PathBuf,
