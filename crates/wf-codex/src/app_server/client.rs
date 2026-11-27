@@ -14,13 +14,14 @@ use tokio::{
 };
 use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use tokio_util::sync::CancellationToken;
+use wf_core::ApprovalHandler;
 
 type Reply = oneshot::Sender<Result<Value, String>>;
 type Routes<K, V> = Arc<Mutex<HashMap<K, V>>>;
 type Pending = Routes<u64, Reply>;
 type Threads = Routes<String, mpsc::Sender<Value>>;
 
-#[derive(Clone, Debug)]
+#[derive(Clone)]
 pub(super) struct Client {
     outgoing: mpsc::Sender<Value>,
     pending: Pending,
@@ -28,6 +29,7 @@ pub(super) struct Client {
     next: Arc<AtomicU64>,
     stop: CancellationToken,
     driver: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
+    pub(super) approvals: Option<Arc<dyn ApprovalHandler>>,
 }
 
 struct Remove<K: std::hash::Hash + Eq, V> {
@@ -49,7 +51,19 @@ pub(super) struct Subscription {
 const DEADLINE: Duration = Duration::from_secs(10);
 
 impl Client {
+    #[cfg(test)]
     pub(super) async fn connect<S>(io: S, stop: CancellationToken) -> Result<Self, String>
+    where
+        S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    {
+        Self::connect_with_approvals(io, stop, None).await
+    }
+
+    pub(super) async fn connect_with_approvals<S>(
+        io: S,
+        stop: CancellationToken,
+        approvals: Option<Arc<dyn ApprovalHandler>>,
+    ) -> Result<Self, String>
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
@@ -64,6 +78,7 @@ impl Client {
             next: Arc::new(AtomicU64::new(1)),
             stop,
             driver: Arc::default(),
+            approvals,
         };
         let task = tokio::spawn(drive(
             socket,
@@ -83,12 +98,27 @@ impl Client {
     async fn initialize(&self) -> Result<(), String> {
         let response = self.call("initialize", json!({
             "clientInfo":{"name":"codex-wf","title":"codex-wf workflow","version":env!("CARGO_PKG_VERSION")},
-            "capabilities":{"experimentalApi":true}
+            "capabilities":{"experimentalApi":true, "requiredHumanApproval":self.interactive()}
         })).await?;
         if response["userAgent"].as_str().is_none_or(str::is_empty) {
             return Err("app-server initialize response has no user agent".into());
         }
         self.send(json!({"method":"initialized","params":{}})).await
+    }
+
+    pub(super) fn interactive(&self) -> bool {
+        self.approvals
+            .as_ref()
+            .is_some_and(|handler| handler.enabled())
+    }
+
+    pub(super) async fn respond(&self, frame: &Value, allowed: bool) -> Result<(), String> {
+        let response = super::approvals::response(
+            &frame["id"],
+            frame["method"].as_str().unwrap_or_default(),
+            allowed,
+        );
+        self.send(response).await
     }
 
     pub(super) fn close(&self) {
@@ -208,25 +238,22 @@ async fn drive<S>(
 fn route(frame: Value, pending: &Pending, threads: &Threads) -> Option<Value> {
     let method = frame["method"].as_str();
     if let Some(method) = method {
-        if let Some(id) = frame.get("id") {
-            return Some(match method {
-                "item/commandExecution/requestApproval" | "item/fileChange/requestApproval" => {
-                    json!({"id":id,"result":{"decision":"decline"}})
-                }
-                _ => {
-                    json!({"id":id,"error":{"code":-32601,"message":"unsupported workflow request"}})
-                }
-            });
-        }
-        if let Some(thread) = frame["params"]["threadId"].as_str().map(str::to_owned)
+        let rejected = frame
+            .get("id")
+            .map(|id| super::approvals::response(id, method, false));
+        let known = rejected.is_none() || super::approvals::is_review(method);
+        if known
+            && let Some(thread) = frame["params"]["threadId"].as_str().map(str::to_owned)
             && let Ok(mut routes) = threads.lock()
-            && routes
-                .get(&thread)
-                .is_some_and(|send| send.try_send(frame).is_err())
+            && let Some(send) = routes.get(&thread)
         {
+            if send.try_send(frame).is_ok() {
+                return None;
+            }
             // A slow consumer fails locally; never stall other threads on this socket.
             routes.remove(&thread);
         }
+        return rejected;
     } else if let Some(id) = frame["id"].as_u64()
         && let Ok(mut requests) = pending.lock()
         && let Some(reply) = requests.remove(&id)

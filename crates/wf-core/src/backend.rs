@@ -72,11 +72,17 @@ pub struct BackendCapabilities {
     pub interactive_approvals: bool,
 }
 
+#[derive(Debug, Clone)]
+pub struct AgentTurn {
+    pub prompt: String,
+    pub schema: Option<serde_json::Value>,
+    pub agent_id: Option<String>,
+}
+
 pub trait AgentSession: Send + Sync {
     fn send(
         &self,
-        prompt: String,
-        schema: Option<serde_json::Value>,
+        turn: AgentTurn,
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;

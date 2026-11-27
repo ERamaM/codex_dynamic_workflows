@@ -14,11 +14,23 @@ pub(super) struct Active {
     server: Option<Arc<AppServerBackend>>,
 }
 
+pub(super) fn approval_gate(
+    config: &wf_core::config::ApprovalConfig,
+    sink: Arc<dyn EventSink>,
+) -> Arc<wf_engine::ApprovalGate> {
+    Arc::new(wf_engine::ApprovalGate::new(
+        config.interactive,
+        std::time::Duration::from_secs(config.timeout_secs),
+        sink,
+    ))
+}
+
 impl Backend {
     pub(super) async fn activate(
         self,
         mode: BackendMode,
         sink: &dyn EventSink,
+        approvals: Arc<wf_engine::ApprovalGate>,
     ) -> Result<Active, String> {
         match self {
             Self::Provided(agent) => Ok(Active {
@@ -26,9 +38,13 @@ impl Backend {
                 server: None,
             }),
             Self::Native(exec) => {
-                let server = select(mode, sink, AppServerBackend::launch(exec.clone()))
-                    .await?
-                    .map(Arc::new);
+                let server = select(
+                    mode,
+                    sink,
+                    AppServerBackend::launch(exec.clone(), Some(approvals)),
+                )
+                .await?
+                .map(Arc::new);
                 let agent: Arc<dyn AgentBackend> = match &server {
                     Some(server) => server.clone(),
                     None => Arc::new(exec),

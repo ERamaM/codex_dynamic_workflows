@@ -1,6 +1,8 @@
 //! Workflow scripts and scheduling, independent of processes and terminals.
 
 mod adaptive;
+mod approvals;
+pub use approvals::ApprovalGate;
 mod agent_result;
 pub use agent_result::{AgentReport, HostError};
 mod meta;

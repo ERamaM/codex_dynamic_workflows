@@ -237,6 +237,9 @@ pub enum AgentEvent {
         message: String,
     },
     Heartbeat,
+    ApprovalWait {
+        pending: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]

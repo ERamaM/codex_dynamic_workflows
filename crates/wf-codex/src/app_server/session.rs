@@ -1,5 +1,4 @@
-use super::{Client, OpenThread, TurnInput, failure, run_turn, unsubscribe};
-use serde_json::Value;
+use super::{Client, OpenThread, failure, run_turn, unsubscribe};
 use tokio::sync::{Mutex, mpsc};
 use tokio_util::sync::CancellationToken;
 use wf_core::{AgentEvent, AgentOutcome, AgentSession, BackendFuture, TokenUsage, WorktreeInfo};
@@ -37,8 +36,7 @@ impl Session {
 impl AgentSession for Session {
     fn send(
         &self,
-        prompt: String,
-        schema: Option<Value>,
+        turn: wf_core::AgentTurn,
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> BackendFuture<'_, AgentOutcome> {
@@ -51,7 +49,7 @@ impl AgentSession for Session {
             run_turn(
                 &self.client,
                 &self.thread,
-                TurnInput { prompt, schema },
+                turn,
                 &events,
                 &cancel,
                 &mut state.usage,

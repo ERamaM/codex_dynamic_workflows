@@ -3299,6 +3299,7 @@ dependencies = [
  "tokio",
  "tokio-util",
  "url",
+ "uuid",
  "wf-core",
  "wf-store",
 ]

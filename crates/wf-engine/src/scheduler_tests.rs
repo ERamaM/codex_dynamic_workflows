@@ -641,12 +641,12 @@ struct Conversation {
 impl wf_core::AgentSession for Conversation {
     fn send(
         &self,
-        prompt: String,
-        _schema: Option<Value>,
+        turn: wf_core::AgentTurn,
         events: tokio::sync::mpsc::Sender<AgentEvent>,
         _cancel: tokio_util::sync::CancellationToken,
     ) -> wf_core::BackendFuture<'_, AgentOutcome> {
         Box::pin(async move {
+            let prompt = turn.prompt;
             self.prompts.lock().unwrap().push(prompt.clone());
             events
                 .send(AgentEvent::Tokens {
@@ -876,4 +876,39 @@ async fn agent_session_runs_multiturn_and_replays_from_journal_on_resume() {
     assert!(sends[0].contains(r#"{"prompt":"first","reply":"answer for first"}"#));
     assert!(sends[0].contains(r#"{"prompt":"second","reply":"answer for second"}"#));
     assert!(sends[0].ends_with("Next user message:\nthird"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn approval_wait_does_not_trigger_agent_stall_timeout() {
+    use tokio::sync::mpsc;
+    use tokio_util::sync::CancellationToken;
+    struct Waiting;
+    impl wf_core::AgentBackend for Waiting {
+        fn run(
+            &self,
+            _spec: AgentSpec,
+            tx: mpsc::Sender<AgentEvent>,
+            cancel: CancellationToken,
+        ) -> wf_core::BackendFuture<'_, AgentOutcome> {
+            Box::pin(async move {
+                tx.send(AgentEvent::ApprovalWait { pending: true })
+                    .await
+                    .unwrap();
+                tokio::select! {
+                    () = cancel.cancelled() => return AgentOutcome::Stopped,
+                    () = tokio::time::sleep(Duration::from_secs(4)) => {}
+                }
+                tx.send(AgentEvent::ApprovalWait { pending: false })
+                    .await
+                    .unwrap();
+                tokio::time::sleep(Duration::from_millis(800)).await;
+                completed("approved").outcome
+            })
+        }
+    }
+    let mut spec = AgentSpec::new("approval fixture");
+    spec.stall_ms = Some(1000);
+    let scheduler = Scheduler::new(Arc::new(Waiting), Limits::default(), None).unwrap();
+    let output = scheduler.start_agent(spec).await.unwrap();
+    assert_eq!(output, json!("approved"));
 }

@@ -121,7 +121,19 @@ impl Dispatch<'_> {
             }
         }
         match self.session.as_ref() {
-            Some(session) => session.send(spec.prompt, spec.schema, events, cancel).await,
+            Some(session) => {
+                session
+                    .send(
+                        wf_core::AgentTurn {
+                            prompt: spec.prompt,
+                            schema: spec.schema,
+                            agent_id: spec.agent_id,
+                        },
+                        events,
+                        cancel,
+                    )
+                    .await
+            }
             None => AgentOutcome::Stopped,
         }
     }
@@ -591,6 +603,7 @@ impl Scheduler {
         let timeout = tokio::time::sleep(stall);
         tokio::pin!(timeout);
         let mut receiving = true;
+        let mut approval_pending = false;
         let interrupted = loop {
             tokio::select! {
                 biased;
@@ -607,6 +620,9 @@ impl Scheduler {
                 },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{
+                        if let AgentEvent::ApprovalWait { pending } = &event {
+                            approval_pending = *pending;
+                        }
                         if let Err(error) = self.observe(id,event,&mut execution.tokens).await { break Err(error); }
                         let Some(deadline) = tokio::time::Instant::now().checked_add(stall) else { break Err("stall deadline exceeds the clock range".into()); };
                         timeout.as_mut().reset(deadline);
@@ -617,7 +633,7 @@ impl Scheduler {
                     while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens).await?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
-                ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true,kind:FailureKind::Timeout})),
+                ()=&mut timeout,if !approval_pending=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true,kind:FailureKind::Timeout})),
             }
         };
         cancel.cancel();

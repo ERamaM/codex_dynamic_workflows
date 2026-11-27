@@ -196,6 +196,17 @@ impl WatchState {
         control::send(&dir, command).await?;
         Ok(())
     }
+    fn interactive_target(&self) -> Option<RunDir> {
+        if self.app.read_only() {
+            return None;
+        }
+        let id = self.app.selected_run_id()?;
+        self.entries
+            .iter()
+            .find(|entry| entry.id == id)
+            .map(|entry| entry.dir.clone())
+    }
+
     fn save_requested(&mut self) {
         let Some((id, scope)) = self.app.take_save_request() else {
             return;
@@ -236,8 +247,30 @@ impl WatchState {
 pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
     let mut watch = WatchState::open(root, only)?;
     let mut session = Session::enter().map_err(|e| e.to_string())?;
+    let (target, changes) = tokio::sync::watch::channel(None);
+    let worker = tokio::spawn(keep_interactive(changes));
+    let result = watch_loop(&mut watch, &mut session, &target).await;
+    drop(target);
+    let finished = session.finish().map_err(|error| error.to_string());
+    let _ = worker.await;
+    result.and(finished)
+}
+
+async fn watch_loop(
+    watch: &mut WatchState,
+    session: &mut Session,
+    target: &tokio::sync::watch::Sender<Option<RunDir>>,
+) -> Result<(), String> {
     while !watch.app.quit {
         watch.poll()?;
+        let selected = watch.interactive_target();
+        target.send_if_modified(|current| {
+            if current.as_ref().map(RunDir::path) == selected.as_ref().map(RunDir::path) {
+                return false;
+            }
+            *current = selected;
+            true
+        });
         let (width, height) = session.viewport().map_err(|e| e.to_string())?;
         watch.app.set_viewport(width, height);
         let mut state = watch.app.render_state();
@@ -254,5 +287,31 @@ pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
         }
         watch.save_requested();
     }
-    session.finish().map_err(|e| e.to_string())
+    Ok(())
+}
+
+async fn keep_interactive(mut target: tokio::sync::watch::Receiver<Option<RunDir>>) {
+    let client = uuid::Uuid::new_v4().to_string();
+    let mut expiry = tokio::time::interval(Duration::from_secs(5));
+    expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut current: Option<RunDir> = None;
+    loop {
+        tokio::select! {
+            changed = target.changed() => {
+                if let Some(previous) = current.take() {
+                    let _ = control::interactive(&previous, &client, false).await;
+                }
+                if changed.is_err() {
+                    break;
+                }
+                current.clone_from(&target.borrow_and_update());
+                expiry.reset_immediately();
+            },
+            _ = expiry.tick() => {
+                if let Some(dir) = &current {
+                    let _ = control::interactive(dir, &client, true).await;
+                }
+            },
+        }
+    }
 }

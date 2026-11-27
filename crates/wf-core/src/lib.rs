@@ -2,7 +2,7 @@
 
 mod backend;
 mod control;
-pub use control::ControlCommand;
+pub use control::{ApprovalDecision, ApprovalHandler, ApprovalRequest, ControlCommand};
 mod events;
 mod key;
 mod limits;
@@ -11,8 +11,9 @@ mod types;
 pub use token_usage::TokenUsage;
 
 pub use backend::{
-    AgentBackend, AgentSession, BackendCapabilities, BackendFuture, BackendRequest, CommandEvent,
-    CommandRequest, HostAdminBackend, HostRequest, SessionRequest, SessionResponse, SessionStatus,
+    AgentBackend, AgentSession, AgentTurn, BackendCapabilities, BackendFuture, BackendRequest,
+    CommandEvent, CommandRequest, HostAdminBackend, HostRequest, SessionRequest, SessionResponse,
+    SessionStatus,
 };
 pub use events::{EventSink, HostRead, PersistFuture, RunEvent, RunStatus};
 

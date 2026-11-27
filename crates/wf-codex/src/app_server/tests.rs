@@ -289,7 +289,15 @@ async fn app_server_session_charges_only_the_increment_for_each_turn() {
     for (prompt, input, cached, output) in [("draft", 17, 7, 5), ("refine", 8, 8, 0)] {
         let (tx, mut rx) = mpsc::channel(16);
         let result = session
-            .send(prompt.into(), None, tx, CancellationToken::new())
+            .send(
+                wf_core::AgentTurn {
+                    prompt: prompt.into(),
+                    schema: None,
+                    agent_id: None,
+                },
+                tx,
+                CancellationToken::new(),
+            )
             .await;
         assert!(matches!(result, AgentOutcome::Completed {text, ..} if text == prompt));
         let mut deltas = Vec::new();
@@ -303,4 +311,113 @@ async fn app_server_session_charges_only_the_increment_for_each_turn() {
     session.close().await.unwrap();
     client.shutdown().await;
     fixture.await.unwrap();
+}
+
+use std::sync::Mutex;
+use wf_core::{ApprovalDecision, ApprovalHandler, ApprovalRequest};
+#[derive(Default)]
+struct Approve(Mutex<Vec<ApprovalRequest>>);
+impl ApprovalHandler for Approve {
+    fn review(
+        &self,
+        request: ApprovalRequest,
+        _: CancellationToken,
+    ) -> BackendFuture<'_, ApprovalDecision> {
+        Box::pin(async move {
+            self.0.lock().unwrap().push(request);
+            ApprovalDecision::ApproveOnce
+        })
+    }
+}
+
+#[tokio::test]
+async fn no_approval_path_ever_enables_danger_full_access() {
+    let (transport, peer) = tokio::io::duplex(64 * 1024);
+    let fixture = tokio::spawn(async move {
+        let mut ws = accept_async(peer).await.unwrap();
+        let hello = recv(&mut ws, "initialize").await;
+        assert_eq!(
+            hello["params"]["capabilities"]["requiredHumanApproval"],
+            true
+        );
+        reply(&mut ws, &hello, json!({"userAgent":"codex/0.167.0"})).await;
+        recv(&mut ws, "initialized").await;
+        let open = recv(&mut ws, "thread/start").await;
+        let policy = &open["params"]["approvalPolicy"];
+        assert_eq!(open["params"]["sandbox"], "read-only");
+        assert_eq!(
+            policy["granular"],
+            json!({
+                "sandbox_approval":false,"rules":true,"skill_approval":false,
+                "request_permissions":false,"mcp_elicitations":false,
+            })
+        );
+        assert_eq!(open["params"]["approvalsReviewer"], "user");
+        reply(&mut ws,&open,json!({"thread":{"id":"a"},"sandbox":{"type":"readOnly"},"approvalPolicy":policy,"approvalsReviewer":"user"})).await;
+        let turn = recv(&mut ws, "turn/start").await;
+        assert!(turn["params"].get("sandboxPolicy").is_none());
+        reply(&mut ws, &turn, json!({"turn":{"id":"t"}})).await;
+
+        let command = "item/commandExecution/requestApproval";
+        for (id, method, turn_id, network, expected) in [
+            (50, command, "t", Value::Null, "accept"),
+            (
+                51,
+                command,
+                "t",
+                json!({"host":"example.invalid"}),
+                "decline",
+            ),
+            (
+                52,
+                "item/fileChange/requestApproval",
+                "t",
+                Value::Null,
+                "decline",
+            ),
+            (53, command, "other-turn", Value::Null, "decline"),
+        ] {
+            send(
+                &mut ws,
+                json!({"id":id,"method":method,"params":{
+                    "threadId":"a","turnId":turn_id,"kind":"command","command":"git status",
+                    "cwd":"/workspace","networkApprovalContext":network
+                }}),
+            )
+            .await;
+            let frame: Value =
+                serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
+            assert_eq!(frame, json!({"id":id,"result":{"decision":expected}}));
+        }
+        send(&mut ws,json!({"method":"item/completed","params":{"threadId":"a","turnId":"t","item":{"id":"m","type":"agentMessage","text":"done"}}})).await;
+        send(&mut ws,json!({"method":"turn/completed","params":{"threadId":"a","turn":{"id":"t","status":"completed"}}})).await;
+        let close = recv(&mut ws, "thread/unsubscribe").await;
+        reply(&mut ws, &close, json!({"status":"unsubscribed"})).await;
+    });
+    let handler = Arc::new(Approve::default());
+    let client =
+        Client::connect_with_approvals(transport, CancellationToken::new(), Some(handler.clone()))
+            .await
+            .unwrap();
+    let mut spec = AgentSpec::new("git status");
+    spec.agent_id = Some("agent-14".into());
+    let (tx, mut rx) = mpsc::channel(32);
+    assert!(matches!(
+        run_agent(&client, Path::new("."), spec, tx, CancellationToken::new()).await,
+        Ok(AgentOutcome::Completed { .. })
+    ));
+    client.shutdown().await;
+    fixture.await.unwrap();
+    let mut waits = vec![];
+    while let Some(event) = rx.recv().await {
+        if let AgentEvent::ApprovalWait { pending } = event {
+            waits.push(pending);
+        }
+    }
+    assert_eq!(waits, [true, false, true, false, true, false]);
+    let seen = handler.0.lock().unwrap();
+    assert_eq!(seen.len(), 3);
+    assert_eq!(seen[0].agent_id, "agent-14");
+    assert!(seen[0].blocked.is_none());
+    assert!(seen[1..].iter().all(|request| request.blocked.is_some()));
 }

@@ -104,6 +104,20 @@ pub enum RunEvent {
     Limit {
         message: String,
     },
+    ApprovalRequested {
+        request_id: String,
+        agent_id: String,
+        kind: String,
+        summary: String,
+        expires_in_secs: u64,
+        #[serde(default)]
+        allow_for_agent: bool,
+    },
+    ApprovalResolved {
+        request_id: String,
+        agent_id: String,
+        decision: crate::ApprovalDecision,
+    },
     RunFinished {
         status: RunStatus,
         result: Option<Value>,

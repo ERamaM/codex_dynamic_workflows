@@ -426,8 +426,9 @@ async fn execute_inner(
     if let Some(concurrency) = config.max_concurrent {
         limits.max_concurrent = concurrency;
     }
+    let approvals = backend_choice::approval_gate(&settings.approvals, sink.clone());
     let backend = backend
-        .activate(settings.backend.mode, sink.as_ref())
+        .activate(settings.backend.mode, sink.as_ref(), approvals.clone())
         .await?;
     let scheduler = prepare_scheduler(
         &dir,
@@ -483,6 +484,7 @@ async fn execute_inner(
         dir.clone(),
         scheduler.clone(),
         state.clone(),
+        approvals,
         closing.clone(),
     );
     tokio::pin!(control);

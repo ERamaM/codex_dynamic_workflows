@@ -163,7 +163,8 @@ impl AgentModel {
                 self.confirmed_effort.clone_from(effective_effort);
             }
             AgentEvent::UsageUpdate { usage } => self.pending_usage = Some(*usage),
-            AgentEvent::Heartbeat
+            AgentEvent::ApprovalWait { .. }
+            | AgentEvent::Heartbeat
             | AgentEvent::Activity { .. }
             | AgentEvent::ActivityDelta { .. } => {}
         }
@@ -306,7 +307,10 @@ impl RunModel {
                 );
             }
             RunEvent::Paused { paused } => self.paused = *paused,
-            RunEvent::ChildStarted { .. } | RunEvent::ChildFinished { .. } => {}
+            RunEvent::ChildStarted { .. }
+            | RunEvent::ChildFinished { .. }
+            | RunEvent::ApprovalRequested { .. }
+            | RunEvent::ApprovalResolved { .. } => {}
             RunEvent::Log { message } => {
                 remember(&mut self.logs, &mut self.logs_dropped, message.clone());
             }

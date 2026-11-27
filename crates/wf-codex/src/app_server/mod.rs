@@ -1,3 +1,4 @@
+mod approvals;
 mod client;
 mod events;
 mod native;
@@ -5,18 +6,17 @@ mod session;
 
 use client::{Client, Subscription};
 use serde_json::{Value, json};
-use std::{path::Path, time::Duration};
+use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
-    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendCapabilities, BackendFuture,
-    FailureKind, SandboxMode, TokenUsage,
+    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, AgentTurn, ApprovalHandler,
+    BackendCapabilities, BackendFuture, FailureKind, SandboxMode, TokenUsage,
 };
 
 use crate::CodexBackend;
 pub use native::app_server_compatible;
 
-#[derive(Debug)]
 pub struct AppServerBackend {
     // Drop transport before removing the socket directory and its processes.
     client: Client,
@@ -24,23 +24,36 @@ pub struct AppServerBackend {
     exec: CodexBackend,
 }
 
+impl std::fmt::Debug for AppServerBackend {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter
+            .debug_struct("AppServerBackend")
+            .field("exec", &self.exec)
+            .finish_non_exhaustive()
+    }
+}
+
 impl AppServerBackend {
     /// Starts a version-checked server and one private WebSocket connection.
     ///
     /// # Errors
     /// Reports unsupported versions, startup failures or failed negotiation.
-    pub async fn launch(exec: CodexBackend) -> Result<Self, String> {
+    pub async fn launch(
+        exec: CodexBackend,
+        approvals: Option<Arc<dyn ApprovalHandler>>,
+    ) -> Result<Self, String> {
         let (native, io) = native::Processes::launch(&exec).await?;
-        let client = match Client::connect(io, CancellationToken::new()).await {
-            Ok(client) => client,
-            Err(error) => {
-                let cleanup = native.shutdown().await;
-                return Err(cleanup.err().map_or_else(
-                    || error.clone(),
-                    |cause| format!("{error}; cleanup failed: {cause}"),
-                ));
-            }
-        };
+        let client =
+            match Client::connect_with_approvals(io, CancellationToken::new(), approvals).await {
+                Ok(client) => client,
+                Err(error) => {
+                    let cleanup = native.shutdown().await;
+                    return Err(cleanup.err().map_or_else(
+                        || error.clone(),
+                        |cause| format!("{error}; cleanup failed: {cause}"),
+                    ));
+                }
+            };
         Ok(Self {
             client,
             native,
@@ -71,7 +84,7 @@ impl AgentBackend for AppServerBackend {
         BackendCapabilities {
             sessions: true,
             streaming: true,
-            ..BackendCapabilities::default()
+            interactive_approvals: self.client.interactive(),
         }
     }
 
@@ -152,9 +165,10 @@ async fn run_agent(
     }
     let thread = open_thread(client, cwd, &spec).await?;
     let _ = events.send(thread.started()).await;
-    let input = TurnInput {
+    let input = AgentTurn {
         prompt: spec.prompt,
         schema: spec.schema,
+        agent_id: spec.agent_id,
     };
     let result = run_turn(
         client,
@@ -208,13 +222,15 @@ async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<Op
     if let Some(effort) = &spec.effort {
         config["model_reasoning_effort"] = json!(effort);
     }
+    let policy = approvals::policy(client.interactive());
     let opened = client
         .call(
             "thread/start",
             json!({
                 "cwd":cwd,
                 "sandbox":sandbox,
-                "approvalPolicy":"never",
+                "approvalPolicy":policy,
+                "approvalsReviewer":"user",
                 "model":spec.model,
                 "config":config,
                 "developerInstructions":spec.resolved_type.as_ref().map(|role| &role.instructions),
@@ -232,6 +248,12 @@ async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<Op
         unsubscribe(client, id).await?;
         return Err("app-server reported an invalid or broader sandbox".into());
     }
+    if client.interactive()
+        && (opened["approvalPolicy"] != policy || opened["approvalsReviewer"] != "user")
+    {
+        unsubscribe(client, id).await?;
+        return Err("app-server changed the required approval policy or reviewer".into());
+    }
     Ok(OpenThread {
         id: id.into(),
         model: opened["model"].as_str().map(str::to_owned),
@@ -240,15 +262,11 @@ async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<Op
     })
 }
 
-struct TurnInput {
-    prompt: String,
-    schema: Option<Value>,
-}
-
 struct Turn<'a> {
     client: &'a Client,
     thread: &'a str,
     id: &'a str,
+    agent: Option<&'a str>,
     events: &'a mpsc::Sender<AgentEvent>,
     cancel: &'a CancellationToken,
 }
@@ -256,7 +274,7 @@ struct Turn<'a> {
 async fn run_turn(
     client: &Client,
     thread: &OpenThread,
-    input: TurnInput,
+    input: AgentTurn,
     events: &mpsc::Sender<AgentEvent>,
     cancel: &CancellationToken,
     baseline: &mut TokenUsage,
@@ -283,6 +301,7 @@ async fn run_turn(
         client,
         thread: &thread.id,
         id,
+        agent: input.agent_id.as_deref(),
         events,
         cancel,
     }
@@ -353,6 +372,15 @@ impl Turn<'_> {
             let params = &frame["params"];
             let turn = &params["turn"];
             let id = params["turnId"].as_str().or_else(|| turn["id"].as_str());
+            if frame.get("id").is_some() {
+                if id == Some(self.id) {
+                    approvals::review(self.client, &frame, self.agent, self.events, self.cancel)
+                        .await?;
+                } else {
+                    self.client.respond(&frame, false).await?;
+                }
+                continue;
+            }
             if id != Some(self.id) {
                 continue;
             }

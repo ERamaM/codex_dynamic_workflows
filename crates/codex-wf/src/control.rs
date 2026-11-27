@@ -9,7 +9,7 @@ use std::{
 };
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 pub use wf_core::ControlCommand;
-use wf_engine::Scheduler;
+use wf_engine::{ApprovalGate, Scheduler};
 use wf_store::RunDir;
 
 /// # Errors
@@ -97,11 +97,28 @@ pub async fn send(dir: &RunDir, command: &ControlCommand) -> Result<Value, Strin
     .map_err(|_| "control request timed out after 5 seconds".to_owned())?
 }
 
+pub(crate) async fn interactive(
+    dir: &RunDir,
+    client_id: &str,
+    connected: bool,
+) -> Result<(), String> {
+    send(
+        dir,
+        &ControlCommand::RegisterInteractive {
+            client_id: client_id.into(),
+            ttl_secs: if connected { 15 } else { 0 },
+        },
+    )
+    .await
+    .map(|_| ())
+}
+
 async fn handle(
     mut stream: Stream,
     dir: RunDir,
     scheduler: Arc<Scheduler>,
     state: Arc<Mutex<RunnerState>>,
+    approvals: Arc<ApprovalGate>,
 ) -> Result<(), String> {
     let result = async {
         let command: ControlCommand =
@@ -110,9 +127,11 @@ async fn handle(
             let state = state.lock().map_err(|_| "state lock poisoned")?;
             return serde_json::to_value(&*state).map_err(|e| e.to_string());
         }
-        tokio::task::spawn_blocking(move || handle_command(command, &dir, &scheduler, &state))
-            .await
-            .map_err(|error| error.to_string())?
+        tokio::task::spawn_blocking(move || {
+            handle_command(command, &dir, &scheduler, &state, &approvals)
+        })
+        .await
+        .map_err(|error| error.to_string())?
     }
     .await;
     let value = result.unwrap_or_else(|error| serde_json::json!({"error":error}));
@@ -126,6 +145,7 @@ fn handle_command(
     dir: &RunDir,
     scheduler: &Scheduler,
     state: &Mutex<RunnerState>,
+    approvals: &ApprovalGate,
 ) -> Result<Value, String> {
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
     if matches!(state.status.as_str(), "running" | "paused") {
@@ -151,6 +171,20 @@ fn handle_command(
                 false
             }
             ControlCommand::Status => false,
+            ControlCommand::RegisterInteractive {
+                client_id,
+                ttl_secs,
+            } => {
+                approvals.register(client_id, ttl_secs)?;
+                false
+            }
+            ControlCommand::RespondApproval {
+                request_id,
+                decision,
+            } => {
+                approvals.respond(&request_id, decision)?;
+                false
+            }
         };
         if changed {
             state.paused = scheduler.is_paused();
@@ -166,6 +200,7 @@ pub(crate) async fn serve(
     dir: RunDir,
     scheduler: Arc<Scheduler>,
     state: Arc<Mutex<RunnerState>>,
+    approvals: Arc<ApprovalGate>,
     closing: tokio_util::sync::CancellationToken,
 ) -> Result<(), String> {
     let mut clients = tokio::task::JoinSet::new();
@@ -183,8 +218,8 @@ pub(crate) async fn serve(
                     }
                     Err(error) => return Err(error.to_string()),
                 };
-                let (dir,scheduler,state)=(dir.clone(),scheduler.clone(),state.clone());
-                clients.spawn(async move {let _=tokio::time::timeout(Duration::from_secs(5),handle(stream,dir,scheduler,state)).await;});
+                let (dir,scheduler,state,approvals)=(dir.clone(),scheduler.clone(),state.clone(),approvals.clone());
+                clients.spawn(async move {let _=tokio::time::timeout(Duration::from_secs(5),handle(stream,dir,scheduler,state,approvals)).await;});
             },
         }
     }
@@ -207,6 +242,13 @@ fn transient_accept(error: &io::Error) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    struct Silent;
+    impl wf_core::EventSink for Silent {
+        fn emit(&self, _: &wf_core::RunEvent) -> Result<(), String> {
+            Ok(())
+        }
+    }
 
     #[tokio::test]
     async fn transient_control_accept_error_does_not_abort_running_workflow() -> Result<(), String>
@@ -243,6 +285,7 @@ mod tests {
             dir,
             scheduler,
             state,
+            Arc::new(ApprovalGate::new(false, Duration::ZERO, Arc::new(Silent))),
             closing.clone(),
         );
         let send = async {
@@ -265,5 +308,113 @@ mod tests {
         .await
         .map_err(|error| error.to_string())??;
         Ok(())
+    }
+
+    async fn exchange(
+        command: ControlCommand,
+        dir: &RunDir,
+        scheduler: &Arc<Scheduler>,
+        state: &Arc<Mutex<RunnerState>>,
+        gate: &Arc<ApprovalGate>,
+    ) -> Value {
+        let (mut peer, stream) = tokio::io::duplex(4096);
+        let driver = handle(
+            Box::new(stream) as Stream,
+            dir.clone(),
+            scheduler.clone(),
+            state.clone(),
+            gate.clone(),
+        );
+        let call = async {
+            let mut wire = serde_json::to_vec(&command).unwrap();
+            wire.push(b'\n');
+            peer.write_all(&wire).await.unwrap();
+            serde_json::from_str(&read_line(peer).await.unwrap()).unwrap()
+        };
+        let (response, served) = tokio::join!(call, driver);
+        served.unwrap();
+        response
+    }
+
+    #[tokio::test]
+    async fn approval_registration_and_resolution_round_trip_over_control() {
+        use tokio_util::sync::CancellationToken;
+        use wf_core::{ApprovalDecision, ApprovalHandler, ApprovalRequest, RunEvent};
+
+        #[derive(Default)]
+        struct Captured(tokio::sync::Notify, Mutex<Option<String>>);
+        impl wf_core::EventSink for Captured {
+            fn emit(&self, event: &RunEvent) -> Result<(), String> {
+                if let RunEvent::ApprovalRequested { request_id, .. } = event {
+                    *self.1.lock().unwrap() = Some(request_id.clone());
+                    self.0.notify_one();
+                }
+                Ok(())
+            }
+        }
+        let root = tempfile::tempdir().unwrap();
+        let dir = RunDir::create(root.path(), "approval-transport").unwrap();
+        let scheduler = Arc::new(
+            Scheduler::new(
+                Arc::new(wf_core::fake::FakeBackend::new(Vec::new())),
+                wf_core::Limits::default(),
+                None,
+            )
+            .unwrap(),
+        );
+        let state = Arc::new(Mutex::new(RunnerState {
+            status: "running".into(),
+            pid: None,
+            paused: false,
+            endpoint: None,
+            updated_at: None,
+        }));
+        let events = Arc::new(Captured::default());
+        let gate = Arc::new(ApprovalGate::new(
+            true,
+            Duration::from_secs(3),
+            events.clone(),
+        ));
+        let registered = exchange(
+            ControlCommand::RegisterInteractive {
+                client_id: "operator".into(),
+                ttl_secs: 15,
+            },
+            &dir,
+            &scheduler,
+            &state,
+            &gate,
+        )
+        .await;
+        assert_eq!(registered["status"], "running");
+
+        let reviewing = gate.review(
+            ApprovalRequest {
+                agent_id: "agent-1".into(),
+                kind: "command".into(),
+                summary: "git status".into(),
+                reuse_key: None,
+                blocked: None,
+            },
+            CancellationToken::new(),
+        );
+        let operator = async {
+            events.0.notified().await;
+            let request_id = events.1.lock().unwrap().clone().unwrap();
+            exchange(
+                ControlCommand::RespondApproval {
+                    request_id,
+                    decision: ApprovalDecision::ApproveOnce,
+                },
+                &dir,
+                &scheduler,
+                &state,
+                &gate,
+            )
+            .await
+        };
+        let (decision, response) = tokio::join!(reviewing, operator);
+        assert_eq!(decision, ApprovalDecision::ApproveOnce);
+        assert_eq!(response["status"], "running");
     }
 }

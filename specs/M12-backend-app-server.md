@@ -160,6 +160,8 @@ RegisterInteractive { client_id: String, ttl_secs: u64 }, // heartbeat desde TUI
 - `approval_wait_does_not_trigger_agent_stall_timeout`.
 - `no_approval_path_ever_enables_danger_full_access`.
 
+**Progreso:** implementada la aprobaci?n por el canal local, con resoluci?n ?nica, timeout, expiraci?n del cliente y trazabilidad en `events.jsonl`. El panel terminal registra y renueva la presencia del operador cada cinco segundos. Los controles visibles de respuesta y la presencia del panel web se integran en M13. La pol?tica granular mantiene el sandbox y solo admite confirmaciones de reglas para comandos en el sandbox existente. Las solicitudes de acceso adicional, escritura fuera de la pol?tica o red se deniegan. La aprobaci?n para el agente se limita a la misma solicitud y nunca env?a una ampliaci?n persistente de la pol?tica a Codex. Las reglas gestionadas que exigen una persona se confirman una sola vez. Probado con WebSocket y control local simulados, incluida la suspensi?n de `stallMs` durante la espera. [Protocolo de Codex 0.167.0](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/app-server/README.md) ? [Validaci?n de permisos antes de ejecutar comandos](https://github.com/openai/codex/blob/rust-v0.167.0/codex-rs/core/src/tools/handlers/unified_exec/preparation.rs#L244)
+
 **Commit:** `feat(engine,codex): support interactive fail-closed tool approvals over control channel`
 
 ---
