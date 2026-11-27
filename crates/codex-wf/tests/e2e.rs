@@ -127,7 +127,10 @@ fn e2e_three_agents_with_schema() {
         .iter()
         .filter_map(|e| {
             if let RunEvent::AgentUpdate {
-                event: wf_core::AgentEvent::Tokens { input, output },
+                event:
+                    wf_core::AgentEvent::Tokens {
+                        usage: wf_core::TokenUsage { input, output, .. },
+                    },
                 ..
             } = e
             {

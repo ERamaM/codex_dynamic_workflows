@@ -476,8 +476,7 @@ async fn completed_runner_resumes_without_another_backend_call() {
     let backend = Arc::new(FakeBackend::new(vec![FakePlan {
         delay: Duration::ZERO,
         events: vec![wf_core::AgentEvent::Tokens {
-            input: 10,
-            output: 2,
+            usage: wf_core::TokenUsage::from_counts(10, 2),
         }],
         outcome: AgentOutcome::Completed {
             text: "cached".into(),

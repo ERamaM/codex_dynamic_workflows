@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 use toml_edit::{DocumentMut, Item, Table, value};
-use wf_core::{AgentBackend, BackendRequest};
+use wf_core::{BackendRequest, HostAdminBackend};
 mod binary;
 
 pub(super) const SKILLS: &[(&str, &str)] = &[
@@ -298,7 +298,7 @@ pub(super) fn minimum_version(text: &str) -> Result<semver::Version, String> {
 /// Rejects collisions, user edits, links, concurrent operations and failed backend registration.
 pub async fn install(
     paths: &InstallPaths,
-    backend: &dyn AgentBackend,
+    backend: &dyn HostAdminBackend,
 ) -> Result<InstallReport, String> {
     if !paths.codex_home.is_absolute()
         || !paths.state_root.is_absolute()
@@ -416,7 +416,7 @@ fn table_entry<'a>(
 
 async fn registered_server(
     paths: &InstallPaths,
-    backend: &dyn AgentBackend,
+    backend: &dyn HostAdminBackend,
 ) -> Result<Item, String> {
     minimum_version(&backend.manage(BackendRequest::Version).await?)?;
     let registration = backend

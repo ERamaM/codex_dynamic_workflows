@@ -10,10 +10,7 @@ use std::{
     future::Future,
     hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
-    sync::{
-        Arc, Mutex,
-        atomic::{AtomicU64, Ordering},
-    },
+    sync::{Arc, Mutex},
     time::Duration,
 };
 use tokio::sync::{mpsc, watch};
@@ -42,7 +39,8 @@ pub struct Scheduler {
     workflows: Option<Arc<dyn crate::WorkflowSource>>,
     limits: Limits,
     budget: Option<u64>,
-    spent: AtomicU64,
+    usage: Mutex<crate::reuse::UsageTotals>,
+    budget_mode: wf_core::config::BudgetMode,
     permits: Arc<AdaptiveLimiter>,
     paused: watch::Sender<bool>,
     cancel: CancellationToken,
@@ -169,6 +167,41 @@ fn validate_output(
 }
 
 impl Scheduler {
+    #[must_use]
+    pub fn with_budget_mode(mut self, mode: wf_core::config::BudgetMode) -> Self {
+        self.budget_mode = mode;
+        self
+    }
+
+    fn usage_totals(&self) -> crate::reuse::UsageTotals {
+        *self
+            .usage
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn account_usage(&self, usage: wf_core::TokenUsage) -> Result<(), String> {
+        let mut totals = self
+            .usage
+            .lock()
+            .map_err(|_| "token accounting lock poisoned")?;
+        let previous = totals.total(self.budget_mode);
+        totals.observed.accumulate(usage);
+        let current = totals.total(self.budget_mode);
+        drop(totals);
+        if self
+            .budget
+            .is_some_and(|limit| previous < limit && current >= limit)
+        {
+            self.record(RunEvent::Limit {
+                message:
+                    "token budget reached; no new agents will start, active agents can overshoot"
+                        .into(),
+            })?;
+        }
+        Ok(())
+    }
+
     #[must_use]
     pub fn with_repository_state(mut self, state: String) -> Self {
         self.repository_state = Some(state);
@@ -312,7 +345,8 @@ impl Scheduler {
             permits: AdaptiveLimiter::new(limits.max_concurrent),
             limits,
             budget,
-            spent: AtomicU64::new(0),
+            usage: Mutex::default(),
+            budget_mode: wf_core::config::BudgetMode::default(),
             paused,
             cancel: CancellationToken::new(),
             state: Mutex::new(State::default()),
@@ -339,7 +373,10 @@ impl Scheduler {
     /// Reports poisoned scheduler state; callers must configure reuse before running.
     pub fn with_reuse(mut self, mut policy: ReusePolicy) -> Result<Self, String> {
         *self.repo.get_mut() = std::mem::take(&mut policy.repo);
-        self.spent.store(policy.spent(), Ordering::SeqCst);
+        *self
+            .usage
+            .get_mut()
+            .map_err(|_| "token accounting lock poisoned")? = policy.usage;
         self.state
             .lock()
             .map_err(|_| "scheduler lock poisoned")?
@@ -457,21 +494,13 @@ impl Scheduler {
         event: AgentEvent,
         tokens: &mut Option<u64>,
     ) -> Result<(), String> {
-        if let AgentEvent::Tokens { input, output } = &event {
-            let total = input.saturating_add(*output);
-            *tokens = Some(tokens.unwrap_or_default().saturating_add(total));
-            let previous = self
-                .spent
-                .try_update(Ordering::SeqCst, Ordering::SeqCst, |previous| {
-                    Some(previous.saturating_add(total))
-                })
-                .map_err(|_| "token accounting failed")?;
-            if self
-                .budget
-                .is_some_and(|limit| previous < limit && previous.saturating_add(total) >= limit)
-            {
-                self.record(RunEvent::Limit { message: "token budget reached; no new agents will start, active agents can overshoot".into() })?;
-            }
+        if let AgentEvent::Tokens { usage } = &event {
+            *tokens = Some(
+                tokens
+                    .unwrap_or_default()
+                    .saturating_add(usage.gross_total()),
+            );
+            self.account_usage(*usage)?;
         }
         self.persist_event(RunEvent::AgentUpdate {
             id: id.into(),
@@ -1140,7 +1169,11 @@ impl EngineHost for Scheduler {
         });
     }
     fn spent(&self) -> u64 {
-        self.spent.load(Ordering::SeqCst)
+        self.usage_totals().total(self.budget_mode)
+    }
+
+    fn usage(&self) -> Value {
+        self.usage_totals().breakdown()
     }
     fn stopped(&self) -> bool {
         self.cancel.is_cancelled()

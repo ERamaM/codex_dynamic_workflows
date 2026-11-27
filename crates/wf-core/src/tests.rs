@@ -104,3 +104,17 @@ fn legacy_agent_failure_deserializes_without_a_kind() {
     ));
     assert_eq!(serde_json::to_value(outcome).unwrap(), stored);
 }
+
+#[test]
+fn old_tokens_event_without_cached_fields_still_deserializes() {
+    let old = serde_json::json!({"type":"tokens","input":11,"output":3});
+    let event: crate::AgentEvent = serde_json::from_value(old.clone()).unwrap();
+    assert_eq!(serde_json::to_value(event).unwrap(), old);
+}
+
+#[test]
+fn new_tokens_event_preserves_cached_and_reasoning_breakdown() {
+    let observed = serde_json::json!({"type":"tokens","input":11,"output":3,"cached_input":8,"cache_write_input":1,"reasoning_output":2});
+    let event: crate::AgentEvent = serde_json::from_value(observed.clone()).unwrap();
+    assert_eq!(serde_json::to_value(event).unwrap(), observed);
+}

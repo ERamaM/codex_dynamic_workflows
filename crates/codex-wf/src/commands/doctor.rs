@@ -1,7 +1,7 @@
 use super::install::{self, InstallPaths};
 use serde::Serialize;
 use std::path::Path;
-use wf_core::{AgentBackend, BackendRequest};
+use wf_core::{BackendRequest, HostAdminBackend};
 
 #[derive(Debug, Serialize)]
 pub struct DoctorCheck {
@@ -29,7 +29,7 @@ impl DoctorReport {
 /// Inspect the selected environment without changing configuration or logging in.
 pub async fn doctor(
     paths: &InstallPaths,
-    backend: &dyn AgentBackend,
+    backend: &dyn HostAdminBackend,
     codex_path: &Path,
     wsl: bool,
     cwd: &Path,

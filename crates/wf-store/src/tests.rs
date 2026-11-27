@@ -167,8 +167,7 @@ fn durable_sink_records_outcomes_and_owns_lease() {
     sink.emit(&RunEvent::AgentUpdate {
         id: "1".into(),
         event: AgentEvent::Tokens {
-            input: 5,
-            output: 2,
+            usage: wf_core::TokenUsage::from_counts(5, 2),
         },
     })
     .unwrap();

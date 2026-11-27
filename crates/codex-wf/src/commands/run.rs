@@ -178,6 +178,7 @@ pub(crate) fn preview_data(
     let (references, identities) = reference_preview(root, source, cfg, original)?;
     text.push_str(&references);
     if cfg.budget.is_some() {
+        writeln!(text, "Budget mode: {}", cfg.budget_mode().as_str()).map_err(|e| e.to_string())?;
         text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");
     }
     Ok((text, identities))

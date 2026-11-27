@@ -1,6 +1,6 @@
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio_util::sync::CancellationToken;
-use wf_core::{AgentBackend, HostRequest};
+use wf_core::{HostAdminBackend, HostRequest};
 use wf_watch::{SessionHost, SessionRef};
 /// Supervise a dedicated server even when the launcher is killed abruptly.
 /// # Errors
@@ -8,7 +8,7 @@ use wf_watch::{SessionHost, SessionRef};
 pub async fn serve_server(
     root: &Path,
     id: &str,
-    backend: Arc<dyn AgentBackend>,
+    backend: Arc<dyn HostAdminBackend>,
 ) -> Result<(), String> {
     let session = SessionRef {
         thread_id: "host-guard".into(),

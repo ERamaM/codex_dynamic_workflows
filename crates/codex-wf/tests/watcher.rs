@@ -7,6 +7,9 @@ use std::{
     time::Duration,
 };
 use wf_watch::{Delivery, DeliveryError, MonitorEnvironment, MonitorSpec, SessionHost, SessionRef};
+struct InertAdmin;
+impl wf_core::HostAdminBackend for InertAdmin {}
+
 #[derive(Debug, Default)]
 struct Inbox(Mutex<Vec<String>>);
 impl Delivery for Inbox {
@@ -60,14 +63,9 @@ async fn approved_once_job_delivers_once_and_persists_end() {
         .launch(true, |_| Ok(0))
         .unwrap();
     let inbox = Arc::new(Inbox::default());
-    run_worker(
-        root.path(),
-        &id,
-        Arc::new(wf_core::fake::FakeBackend::new(vec![])),
-        inbox.clone(),
-    )
-    .await
-    .unwrap();
+    run_worker(root.path(), &id, Arc::new(InertAdmin), inbox.clone())
+        .await
+        .unwrap();
     assert_eq!(inbox.0.lock().unwrap().len(), 1);
     let paths = WatchPaths::open(root.path(), &id).unwrap();
     let job: wf_watch::Job =
@@ -109,7 +107,7 @@ async fn prepared_watcher_never_executes_until_approved_and_keeps_result() {
     assert_eq!(panel.app.models.len(), 1);
     assert!(panel.app.models[0].name.contains("Monitor"));
     let inbox = Arc::new(Inbox::default());
-    let backend = Arc::new(wf_core::fake::FakeBackend::new(vec![]));
+    let backend = Arc::new(InertAdmin);
     assert!(
         run_worker(root.path(), "monitor-test", backend.clone(), inbox.clone())
             .await

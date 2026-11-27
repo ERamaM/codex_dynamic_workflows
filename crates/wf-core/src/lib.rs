@@ -6,11 +6,13 @@ pub use control::ControlCommand;
 mod events;
 mod key;
 mod limits;
+mod token_usage;
 mod types;
+pub use token_usage::TokenUsage;
 
 pub use backend::{
-    AgentBackend, BackendRequest, CommandEvent, CommandRequest, HostRequest, SessionRequest,
-    SessionResponse, SessionStatus,
+    AgentBackend, AgentSession, BackendCapabilities, BackendFuture, BackendRequest, CommandEvent,
+    CommandRequest, HostAdminBackend, HostRequest, SessionRequest, SessionResponse, SessionStatus,
 };
 pub use events::{EventSink, HostRead, PersistFuture, RunEvent, RunStatus};
 

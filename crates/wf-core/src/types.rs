@@ -217,8 +217,8 @@ pub enum AgentEvent {
         truncated: bool,
     },
     Tokens {
-        input: u64,
-        output: u64,
+        #[serde(flatten)]
+        usage: crate::TokenUsage,
     },
     Diagnostic {
         message: String,

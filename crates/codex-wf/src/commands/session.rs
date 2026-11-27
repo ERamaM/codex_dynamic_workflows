@@ -2,7 +2,7 @@ use std::{
     path::{Path, PathBuf},
     sync::Arc,
 };
-use wf_core::{AgentBackend, HostRequest};
+use wf_core::{HostAdminBackend, HostRequest};
 use wf_watch::SessionHost;
 mod server;
 pub use server::serve_server;
@@ -28,7 +28,7 @@ pub async fn run(
     root: &Path,
     home: &Path,
     options: SessionOptions,
-    backend: Arc<dyn AgentBackend>,
+    backend: Arc<dyn HostAdminBackend>,
 ) -> Result<(), String> {
     if !options.cwd.is_absolute()
         || !options.cwd.is_dir()

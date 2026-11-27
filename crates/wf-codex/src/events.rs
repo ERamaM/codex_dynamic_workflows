@@ -1,6 +1,6 @@
 //! Normalize exec JSONL observations (0.166/0.167) and optional 0.167 schema fields.
 use serde_json::Value;
-use wf_core::{ActivityKind, AgentEvent, FailureKind, ToolDetail, ToolStatus};
+use wf_core::{ActivityKind, AgentEvent, FailureKind, TokenUsage, ToolDetail, ToolStatus};
 
 const TEXT_LIMIT: usize = 4096;
 const FILE_LIMIT: usize = 50;
@@ -90,7 +90,7 @@ pub enum ParsedLine {
     Event(AgentEvent),
     Final(String),
     Completed {
-        tokens: Option<(u64, u64)>,
+        tokens: Option<TokenUsage>,
     },
     Failure {
         reason: String,
@@ -98,6 +98,17 @@ pub enum ParsedLine {
         kind: FailureKind,
     },
     Ignored(IgnoreReason),
+}
+
+fn parse_usage(usage: &Value) -> Option<TokenUsage> {
+    let count = |key| usage.get(key).and_then(Value::as_u64);
+    Some(TokenUsage {
+        input: count("input_tokens")?,
+        output: count("output_tokens")?,
+        cached_input: count("cached_input_tokens").unwrap_or_default(),
+        cache_write_input: count("cache_write_input_tokens").unwrap_or_default(),
+        reasoning_output: count("reasoning_output_tokens").unwrap_or_default(),
+    })
 }
 
 fn retry_after_ms(error: &Value) -> Option<u64> {
@@ -282,12 +293,7 @@ pub fn parse_event_line(line: &str) -> ParsedLine {
         }),
         "turn.started" => ParsedLine::Event(AgentEvent::Heartbeat),
         "turn.completed" => {
-            let tokens = value.get("usage").and_then(|usage| {
-                Some((
-                    usage.get("input_tokens")?.as_u64()?,
-                    usage.get("output_tokens")?.as_u64()?,
-                ))
-            });
+            let tokens = value.get("usage").and_then(parse_usage);
             ParsedLine::Completed { tokens }
         }
         "turn.failed" => {

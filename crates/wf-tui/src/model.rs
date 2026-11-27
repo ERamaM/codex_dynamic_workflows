@@ -36,8 +36,7 @@ pub struct AgentModel {
     pub phase: String,
     pub state: AgentState,
     pub attempt: u32,
-    pub input_tokens: u64,
-    pub output_tokens: u64,
+    pub usage: wf_core::TokenUsage,
     pub usage_known: bool,
     pub tools: Vec<ToolCall>,
     pub diagnostics: Vec<String>,
@@ -57,8 +56,7 @@ impl AgentModel {
             phase,
             state: AgentState::Running,
             attempt: 1,
-            input_tokens: 0,
-            output_tokens: 0,
+            usage: wf_core::TokenUsage::default(),
             usage_known: false,
             tools: vec![],
             diagnostics: vec![],
@@ -77,7 +75,7 @@ impl AgentModel {
     }
     #[must_use]
     pub fn tokens(&self) -> u64 {
-        self.input_tokens.saturating_add(self.output_tokens)
+        self.usage.gross_total()
     }
     fn observe(&mut self, event: &AgentEvent) {
         if matches!(
@@ -99,10 +97,9 @@ impl AgentModel {
             self.activity.push_back(event);
         }
         match event {
-            AgentEvent::Tokens { input, output } => {
+            AgentEvent::Tokens { usage } => {
                 self.usage_known = true;
-                self.input_tokens = self.input_tokens.saturating_add(*input);
-                self.output_tokens = self.output_tokens.saturating_add(*output);
+                self.usage.accumulate(*usage);
             }
             AgentEvent::ToolCall {
                 name,

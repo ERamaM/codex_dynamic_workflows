@@ -1,6 +1,6 @@
 use crate::{SessionHost, SessionRef};
 use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc};
-use wf_core::{AgentBackend, SessionRequest, SessionResponse, SessionStatus};
+use wf_core::{HostAdminBackend, SessionRequest, SessionResponse, SessionStatus};
 
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 pub enum DeliveryError {
@@ -31,7 +31,7 @@ pub trait Delivery: Send + Sync {
 }
 pub struct CodexQueueDelivery {
     root: PathBuf,
-    backend: Arc<dyn AgentBackend>,
+    backend: Arc<dyn HostAdminBackend>,
 }
 impl std::fmt::Debug for CodexQueueDelivery {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -42,7 +42,7 @@ impl std::fmt::Debug for CodexQueueDelivery {
 }
 impl CodexQueueDelivery {
     #[must_use]
-    pub fn new(root: PathBuf, backend: Arc<dyn AgentBackend>) -> Self {
+    pub fn new(root: PathBuf, backend: Arc<dyn HostAdminBackend>) -> Self {
         Self { root, backend }
     }
     fn alive(&self, session: &SessionRef) -> Result<(), DeliveryError> {

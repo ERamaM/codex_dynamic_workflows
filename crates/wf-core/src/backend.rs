@@ -7,6 +7,8 @@ use tokio_util::sync::CancellationToken;
 
 use crate::{AgentEvent, AgentOutcome, AgentSpec};
 
+pub type BackendFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
 #[derive(Debug, Clone)]
 pub enum BackendRequest {
     Version,
@@ -63,11 +65,51 @@ pub enum CommandEvent {
     Stderr(Vec<u8>),
 }
 
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct BackendCapabilities {
+    pub sessions: bool,
+    pub streaming: bool,
+    pub interactive_approvals: bool,
+}
+
+pub trait AgentSession: Send + Sync {
+    fn send(
+        &self,
+        prompt: String,
+        schema: Option<serde_json::Value>,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;
+
+    fn close(&self) -> Pin<Box<dyn Future<Output = Result<(), String>> + Send + '_>>;
+}
+
 pub trait AgentBackend: Send + Sync {
     /// Configuration hints sampled once by the runner, not effective-model telemetry.
     fn model_defaults(&self) -> Option<crate::ModelDefaults> {
         None
     }
+    fn capabilities(&self) -> BackendCapabilities {
+        BackendCapabilities::default()
+    }
+
+    fn start_session(
+        &self,
+        _spec: AgentSpec,
+        _cancel: CancellationToken,
+    ) -> BackendFuture<'_, Result<Box<dyn AgentSession>, String>> {
+        Box::pin(async { Err("backend does not support agent sessions".into()) })
+    }
+
+    fn run(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;
+}
+
+pub trait HostAdminBackend: Send + Sync {
     /// Dedicated server supervised by a kernel lease, independent of the frontend process group.
     fn host_server(
         &self,
@@ -109,10 +151,4 @@ pub trait AgentBackend: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
         Box::pin(async { Err("backend does not support administration".into()) })
     }
-    fn run(
-        &self,
-        spec: AgentSpec,
-        events: mpsc::Sender<AgentEvent>,
-        cancel: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;
 }

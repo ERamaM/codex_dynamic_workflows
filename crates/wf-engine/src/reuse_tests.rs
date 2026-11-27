@@ -41,6 +41,7 @@ fn history(specs: &[(AgentSpec, bool)], order: &[usize]) -> Vec<JournalEntry> {
             agent_id: format!("agent-{}", i + 1),
             outcome,
             tokens: 3,
+            usage: None,
         });
     }
     entries
@@ -223,8 +224,7 @@ async fn fake_workflow_persists_and_resumes_with_all_cache_hits() {
     let plan = |text: &str| FakePlan {
         delay: Duration::ZERO,
         events: vec![AgentEvent::Tokens {
-            input: 1,
-            output: 0,
+            usage: wf_core::TokenUsage::from_counts(1, 0),
         }],
         outcome: AgentOutcome::Completed {
             text: text.into(),
@@ -303,8 +303,7 @@ async fn interrupted_usage_survives_multiple_resumes_without_double_counting() {
         sink.emit(&RunEvent::AgentUpdate {
             id: id.into(),
             event: AgentEvent::Tokens {
-                input: 5,
-                output: 2,
+                usage: wf_core::TokenUsage::from_counts(5, 2),
             },
         })
         .unwrap();
@@ -372,6 +371,7 @@ fn shared_write_invalidates_subsequent_read_only_agents_on_resume() {
             worktree: None,
         },
         tokens: 0,
+        usage: None,
     });
     let mut policy = ReusePolicy::from_journal(&entries).unwrap();
     assert!(matches!(

@@ -13,7 +13,7 @@ use std::{
     time::Duration,
 };
 use tokio_util::sync::CancellationToken;
-use wf_core::{AgentBackend, RunEvent, RunStatus};
+use wf_core::{HostAdminBackend, RunEvent, RunStatus};
 use wf_watch::{
     CodexQueueDelivery, Delivery, MonitorEnd, MonitorEnvironment, MonitorSpec, SessionHost,
     SessionRef, run_monitor, run_monitor_with_backend,
@@ -237,7 +237,7 @@ fn finish(paths: &WatchPaths, end: MonitorEnd) -> Result<(), String> {
 pub async fn run_worker(
     root: &Path,
     id: &str,
-    backend: Arc<dyn AgentBackend>,
+    backend: Arc<dyn HostAdminBackend>,
     delivery: Arc<dyn Delivery>,
 ) -> Result<(), String> {
     let paths = WatchPaths::open(root, id)?;

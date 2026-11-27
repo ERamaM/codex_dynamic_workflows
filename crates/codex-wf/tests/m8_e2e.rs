@@ -14,20 +14,24 @@ use std::{
 use tokio::sync::mpsc;
 use tokio_util::sync::CancellationToken;
 use wf_core::{
-    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendRequest, ModelDefaults, RunEvent,
+    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendRequest, HostAdminBackend,
+    ModelDefaults, RunEvent,
 };
 static NATIVE_CALLS: AtomicUsize = AtomicUsize::new(0);
 
 struct CappedBackend(wf_codex::CodexBackend);
-impl AgentBackend for CappedBackend {
-    fn model_defaults(&self) -> Option<ModelDefaults> {
-        self.0.model_defaults()
-    }
+impl HostAdminBackend for CappedBackend {
     fn manage(
         &self,
         request: BackendRequest,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
         self.0.manage(request)
+    }
+}
+
+impl AgentBackend for CappedBackend {
+    fn model_defaults(&self) -> Option<ModelDefaults> {
+        self.0.model_defaults()
     }
     fn run(
         &self,

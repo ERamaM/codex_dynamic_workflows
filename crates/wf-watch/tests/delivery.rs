@@ -4,10 +4,7 @@ use std::{
     pin::Pin,
     sync::{Arc, Mutex},
 };
-use wf_core::{
-    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, SessionRequest, SessionResponse,
-    SessionStatus,
-};
+use wf_core::{HostAdminBackend, SessionRequest, SessionResponse, SessionStatus};
 use wf_watch::{CodexQueueDelivery, Delivery, DeliveryError};
 use wf_watch::{SessionHost, SessionRef, wrap_external_event, wrap_scheduled_prompt};
 
@@ -28,21 +25,7 @@ impl Sessions {
         }
     }
 }
-impl AgentBackend for Sessions {
-    fn run(
-        &self,
-        _: AgentSpec,
-        _: tokio::sync::mpsc::Sender<AgentEvent>,
-        _: tokio_util::sync::CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
-        Box::pin(async {
-            AgentOutcome::Failed {
-                reason: "agents forbidden in delivery tests".into(),
-                kind: wf_core::FailureKind::Generic,
-                retryable: false,
-            }
-        })
-    }
+impl HostAdminBackend for Sessions {
     fn session(
         &self,
         request: SessionRequest,

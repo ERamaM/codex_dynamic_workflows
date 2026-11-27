@@ -254,8 +254,7 @@ async fn child_shares_budget_and_agent_limit() {
         let backend = Arc::new(FakeBackend::new(vec![FakePlan {
             delay: Duration::ZERO,
             events: vec![wf_core::AgentEvent::Tokens {
-                input: 1,
-                output: 0,
+                usage: wf_core::TokenUsage::from_counts(1, 0),
             }],
             outcome: AgentOutcome::Completed {
                 text: "OK".into(),

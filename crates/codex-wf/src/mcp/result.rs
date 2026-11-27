@@ -17,8 +17,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     let mut counts = json!({"running":0,"queued":0,"completed":0,"failed":0,"stopped":0});
     let mut failures = vec![];
     let mut worktrees = vec![];
-    let mut input = 0_u64;
-    let mut output = 0_u64;
+    let mut usage = wf_core::TokenUsage::default();
     let mut unknown = 0_usize;
     for agent in model.agents.values() {
         let key = match agent.state {
@@ -29,8 +28,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
             AgentState::Stopped => "stopped",
         };
         counts[key] = json!(counts[key].as_u64().unwrap_or(0).saturating_add(1));
-        input = input.saturating_add(agent.input_tokens);
-        output = output.saturating_add(agent.output_tokens);
+        usage.accumulate(agent.usage);
         if !agent.usage_known {
             unknown += 1;
         }
@@ -74,13 +72,15 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     let config = runner::RunConfig::load(dir)?;
     let budget = config.budget;
     let notification = super::completion::notification(dir)?;
-    let spent = input.saturating_add(output);
+    let mode = config.budget_mode();
+    let spent = usage.total(mode);
+    let total = usage.gross_total();
     Ok(json!({
         "runId":commands::run_id(dir)?, "status":state.status, "paused":state.paused,
         "result":result,"resultPath":result_path,"agents":counts,"limits":limits,
         "failures":failures,"worktrees":worktrees,"children":wf_engine::child_records(dir.path())?,
-        "tokens":{"inputKnown":input,"outputKnown":output,"totalKnown":input.saturating_add(output),"total":if unknown==0 {Some(input.saturating_add(output))} else {None},"agentsWithUnknownUsage":unknown},
-        "budget":{"total":budget,"spentKnown":spent,"remaining":if unknown==0 {budget.map(|n|n.saturating_sub(spent))} else {None},"usageComplete":unknown==0,"exhausted":budget.is_some_and(|n|spent>=n),"policy":"Stops new agents at known token ceiling; active agents can overshoot. Missing usage prevents exact enforcement."},
+        "tokens":{"inputKnown":usage.input,"outputKnown":usage.output,"totalKnown":total,"total":if unknown==0 {Some(total)} else {None},"usage":usage.breakdown(),"agentsWithUnknownUsage":unknown},
+        "budget":{"total":budget,"mode":mode,"spentKnown":spent,"remaining":if unknown==0 {budget.map(|n|n.saturating_sub(spent))} else {None},"usageComplete":unknown==0,"exhausted":budget.is_some_and(|n|spent>=n),"policy":"Stops new agents at known token ceiling; active agents can overshoot. Missing usage prevents exact enforcement."},
         "notification":notification,
         "paths":{"run":dir.path(),"events":dir.events_path(),"journal":dir.journal_path(),"result":dir.result_path()},
     }))

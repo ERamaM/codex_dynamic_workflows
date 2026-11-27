@@ -75,8 +75,7 @@ async fn schema_and_retryable_retries_respect_exhausted_budget() {
         let mut plan = completed("unused");
         plan.outcome = outcome;
         plan.events.push(AgentEvent::Tokens {
-            input: 5,
-            output: 1,
+            usage: wf_core::TokenUsage::from_counts(5, 1),
         });
         let (scheduler, backend) = setup(
             vec![plan, completed("unexpected retry")],
@@ -118,8 +117,7 @@ async fn attempt_drains_tokens_and_waits_for_backend_cleanup_on_restart_and_time
                 for _ in 0..70 {
                     events
                         .send(AgentEvent::Tokens {
-                            input: 1,
-                            output: 1,
+                            usage: wf_core::TokenUsage::from_counts(1, 1),
                         })
                         .await
                         .unwrap();
@@ -412,8 +410,7 @@ async fn agent_limit_throws_and_warning_is_logged_once() {
 async fn budget_exceeded_throws_on_next_agent() {
     let mut plan = completed("OK");
     plan.events.push(AgentEvent::Tokens {
-        input: 7,
-        output: 5,
+        usage: wf_core::TokenUsage::from_counts(7, 5),
     });
     let (s, b) = setup(vec![plan; 2], Limits::default(), Some(10));
     s.start_agent(AgentSpec::new("first")).await.unwrap();
@@ -441,8 +438,7 @@ async fn queued_agents_recheck_budget_before_launch() {
     let mut plan = completed("OK");
     plan.delay = Duration::from_secs(1);
     plan.events.push(AgentEvent::Tokens {
-        input: 2,
-        output: 0,
+        usage: wf_core::TokenUsage::from_counts(2, 0),
     });
     let (s, b) = setup(
         vec![plan; 2],
@@ -608,8 +604,7 @@ async fn agent_wall_timeout_ms_stops_active_agent_despite_heartbeats() {
 async fn agent_try_distinguishes_schema_budget_and_stopped() {
     let mut used = completed("first");
     used.events.push(AgentEvent::Tokens {
-        input: 2,
-        output: 3,
+        usage: wf_core::TokenUsage::from_counts(2, 3),
     });
     let backend = Arc::new(FakeBackend::new(vec![used]));
     let (out, _) = run_v2("const first=await agent.try('first');return [first,await agent.try('budget'),await agent.try('wrong',{schema:{type:'bad'}}),await agent.try('denied',{sandbox:'workspace-write'})];", backend.clone(), Some(5)).await;

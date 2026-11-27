@@ -5,7 +5,7 @@ use crate::{
 };
 use clap::{Parser, Subcommand};
 use std::{path::PathBuf, sync::Arc};
-use wf_core::AgentBackend;
+use wf_core::HostAdminBackend;
 use wf_store::state_root;
 
 #[derive(Debug, Parser)]
@@ -48,6 +48,8 @@ pub enum Command {
         cwd: Option<PathBuf>,
         #[arg(long)]
         budget: Option<u64>,
+        #[arg(long, value_enum)]
+        budget_mode: Option<CliBudgetMode>,
         #[arg(long, value_parser = clap::value_parser!(u64).range(1..=16))]
         max_concurrent: Option<u64>,
         /// Compatibility option; workflows always start directly without a prompt.
@@ -102,6 +104,21 @@ pub enum Command {
     Apply(ApplyOptions),
 }
 
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+pub enum CliBudgetMode {
+    Effective,
+    Gross,
+}
+
+impl From<CliBudgetMode> for wf_core::config::BudgetMode {
+    fn from(value: CliBudgetMode) -> Self {
+        match value {
+            CliBudgetMode::Effective => Self::Effective,
+            CliBudgetMode::Gross => Self::Gross,
+        }
+    }
+}
+
 #[derive(Debug, clap::Args)]
 pub struct ApplyOptions {
     run_id: String,
@@ -129,6 +146,8 @@ pub struct ResumeOptions {
     /// Re-run this phase and later work.
     #[arg(long)]
     from_phase: Option<String>,
+    #[arg(long, value_enum)]
+    budget_mode: Option<CliBudgetMode>,
     /// Bind read-only cache keys to the current Git state.
     #[arg(long)]
     invalidate_on_git_change: bool,
@@ -167,20 +186,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
             );
         }
-        Command::Doctor => {
-            let report = commands::doctor_current(
-                &commands::InstallPaths::current(root)?,
-                &std::env::current_dir().map_err(|e| e.to_string())?,
-            )
-            .await;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
-            if !report.ok() {
-                return Err("doctor found errors; see checks above".into());
-            }
-        }
+        Command::Doctor => doctor_cli(root).await?,
         Command::Mcp { enable_watch_tools } => crate::mcp::serve(root, enable_watch_tools).await?,
         Command::Session {
             cwd,
@@ -202,27 +208,24 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
             args,
             cwd,
             budget,
+            budget_mode,
             max_concurrent,
             yes: _,
-        } => run_cli(
-            &root,
-            script.as_deref(),
-            name.as_deref(),
-            &args,
-            cwd,
-            budget,
-            max_concurrent,
-        )?,
-        Command::Runner { run_id } => {
-            let dir = commands::select_run(&root, Some(&run_id))?;
-            let cfg = RunConfig::load(&dir)?;
-            let backend = wf_codex::CodexBackend {
-                program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
-                cwd: cfg.cwd,
-                run_dir: dir.path().into(),
-            };
-            runner::execute(dir, Arc::new(backend)).await?;
+        } => {
+            run_cli(
+                &root,
+                RunOptions {
+                    script,
+                    name,
+                    args,
+                    cwd,
+                    budget,
+                    budget_mode,
+                    max_concurrent,
+                },
+            )?;
         }
+        Command::Runner { run_id } => runner_cli(&root, &run_id).await?,
         Command::List => print_list(&root)?,
         Command::Watch { run_id, state_root } => {
             commands::watch::run(state_root.as_deref().unwrap_or(&root), run_id.as_deref()).await?;
@@ -238,6 +241,33 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     }
     Ok(())
 }
+async fn runner_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> {
+    let dir = commands::select_run(root, Some(run_id))?;
+    let cfg = RunConfig::load(&dir)?;
+    let backend = wf_codex::CodexBackend {
+        program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+        cwd: cfg.cwd,
+        run_dir: dir.path().into(),
+    };
+    runner::execute(dir, Arc::new(backend)).await.map(|_| ())
+}
+
+async fn doctor_cli(root: PathBuf) -> Result<(), String> {
+    let report = commands::doctor_current(
+        &commands::InstallPaths::current(root)?,
+        &std::env::current_dir().map_err(|e| e.to_string())?,
+    )
+    .await;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    if !report.ok() {
+        return Err("doctor found errors; see checks above".into());
+    }
+    Ok(())
+}
+
 fn clean_cli(root: &std::path::Path, days: Option<u64>, apply: bool) -> Result<(), String> {
     let days = if let Some(days) = days {
         days
@@ -310,6 +340,7 @@ fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), Str
         invalidate_repo: options.invalidate_repo,
         rerun_agents: options.rerun_agents.clone(),
         from_phase: options.from_phase.clone(),
+        budget_mode: options.budget_mode.map(Into::into),
         invalidate_on_git_change: options.invalidate_on_git_change,
         ..crate::mcp::RunWorkflowRequest::default()
     };
@@ -327,32 +358,45 @@ fn launch_workflow_cli(
     Ok(())
 }
 
-fn run_cli(
-    root: &std::path::Path,
-    script: Option<&std::path::Path>,
-    name: Option<&str>,
-    args: &str,
+struct RunOptions {
+    script: Option<PathBuf>,
+    name: Option<String>,
+    args: String,
     cwd: Option<PathBuf>,
     budget: Option<u64>,
+    budget_mode: Option<CliBudgetMode>,
     max_concurrent: Option<u64>,
-) -> Result<(), String> {
+}
+
+fn run_cli(root: &std::path::Path, options: RunOptions) -> Result<(), String> {
+    let RunOptions {
+        script,
+        name,
+        args,
+        cwd,
+        budget,
+        budget_mode,
+        max_concurrent,
+    } = options;
     if script.is_none() && name.is_none() {
         return Err("provide a script or --name".into());
     }
     // Relative CLI script paths are relative to the caller, even with --cwd.
     let script_path = script
+        .as_deref()
         .map(std::path::Path::canonicalize)
         .transpose()
         .map_err(|error| error.to_string())?;
     let request = crate::mcp::RunWorkflowRequest {
         script: None,
         script_path,
-        name: name.map(str::to_owned),
+        name,
         args: Some(
-            serde_json::from_str(args).map_err(|error| format!("invalid --args JSON: {error}"))?,
+            serde_json::from_str(&args).map_err(|error| format!("invalid --args JSON: {error}"))?,
         ),
         cwd,
         budget,
+        budget_mode: budget_mode.map(Into::into),
         max_concurrent: max_concurrent
             .map(usize::try_from)
             .transpose()

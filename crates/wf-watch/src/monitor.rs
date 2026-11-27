@@ -10,7 +10,7 @@ use std::{future::Future, path::PathBuf, pin::Pin, sync::Arc, time::Duration};
 use tokio::sync::mpsc;
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_util::sync::CancellationToken;
-use wf_core::{AgentBackend, CommandEvent, CommandRequest, RunEvent};
+use wf_core::{CommandEvent, CommandRequest, HostAdminBackend, RunEvent};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
@@ -130,7 +130,8 @@ pub async fn run_monitor(
 ) -> MonitorEnd {
     if spec.environment != MonitorEnvironment::OutsideSandbox {
         return MonitorEnd::Failed {
-            reason: "sandboxed monitor requires an AgentBackend; no fallback was launched".into(),
+            reason: "sandboxed monitor requires an HostAdminBackend; no fallback was launched"
+                .into(),
             events: 0,
         };
     }
@@ -139,7 +140,7 @@ pub async fn run_monitor(
 pub async fn run_monitor_with_backend(
     spec: MonitorSpec,
     delivery: Arc<dyn Delivery>,
-    backend: Arc<dyn AgentBackend>,
+    backend: Arc<dyn HostAdminBackend>,
     cancel: CancellationToken,
 ) -> MonitorEnd {
     if spec.environment != MonitorEnvironment::SandboxReadOnly {
@@ -166,7 +167,7 @@ async fn submitted(delivery: &mut Option<Submission>) -> Result<(), DeliveryErro
 async fn execute(
     spec: MonitorSpec,
     delivery: Arc<dyn Delivery>,
-    backend: Option<Arc<dyn AgentBackend>>,
+    backend: Option<Arc<dyn HostAdminBackend>>,
     cancel: CancellationToken,
 ) -> MonitorEnd {
     if let Err(reason) = spec.validate() {

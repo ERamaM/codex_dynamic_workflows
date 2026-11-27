@@ -212,6 +212,9 @@ impl EngineHost for ChildHost {
     fn spent(&self) -> u64 {
         self.parent.spent()
     }
+    fn usage(&self) -> Value {
+        self.parent.usage()
+    }
     fn limit(&self, message: &str) {
         self.parent.limit(message);
     }

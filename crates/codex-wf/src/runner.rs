@@ -106,6 +106,18 @@ impl RunConfig {
         read_json(&dir.path().join("run.json"))
     }
 
+    pub(crate) fn budget_mode(&self) -> wf_core::config::BudgetMode {
+        self.settings
+            .as_ref()
+            .map_or_default(|settings| settings.budget.mode)
+    }
+
+    pub(crate) fn override_budget_mode(&mut self, mode: Option<wf_core::config::BudgetMode>) {
+        if let (Some(settings), Some(mode)) = (&mut self.settings, mode) {
+            settings.budget.mode = mode;
+        }
+    }
+
     pub(crate) fn resolve_settings(&mut self, root: &Path) -> Result<(), String> {
         let mut settings = match self.settings.take() {
             Some(settings) => settings,
@@ -280,6 +292,7 @@ async fn prepare_scheduler(
         crate::repo::NativeRepo::new(&config.cwd)?.with_worktrees(dir.path().join("worktrees")),
     );
     let mut scheduler = Scheduler::new(backend, limits, config.budget)?
+        .with_budget_mode(config.budget_mode())
         .with_configured_defaults(defaults)
         .with_sink(sink.clone())
         .with_agent_types(agent_registry(dir, config)?, meta.sandbox)

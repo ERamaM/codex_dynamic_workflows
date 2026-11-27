@@ -1,19 +1,11 @@
 #![allow(clippy::unwrap_used)] // All configuration and executable fixtures are temporary.
 use codex_wf::commands::{InstallPaths, doctor, install, uninstall};
 use std::{future::Future, path::Path, pin::Pin};
-use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendRequest};
+use wf_core::{BackendRequest, HostAdminBackend};
 
 #[derive(Debug)]
 struct AdminFixture;
-impl AgentBackend for AdminFixture {
-    fn run(
-        &self,
-        _: AgentSpec,
-        _: tokio::sync::mpsc::Sender<AgentEvent>,
-        _: tokio_util::sync::CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
-        Box::pin(async { AgentOutcome::Stopped })
-    }
+impl HostAdminBackend for AdminFixture {
     fn manage(
         &self,
         request: BackendRequest,

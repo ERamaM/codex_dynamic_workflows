@@ -31,8 +31,7 @@ fn fixture() -> Vec<RunModel> {
             model.apply(&RunEvent::AgentUpdate {
                 id: id.clone(),
                 event: AgentEvent::Tokens {
-                    input: 1200 * index,
-                    output: 30,
+                    usage: wf_core::TokenUsage::from_counts(1200 * index, 30),
                 },
             });
         }

@@ -1,6 +1,8 @@
 //! Content reuse with a conservative barrier for shared workspace writes.
 use std::{collections::BTreeMap, fmt, sync::Arc};
-use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, SandboxMode, WorktreeInfo};
+use wf_core::{
+    AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, SandboxMode, TokenUsage, WorktreeInfo,
+};
 use wf_store::{JournalEntry, StoredOutcome};
 
 pub trait WorktreeVerifier: Send + Sync {
@@ -36,13 +38,62 @@ struct Completed {
     finish_seq: u64,
 }
 
+#[derive(Debug, Clone, Copy, Default)]
+pub(crate) struct UsageTotals {
+    pub(crate) observed: TokenUsage,
+    unattributed: u64,
+}
+
+impl UsageTotals {
+    pub(crate) fn total(self, mode: wf_core::config::BudgetMode) -> u64 {
+        self.observed.total(mode).saturating_add(self.unattributed)
+    }
+
+    pub(crate) fn breakdown(self) -> serde_json::Value {
+        let mut report = self.observed.breakdown();
+        if self.unattributed > 0 {
+            report["legacyUnattributed"] = self.unattributed.into();
+            report["effectiveTotal"] = self.total(wf_core::config::BudgetMode::Effective).into();
+            report["grossTotal"] = self.total(wf_core::config::BudgetMode::Gross).into();
+        }
+        report
+    }
+
+    fn recover_finished(
+        &mut self,
+        tokens: u64,
+        recorded: Option<TokenUsage>,
+        observed: Option<TokenUsage>,
+    ) -> Result<(), String> {
+        if recorded.is_some_and(|usage| usage.gross_total() != tokens) {
+            return Err("inconsistent token breakdown in journal".into());
+        }
+        self.recover(
+            tokens,
+            recorded.or(observed.filter(|usage| usage.gross_total() == tokens)),
+        )
+    }
+
+    fn recover(&mut self, tokens: u64, usage: Option<TokenUsage>) -> Result<(), String> {
+        self.total(wf_core::config::BudgetMode::Gross)
+            .checked_add(tokens)
+            .ok_or("journal token counter overflow")?;
+        if let Some(usage) = usage {
+            self.observed.accumulate(usage);
+        } else {
+            self.unattributed = self.unattributed.saturating_add(tokens);
+        }
+        Ok(())
+    }
+}
+
 pub struct ReusePolicy {
     completed: BTreeMap<AgentKey, Completed>,
     starts: BTreeMap<String, Started>,
     uncertain_writes: BTreeMap<u32, u64>,
     pub(crate) repo: crate::repo::RepoReads,
     writing_started: bool,
-    spent: u64,
+    pub(crate) usage: UsageTotals,
     next_id: usize,
     verifier: Arc<dyn WorktreeVerifier>,
 }
@@ -51,7 +102,7 @@ impl fmt::Debug for ReusePolicy {
         f.debug_struct("ReusePolicy")
             .field("completed", &self.completed.len())
             .field("writing_started", &self.writing_started)
-            .field("spent", &self.spent)
+            .field("spent", &self.spent())
             .finish_non_exhaustive()
     }
 }
@@ -79,7 +130,8 @@ impl ReusePolicy {
         let mut starts = BTreeMap::new();
         let mut uncertain_writes = BTreeMap::new();
         let mut completed = BTreeMap::new();
-        let mut spent = 0_u64;
+        let mut usage = UsageTotals::default();
+        let mut telemetry = observed_usage(events)?;
         let mut next_id = 0;
         let mut previous_seq = 0;
         let mut revision = 0;
@@ -123,14 +175,17 @@ impl ReusePolicy {
                     agent_id,
                     outcome,
                     tokens,
+                    usage: recorded_usage,
                     seq,
                 } => {
                     let started = active
                         .remove(agent_id)
                         .ok_or("journal outcome has no matching start")?;
-                    spent = spent
-                        .checked_add(*tokens)
-                        .ok_or("journal token counter overflow")?;
+                    usage.recover_finished(
+                        *tokens,
+                        *recorded_usage,
+                        telemetry.remove(agent_id.as_str()),
+                    )?;
                     if matches!(outcome, AgentOutcome::Completed { .. }) {
                         completed.insert(
                             started.key.clone(),
@@ -152,10 +207,7 @@ impl ReusePolicy {
                 } => revision = *current,
             }
         }
-        spent = recover_usage(spent, events, &active)?;
-        for started in active.values() {
-            mark_uncertain_write(&mut uncertain_writes, started);
-        }
+        recover_interrupted(&mut usage, telemetry, &active, &mut uncertain_writes)?;
         restore_legacy_phases(&mut starts, events);
         let next_id = next_id.max(starts.len());
         Ok(Self {
@@ -163,7 +215,7 @@ impl ReusePolicy {
             starts,
             uncertain_writes,
             repo,
-            spent,
+            usage,
             next_id,
             writing_started: false,
             verifier: Arc::new(NoWorktreeReuse),
@@ -215,7 +267,7 @@ impl ReusePolicy {
     }
     #[must_use]
     pub fn spent(&self) -> u64 {
-        self.spent
+        self.usage.total(wf_core::config::BudgetMode::Gross)
     }
     #[must_use]
     pub fn cached_count(&self) -> usize {
@@ -288,25 +340,41 @@ fn mark_uncertain_write(boundaries: &mut BTreeMap<u32, u64>, started: &Started) 
     }
 }
 
-fn recover_usage(
-    mut spent: u64,
-    events: &[RunEvent],
+fn recover_interrupted(
+    usage: &mut UsageTotals,
+    telemetry: BTreeMap<&str, TokenUsage>,
     active: &BTreeMap<String, Started>,
-) -> Result<u64, String> {
+    uncertain_writes: &mut BTreeMap<u32, u64>,
+) -> Result<(), String> {
+    for (id, observed) in telemetry {
+        if active.contains_key(id) {
+            usage.recover(observed.gross_total(), Some(observed))?;
+        }
+    }
+    for started in active.values() {
+        mark_uncertain_write(uncertain_writes, started);
+    }
+    Ok(())
+}
+
+fn observed_usage(events: &[RunEvent]) -> Result<BTreeMap<&str, TokenUsage>, String> {
+    let mut telemetry: BTreeMap<&str, TokenUsage> = BTreeMap::new();
     for event in events {
         if let RunEvent::AgentUpdate {
             id,
-            event: AgentEvent::Tokens { input, output },
+            event: AgentEvent::Tokens { usage },
         } = event
-            && active.contains_key(id)
         {
-            spent = spent
-                .checked_add(*input)
-                .and_then(|total| total.checked_add(*output))
-                .ok_or("interrupted token counter overflow")?;
+            let total = telemetry.entry(id).or_default();
+            total
+                .gross_total()
+                .checked_add(usage.input)
+                .and_then(|gross| gross.checked_add(usage.output))
+                .ok_or("event token counter overflow")?;
+            total.accumulate(*usage);
         }
     }
-    Ok(spent)
+    Ok(telemetry)
 }
 
 fn restore_legacy_phases(starts: &mut BTreeMap<String, Started>, events: &[RunEvent]) {

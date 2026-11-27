@@ -73,8 +73,7 @@ fn fixture() -> Vec<RunEvent> {
         RunEvent::AgentUpdate {
             id: "agent-1".into(),
             event: AgentEvent::Tokens {
-                input: 12,
-                output: 3,
+                usage: wf_core::TokenUsage::from_counts(12, 3),
             },
         },
         RunEvent::Retry {

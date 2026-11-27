@@ -16,8 +16,7 @@ fn plan(known: bool) -> FakePlan {
         delay: Duration::ZERO,
         events: if known {
             vec![AgentEvent::Tokens {
-                input: 4,
-                output: 3,
+                usage: wf_core::TokenUsage::from_counts(4, 3),
             }]
         } else {
             vec![]
@@ -91,4 +90,71 @@ async fn missing_token_data_is_reported() {
             .iter()
             .any(|v| v.as_str().unwrap().contains("lower bound"))
     );
+}
+
+fn cached_plan() -> FakePlan {
+    let mut fixture = plan(false);
+    fixture.events.push(serde_json::from_value(json!({
+        "type":"tokens","input":11,"cached_input":8,"cache_write_input":1,"output":3,"reasoning_output":2
+    })).unwrap());
+    fixture
+}
+
+#[tokio::test]
+async fn budget_effective_mode_excludes_cached_input_tokens() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = runner::RunConfig::new(root.path().into(), Value::Null, Some(10));
+    let source = "export const meta={name:'cache',description:'test'}; await agent('one'); const spent=budget.spent(); const second=await agent('two'); return {spent,second,usage:budget.usage()};";
+    let dir = commands::prepare_run(root.path(), source, &cfg).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![cached_plan(), plan(false)]));
+    let output = runner::execute(dir, backend.clone()).await.unwrap();
+    assert_eq!(output.status, RunStatus::Completed);
+    assert_eq!(output.result["spent"], 6);
+    assert_eq!(output.result["second"], "done");
+    assert_eq!(output.result["usage"]["effectiveTotal"], 6);
+    assert_eq!(output.result["usage"]["grossTotal"], 14);
+}
+
+#[tokio::test]
+async fn result_envelope_reports_cached_uncached_output_and_reasoning_breakdown() {
+    let root = tempfile::tempdir().unwrap();
+    let cfg = runner::RunConfig::new(root.path().into(), Value::Null, Some(10));
+    let source = "export const meta={name:'usage',description:'test'}; return await agent('one');";
+    let dir = commands::prepare_run(root.path(), source, &cfg).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![cached_plan()]));
+    runner::execute(dir.clone(), backend).await.unwrap();
+    let envelope = result_envelope(&dir).unwrap();
+    assert_eq!(
+        envelope["tokens"]["usage"],
+        json!({
+            "input":11,"cachedInput":8,"uncachedInput":3,"cacheWriteInput":1,
+            "output":3,"reasoningOutput":2,"effectiveTotal":6,"grossTotal":14
+        })
+    );
+    assert_eq!(envelope["budget"]["mode"], "effective");
+    assert_eq!(envelope["budget"]["spentKnown"], 6);
+    assert_eq!(envelope["budget"]["remaining"], 4);
+}
+
+#[tokio::test]
+async fn explicit_gross_mode_is_persisted_across_resume() {
+    let root = tempfile::tempdir().unwrap();
+    let request: RunWorkflowRequest = serde_json::from_value(json!({
+        "script":"export const meta={name:'gross',description:'test'}; await agent('one'); return {spent:budget.spent(), next:await agent.try('two')};",
+        "cwd":root.path(),"budget":10,"budget_mode":"gross"
+    })).unwrap();
+    let prepared = inspect_workflow(root.path(), request).unwrap();
+    assert!(prepared.preview.contains("Budget mode: gross"));
+    let id = prepared.launch(|_| Ok(42)).unwrap();
+    let dir = commands::select_run(root.path(), Some(&id)).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![cached_plan()]));
+    let output = runner::execute(dir.clone(), backend).await.unwrap();
+    assert_eq!(output.result["spent"], 14);
+    assert_eq!(output.result["next"]["reason"], "budget");
+    let restored = result_envelope(&dir).unwrap();
+    assert_eq!(restored["budget"]["mode"], "gross");
+    assert_eq!(restored["budget"]["spentKnown"], 14);
+    let backend = Arc::new(FakeBackend::new(vec![]));
+    assert_eq!(runner::execute(dir, backend.clone()).await.unwrap(), output);
+    assert_eq!(backend.requests().unwrap().len(), 0);
 }

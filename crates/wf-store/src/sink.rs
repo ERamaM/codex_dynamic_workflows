@@ -6,7 +6,7 @@ use std::{
     collections::BTreeMap,
     sync::{Arc, Mutex},
 };
-use wf_core::{AgentEvent, EventSink, HostRead, PersistFuture, RunEvent};
+use wf_core::{AgentEvent, EventSink, HostRead, PersistFuture, RunEvent, TokenUsage};
 
 #[derive(Debug)]
 struct SinkState {
@@ -14,7 +14,7 @@ struct SinkState {
     events: EventLog,
     _lock: RunLock,
     seq: u64,
-    tokens: BTreeMap<String, u64>,
+    tokens: BTreeMap<String, TokenUsage>,
 }
 
 #[derive(Debug)]
@@ -113,21 +113,26 @@ impl RunSink {
                     phase: spec.phase.clone(),
                 })?;
                 state.seq = next;
-                state.tokens.insert(id.clone(), 0);
+                state.tokens.remove(id);
             }
             RunEvent::AgentUpdate {
                 id,
-                event: AgentEvent::Tokens { input, output },
+                event: AgentEvent::Tokens { usage },
             } => {
-                let tokens = state.tokens.entry(id.clone()).or_default();
-                *tokens = tokens.saturating_add(input.saturating_add(*output));
+                state
+                    .tokens
+                    .entry(id.clone())
+                    .or_default()
+                    .accumulate(*usage);
             }
             RunEvent::AgentFinished { id, outcome } => {
+                let usage = state.tokens.remove(id);
                 state.journal.append(&JournalEntry::AgentFinished {
                     seq: next,
                     agent_id: id.clone(),
                     outcome: outcome.clone(),
-                    tokens: state.tokens.remove(id).unwrap_or(0),
+                    tokens: usage.map_or(0, TokenUsage::gross_total),
+                    usage,
                 })?;
                 state.seq = next;
             }

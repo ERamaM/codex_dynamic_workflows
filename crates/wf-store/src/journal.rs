@@ -6,7 +6,7 @@ use std::{
     io::{Read, Seek, SeekFrom, Write},
     path::{Path, PathBuf},
 };
-use wf_core::{AgentKey, AgentOutcome, HostRead, SandboxMode};
+use wf_core::{AgentKey, AgentOutcome, HostRead, SandboxMode, TokenUsage};
 
 pub type StoredOutcome = AgentOutcome;
 
@@ -39,6 +39,8 @@ pub enum JournalEntry {
         agent_id: String,
         outcome: StoredOutcome,
         tokens: u64,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        usage: Option<TokenUsage>,
     },
 }
 

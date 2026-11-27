@@ -65,19 +65,9 @@ fn spec(root: &std::path::Path, windows: &str, linux: &str) -> MonitorSpec {
 
 #[tokio::test(start_paused = true)]
 async fn monitor_preserves_terminal_notice_when_batch_full_and_bounds_busy_exit() {
-    use wf_core::{
-        AgentBackend, AgentEvent, AgentOutcome, AgentSpec, CommandEvent, CommandRequest,
-    };
+    use wf_core::{CommandEvent, CommandRequest, HostAdminBackend};
     struct Source;
-    impl AgentBackend for Source {
-        fn run(
-            &self,
-            _: AgentSpec,
-            _: tokio::sync::mpsc::Sender<AgentEvent>,
-            _: CancellationToken,
-        ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
-            unreachable!("this fixture sends command bytes only")
-        }
+    impl HostAdminBackend for Source {
         fn command(
             &self,
             _: CommandRequest,

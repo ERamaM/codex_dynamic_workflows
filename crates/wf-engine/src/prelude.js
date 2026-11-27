@@ -1,6 +1,7 @@
 const {agent, workflow, parallel, pipeline, race, repo, worktree, phase, log, args, budget, __wfEncode} = (() => {
 const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
+const __usage = globalThis.__wfUsage;
 const __phase = globalThis.__wfPhase;
 const __log = globalThis.__wfLog;
 const __limit = globalThis.__wfLimit;
@@ -39,6 +40,7 @@ delete globalThis.__wfMaxConcurrent;
 delete globalThis.__wfMaxItems;
 delete globalThis.__wfAgent;
 delete globalThis.__wfSpent;
+delete globalThis.__wfUsage;
 delete globalThis.__wfPhase;
 delete globalThis.__wfLog;
 delete globalThis.__wfLimit;
@@ -86,6 +88,7 @@ const worktree = __freeze({
 const budget = Object.freeze({
   total: __total,
   spent: () => __spent(),
+  usage: () => __freeze(__parse(__usage())),
   remaining: () => __total === null ? null : __max(0, __total - __spent()),
 });
 const __runAgent = async (prompt, opts, structured, scope) => {

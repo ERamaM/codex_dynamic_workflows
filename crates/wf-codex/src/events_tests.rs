@@ -21,7 +21,11 @@ fn simple_fixture_gives_started_final_and_usage() {
     assert!(events.iter().any(|line| matches!(
         line,
         ParsedLine::Completed {
-            tokens: Some((14370, 5))
+            tokens: Some(wf_core::TokenUsage {
+                input: 14_370,
+                output: 5,
+                ..
+            })
         }
     )));
 }
@@ -129,4 +133,26 @@ fn insufficient_quota_takes_precedence_over_transient_429() {
             ..
         }
     ));
+}
+
+#[test]
+fn events_parser_extracts_cached_and_reasoning_tokens_from_real_fixtures() {
+    let source = include_str!("../tests/fixtures/windows/exec-tool.jsonl");
+    let parsed = source
+        .lines()
+        .find_map(|line| match parse_event_line(line) {
+            ParsedLine::Completed { tokens } => tokens,
+            _ => None,
+        })
+        .unwrap();
+    assert_eq!(
+        parsed,
+        wf_core::TokenUsage {
+            input: 54_924,
+            cached_input: 40_192,
+            cache_write_input: 0,
+            output: 112,
+            reasoning_output: 9
+        }
+    );
 }

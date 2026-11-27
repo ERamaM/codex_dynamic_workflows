@@ -74,8 +74,7 @@ impl AgentBackend for Backend {
             };
             events
                 .send(AgentEvent::Tokens {
-                    input: self.config.usage,
-                    output: 0,
+                    usage: wf_core::TokenUsage::from_counts(self.config.usage, 0),
                 })
                 .await
                 .unwrap();

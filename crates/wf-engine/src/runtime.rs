@@ -105,6 +105,9 @@ pub trait EngineHost: Send + Sync {
     fn phase(&self, title: &str);
     fn log(&self, message: &str);
     fn spent(&self) -> u64;
+    fn usage(&self) -> Value {
+        wf_core::TokenUsage::from_counts(0, self.spent()).breakdown()
+    }
     fn limit(&self, message: &str) {
         self.log(message);
     }
@@ -500,6 +503,11 @@ fn bind_activity(
     children: Arc<crate::children::ChildRuntime>,
 ) -> rquickjs::Result<()> {
     let globals = ctx.globals();
+    let usage_host = host.clone();
+    globals.set(
+        "__wfUsage",
+        Function::new(ctx.clone(), move || usage_host.usage().to_string())?,
+    )?;
     let spent_host = host.clone();
     globals.set(
         "__wfSpent",

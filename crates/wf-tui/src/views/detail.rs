@@ -67,6 +67,16 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
             );
         }
     }
+    if agent.usage_known {
+        let usage = agent.usage;
+        lines.push(Line::raw(format!(
+            "Tokens | uncached {} | cached {} | output {} | reasoning {}",
+            usage.uncached_input(),
+            usage.cached_input,
+            usage.output,
+            usage.reasoning_output,
+        )));
+    }
     lines.extend(activity_lines(agent, expanded));
     lines.extend(tool_lines(agent, expanded));
     lines.push(Line::raw("Result"));

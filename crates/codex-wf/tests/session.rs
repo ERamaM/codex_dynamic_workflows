@@ -1,10 +1,10 @@
 #![allow(clippy::unwrap_used)] // Temporary home/lease lifecycle assertions only.
 use codex_wf::commands::session::{SessionOptions, run};
 use std::{future::Future, pin::Pin, sync::Arc};
-use wf_core::{AgentBackend, HostRequest};
+use wf_core::{HostAdminBackend, HostRequest};
 #[derive(Debug)]
 struct HostBackend;
-impl AgentBackend for HostBackend {
+impl HostAdminBackend for HostBackend {
     fn host_server(
         &self,
         request: HostRequest,
@@ -33,18 +33,6 @@ impl AgentBackend for HostBackend {
             )
             .unwrap();
             Ok(Some(0))
-        })
-    }
-    fn run(
-        &self,
-        spec: wf_core::AgentSpec,
-        events: tokio::sync::mpsc::Sender<wf_core::AgentEvent>,
-        cancel: tokio_util::sync::CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = wf_core::AgentOutcome> + Send + '_>> {
-        Box::pin(async move {
-            wf_core::fake::FakeBackend::new(vec![])
-                .run(spec, events, cancel)
-                .await
         })
     }
 }

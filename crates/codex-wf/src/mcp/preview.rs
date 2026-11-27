@@ -19,6 +19,8 @@ pub struct RunWorkflowRequest {
     pub args: Option<Value>,
     pub cwd: Option<PathBuf>,
     pub budget: Option<u64>,
+    #[schemars(schema_with = "budget_mode_schema")]
+    pub budget_mode: Option<wf_core::config::BudgetMode>,
     pub resume_from: Option<String>,
     #[serde(default)]
     pub force: bool,
@@ -37,6 +39,10 @@ pub struct RunWorkflowRequest {
     #[schemars(range(min = 0, max = 50))]
     pub wait_seconds: u64,
 }
+fn budget_mode_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
+    schemars::json_schema!({"enum": ["effective", "gross", null]})
+}
+
 fn json_args_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     // An unconstrained `true` schema gives native clients no argument type to
     // preserve. Declare all JSON types to make arrays/objects explicit.
@@ -145,6 +151,7 @@ pub(crate) fn inspect(
     });
     script.meta.validate_args(&config.args)?;
     config.resolve_settings(root)?;
+    config.override_budget_mode(request.budget_mode);
     let (mut preview, references) =
         commands::preview_data(root, &script.meta, &config, &source, resume.as_ref())?;
     config.prepared_references = references;

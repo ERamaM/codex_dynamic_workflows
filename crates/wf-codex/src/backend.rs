@@ -12,7 +12,7 @@ use tokio::{
     sync::mpsc,
 };
 use tokio_util::sync::CancellationToken;
-use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec};
+use wf_core::{AgentBackend, AgentEvent, AgentOutcome, AgentSpec, HostAdminBackend};
 
 #[derive(Debug, Clone)]
 pub struct CodexBackend {
@@ -100,7 +100,7 @@ async fn stdout(
                     }
                     ParsedLine::Completed { tokens } => {
                         output.completed = true;
-                        let event = tokens.map_or_else(|| AgentEvent::Diagnostic { message: "Codex completed without token usage; budget cannot be measured for this agent".into() }, |(input,output)| AgentEvent::Tokens { input, output });
+                        let event = tokens.map_or_else(|| AgentEvent::Diagnostic { message: "Codex completed without token usage; budget cannot be measured for this agent".into() }, |usage| AgentEvent::Tokens { usage });
                         let _ = events.send(event).await;
                     }
                     ParsedLine::Failure {
@@ -276,6 +276,25 @@ impl AgentBackend for CodexBackend {
     fn model_defaults(&self) -> Option<wf_core::ModelDefaults> {
         crate::defaults::configured()
     }
+    fn run(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
+        Box::pin(async move {
+            Box::pin(self.run_isolated(spec, events, cancel))
+                .await
+                .unwrap_or_else(|reason| AgentOutcome::Failed {
+                    reason,
+                    kind: wf_core::FailureKind::Generic,
+                    retryable: false,
+                })
+        })
+    }
+}
+
+impl HostAdminBackend for CodexBackend {
     fn host_server(
         &self,
         request: wf_core::HostRequest,
@@ -308,22 +327,6 @@ impl AgentBackend for CodexBackend {
         request: wf_core::BackendRequest,
     ) -> Pin<Box<dyn Future<Output = Result<String, String>> + Send + '_>> {
         Box::pin(crate::admin::execute(self, request))
-    }
-    fn run(
-        &self,
-        spec: AgentSpec,
-        events: mpsc::Sender<AgentEvent>,
-        cancel: CancellationToken,
-    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
-        Box::pin(async move {
-            Box::pin(self.run_isolated(spec, events, cancel))
-                .await
-                .unwrap_or_else(|reason| AgentOutcome::Failed {
-                    reason,
-                    kind: wf_core::FailureKind::Generic,
-                    retryable: false,
-                })
-        })
     }
 }
 
