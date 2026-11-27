@@ -19,6 +19,42 @@ pub enum Isolation {
     Worktree,
 }
 
+/// Options accepted from a workflow script. Host identities are assigned later.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(rename_all = "camelCase", deny_unknown_fields)]
+pub struct ScriptAgentOptions {
+    pub prompt: String,
+    pub label: Option<String>,
+    pub phase: Option<String>,
+    pub schema: Option<Value>,
+    pub model: Option<String>,
+    pub effort: Option<String>,
+    pub sandbox: Option<SandboxMode>,
+    pub isolation: Option<Isolation>,
+    pub stall_ms: Option<u64>,
+    pub timeout_ms: Option<u64>,
+    pub agent_type: Option<String>,
+}
+
+impl From<ScriptAgentOptions> for AgentSpec {
+    fn from(options: ScriptAgentOptions) -> Self {
+        Self {
+            prompt: options.prompt,
+            label: options.label,
+            phase: options.phase,
+            schema: options.schema,
+            model: options.model,
+            effort: options.effort,
+            sandbox: options.sandbox.unwrap_or_default(),
+            isolation: options.isolation,
+            stall_ms: options.stall_ms,
+            timeout_ms: options.timeout_ms,
+            agent_type: options.agent_type,
+            agent_id: None,
+            resolved_type: None,
+        }
+    }
+}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase", deny_unknown_fields)]
 pub struct AgentSpec {
@@ -34,6 +70,8 @@ pub struct AgentSpec {
     pub sandbox: SandboxMode,
     pub isolation: Option<Isolation>,
     pub stall_ms: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub timeout_ms: Option<u64>,
     pub agent_type: Option<String>,
     pub resolved_type: Option<ResolvedAgentType>,
 }
@@ -58,6 +96,7 @@ impl AgentSpec {
             sandbox: SandboxMode::ReadOnly,
             isolation: None,
             stall_ms: None,
+            timeout_ms: None,
             agent_type: None,
             resolved_type: None,
         }

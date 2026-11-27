@@ -365,3 +365,25 @@ async fn script_error_fails_run_with_message() {
         matches!(out.status,RunStatus::Failed{message} if message.contains("meaningful failure"))
     );
 }
+
+#[tokio::test]
+async fn parallel_settled_preserves_error_details_without_collapsing_to_null() {
+    let out = run("return await parallel.settled([()=>agent('good'),()=>{throw Error('fixture detail')},()=>null],{concurrency:1});").await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert_eq!(out.result[0], json!({"ok":true,"value":"good"}));
+    assert_eq!(out.result[1]["ok"], false);
+    assert!(
+        out.result[1]["error"]
+            .as_str()
+            .unwrap()
+            .contains("fixture detail")
+    );
+    assert_eq!(out.result[2], json!({"ok":true,"value":null}));
+}
+
+#[tokio::test]
+async fn pipeline_on_error_supplies_item_and_stage_then_continues() {
+    let out = run("return await pipeline([1,2], (value)=>{if(value===1)throw Error('bad');return value;}, (value)=>value+10, {concurrency:1,onError:(error,item,index)=>item+index+20});").await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert_eq!(out.result, json!([31, 12]));
+}

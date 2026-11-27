@@ -1,5 +1,5 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
-use crate::{AgentRequest, EngineHost, ReuseDecision, ReusePolicy};
+use crate::{AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy};
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -59,6 +59,28 @@ enum AgentDirective {
 enum Attempt {
     Outcome(AgentOutcome),
     Restart,
+}
+struct AgentExecution {
+    scope: CancellationToken,
+    deadline: Option<tokio::time::Instant>,
+    tokens: Option<u64>,
+}
+
+impl AgentExecution {
+    async fn deadline(deadline: Option<tokio::time::Instant>) {
+        if let Some(deadline) = deadline {
+            tokio::time::sleep_until(deadline).await;
+        } else {
+            std::future::pending::<()>().await;
+        }
+    }
+
+    fn timeout() -> AgentOutcome {
+        AgentOutcome::Failed {
+            reason: "agent wall timeout".into(),
+            retryable: false,
+        }
+    }
 }
 enum Reservation {
     Stopped,
@@ -393,9 +415,10 @@ impl Scheduler {
         }
     }
 
-    fn observe(&self, id: &str, event: AgentEvent) -> Result<(), String> {
+    fn observe(&self, id: &str, event: AgentEvent, tokens: &mut Option<u64>) -> Result<(), String> {
         if let AgentEvent::Tokens { input, output } = &event {
             let total = input.saturating_add(*output);
+            *tokens = Some(tokens.unwrap_or_default().saturating_add(total));
             let previous = self
                 .spent
                 .try_update(Ordering::SeqCst, Ordering::SeqCst, |previous| {
@@ -420,6 +443,7 @@ impl Scheduler {
         id: &str,
         spec: AgentSpec,
         directive: &mut watch::Receiver<AgentDirective>,
+        execution: &mut AgentExecution,
     ) -> Result<Attempt, String> {
         match *directive.borrow_and_update() {
             AgentDirective::Stop => return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
@@ -437,6 +461,8 @@ impl Scheduler {
         let interrupted = loop {
             tokio::select! {
                 biased;
+                ()=AgentExecution::deadline(execution.deadline)=>break Ok(Attempt::Outcome(AgentExecution::timeout())),
+                ()=execution.scope.cancelled()=>break Ok(Attempt::Outcome(AgentOutcome::Stopped)),
                 ()=self.cancel.cancelled()=>break Ok(Attempt::Outcome(AgentOutcome::Stopped)),
                 changed=directive.changed()=>{
                     if changed.is_err() { break Err("agent control closed".into()); }
@@ -448,14 +474,14 @@ impl Scheduler {
                 },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{
-                        if let Err(error) = self.observe(id,event) { break Err(error); }
+                        if let Err(error) = self.observe(id,event,&mut execution.tokens) { break Err(error); }
                         let Some(deadline) = tokio::time::Instant::now().checked_add(stall) else { break Err("stall deadline exceeds the clock range".into()); };
                         timeout.as_mut().reset(deadline);
                     },
                     None=>receiving=false,
                 },
                 outcome=&mut future=>{
-                    while let Ok(event)=rx.try_recv(){self.observe(id,event)?;}
+                    while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens)?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
                 ()=&mut timeout=>break Ok(Attempt::Outcome(AgentOutcome::Failed{reason:"agent inactivity timeout".into(),retryable:true})),
@@ -467,7 +493,7 @@ impl Scheduler {
             loop {
                 tokio::select! {
                     event = rx.recv(), if receiving => match event {
-                        Some(event) => if let Err(error) = self.observe(id, event) { persist_error.get_or_insert(error); },
+                        Some(event) => if let Err(error) = self.observe(id, event, &mut execution.tokens) { persist_error.get_or_insert(error); },
                         None => receiving = false,
                     },
                     _ = &mut future => break,
@@ -479,7 +505,7 @@ impl Scheduler {
             .is_ok();
         rx.close();
         while let Ok(event) = rx.try_recv() {
-            if let Err(error) = self.observe(id, event) {
+            if let Err(error) = self.observe(id, event, &mut execution.tokens) {
                 persist_error.get_or_insert(error);
             }
         }
@@ -555,28 +581,45 @@ impl Scheduler {
         })
     }
 
+    fn register_control<'a>(
+        &'a self,
+        id: &'a str,
+    ) -> Result<(ControlLease<'a>, watch::Receiver<AgentDirective>), String> {
+        let (control, directive) = watch::channel(AgentDirective::None);
+        self.controls
+            .lock()
+            .map_err(|_| "agent control lock poisoned")?
+            .insert(id.into(), control);
+        Ok((
+            ControlLease {
+                id,
+                controls: &self.controls,
+            },
+            directive,
+        ))
+    }
+
     async fn run_attempts(
         &self,
         id: &str,
         mut spec: AgentSpec,
         validator: Option<&jsonschema::JSONSchema>,
+        execution: &mut AgentExecution,
     ) -> Result<AgentOutcome, String> {
-        let (control, mut directive) = watch::channel(AgentDirective::None);
-        self.controls
-            .lock()
-            .map_err(|_| "agent control lock poisoned")?
-            .insert(id.into(), control);
-        let _lease = ControlLease {
-            id,
-            controls: &self.controls,
-        };
+        let (_lease, mut directive) = self.register_control(id)?;
         let original_prompt = spec.prompt.clone();
         let mut retryable_failures = 0_u32;
         let mut schema_failures = 0_u32;
         let mut attempt = 1;
         let mut retry_reason = None;
         Ok(loop {
-            if !self.unpaused().await || *directive.borrow() == AgentDirective::Stop {
+            let ready = tokio::select! {
+                biased;
+                () = AgentExecution::deadline(execution.deadline) => break AgentExecution::timeout(),
+                () = execution.scope.cancelled() => false,
+                ready = self.unpaused() => ready,
+            };
+            if !ready || *directive.borrow() == AgentDirective::Stop {
                 break AgentOutcome::Stopped;
             }
             if let Some(outcome) = self.exhausted_attempt()? {
@@ -590,7 +633,10 @@ impl Scheduler {
                     reason,
                 })?;
             }
-            let outcome = match self.attempt(id, spec.clone(), &mut directive).await? {
+            let outcome = match self
+                .attempt(id, spec.clone(), &mut directive, execution)
+                .await?
+            {
                 Attempt::Outcome(outcome) => outcome,
                 Attempt::Restart => {
                     retry_reason = Some("restart requested by user".into());
@@ -638,13 +684,14 @@ impl Scheduler {
                     if self.budget_exhausted() {
                         reason
                     } else {
-                        match self
-                            .retry_delay(
-                                &mut directive,
-                                Duration::from_secs(1 << (retryable_failures - 1)),
-                            )
+                        let delay = Duration::from_secs(1 << (retryable_failures - 1));
+                        let Some(directive) = self
+                            .scoped_retry_delay(&mut directive, delay, execution)
                             .await?
-                        {
+                        else {
+                            break AgentExecution::timeout();
+                        };
+                        match directive {
                             AgentDirective::None => reason,
                             AgentDirective::Stop => break AgentOutcome::Stopped,
                             AgentDirective::Restart => "restart requested by user".into(),
@@ -655,6 +702,20 @@ impl Scheduler {
             };
             retry_reason = Some(reason);
         })
+    }
+
+    async fn scoped_retry_delay(
+        &self,
+        directive: &mut watch::Receiver<AgentDirective>,
+        delay: Duration,
+        execution: &AgentExecution,
+    ) -> Result<Option<AgentDirective>, String> {
+        tokio::select! {
+            biased;
+            () = AgentExecution::deadline(execution.deadline) => Ok(None),
+            () = execution.scope.cancelled() => Ok(Some(AgentDirective::Stop)),
+            result = self.retry_delay(directive, delay) => result.map(Some),
+        }
     }
 
     fn budget_exhausted(&self) -> bool {
@@ -690,34 +751,15 @@ impl Scheduler {
         }
     }
 
-    fn outcome_value(outcome: &AgentOutcome) -> Value {
-        match outcome {
-            AgentOutcome::Completed {
-                text,
-                value,
-                worktree,
-            } => {
-                let result = value.clone().unwrap_or_else(|| Value::String(text.clone()));
-                if let Some(worktree) = worktree {
-                    let mut wrapper = serde_json::Map::new();
-                    wrapper.insert("result".into(), result);
-                    wrapper.insert(
-                        "worktree".into(),
-                        serde_json::json!({"path": worktree.path, "branch": worktree.branch, "changed": worktree.changed}),
-                    );
-                    Value::Object(wrapper)
-                } else {
-                    result
-                }
-            }
-            _ => Value::Null,
-        }
-    }
-
-    async fn agent(&self, mut spec: AgentSpec) -> Result<Value, String> {
+    async fn agent(
+        &self,
+        mut spec: AgentSpec,
+        scope: CancellationToken,
+    ) -> Result<AgentReport, String> {
         crate::runtime::validate_stall_ms(spec.stall_ms)?;
-        if self.cancel.is_cancelled() {
-            return Ok(Value::Null);
+        crate::runtime::validate_timeout_ms(spec.timeout_ms)?;
+        if self.cancel.is_cancelled() || scope.is_cancelled() {
+            return Ok(AgentReport::stopped());
         }
         let validator = spec
             .schema
@@ -740,21 +782,22 @@ impl Scheduler {
             );
         }
         let permit = loop {
-            if !self.unpaused().await {
-                return Ok(Value::Null);
+            if !tokio::select! { () = scope.cancelled() => false, ready = self.unpaused() => ready }
+            {
+                return Ok(AgentReport::stopped());
             }
-            let acquired = tokio::select! {()=self.cancel.cancelled()=>return Ok(Value::Null),permit=self.permits.clone().acquire_owned()=>permit.map_err(|error|error.to_string())?};
+            let acquired = tokio::select! {biased; ()=scope.cancelled()=>return Ok(AgentReport::stopped()), ()=self.cancel.cancelled()=>return Ok(AgentReport::stopped()),permit=self.permits.clone().acquire_owned()=>permit.map_err(|error|error.to_string())?};
             if !*self.paused.borrow() {
                 break acquired;
             }
         };
         let _permit = permit;
         let (id, key) = match self.reserve(&spec)? {
-            Reservation::Stopped => return Ok(Value::Null),
+            Reservation::Stopped => return Ok(AgentReport::stopped()),
             Reservation::Reused { id, key, outcome } => {
-                let value = Self::outcome_value(&outcome);
+                let report = AgentReport::from_outcome(&outcome, Some(id.clone()), Some(0), true);
                 self.record(RunEvent::AgentReused { id, key, outcome })?;
-                return Ok(value);
+                return Ok(report);
             }
             Reservation::Started { id, key } => (id, key),
         };
@@ -766,13 +809,23 @@ impl Scheduler {
             attempt: 1,
             defaults: self.defaults.clone(),
         })?;
-        let final_outcome = self.run_attempts(&id, spec, validator.as_ref()).await?;
-        let value = Self::outcome_value(&final_outcome);
+        let mut execution = AgentExecution {
+            scope,
+            deadline: spec
+                .timeout_ms
+                .and_then(|ms| tokio::time::Instant::now().checked_add(Duration::from_millis(ms))),
+            tokens: None,
+        };
+        let final_outcome = self
+            .run_attempts(&id, spec, validator.as_ref(), &mut execution)
+            .await?;
+        let report =
+            AgentReport::from_outcome(&final_outcome, Some(id.clone()), execution.tokens, false);
         self.record(RunEvent::AgentFinished {
             id,
             outcome: final_outcome,
         })?;
-        Ok(value)
+        Ok(report)
     }
 }
 
@@ -791,15 +844,53 @@ impl EngineHost for Scheduler {
         request: AgentRequest,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
         Box::pin(async move {
-            let spec = self.resolve_agent(request)?;
-            self.agent(spec).await
+            self.start_report(request, CancellationToken::new())
+                .await
+                .map(AgentReport::into_legacy)
+                .map_err(HostError::message)
         })
     }
+
     fn start_resolved_agent(
         &self,
         spec: AgentSpec,
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
-        Box::pin(self.agent(spec))
+        Box::pin(async move {
+            self.start_resolved_report(spec, CancellationToken::new())
+                .await
+                .map(AgentReport::into_legacy)
+                .map_err(HostError::message)
+        })
+    }
+
+    fn start_report(
+        &self,
+        request: AgentRequest,
+        scope: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        Box::pin(async move {
+            let spec = self.resolve_agent(request).map_err(HostError::Catchable)?;
+            self.start_resolved_report(spec, scope).await
+        })
+    }
+
+    fn start_resolved_report(
+        &self,
+        spec: AgentSpec,
+        scope: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        Box::pin(async move {
+            self.agent(spec, scope)
+                .await
+                .map_err(|error| match self.failure() {
+                    Some(message) => HostError::Fatal(message),
+                    None => HostError::Catchable(error),
+                })
+        })
+    }
+
+    fn fatal(&self, message: &str) {
+        self.fail(message.to_owned());
     }
     fn phase(&self, title: &str) {
         if let Ok(mut state) = self.state.lock() {

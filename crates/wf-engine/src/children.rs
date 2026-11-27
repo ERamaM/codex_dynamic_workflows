@@ -110,6 +110,21 @@ impl EngineHost for ChildHost {
                 .await
         })
     }
+    fn start_report(
+        &self,
+        request: AgentRequest,
+        scope: tokio_util::sync::CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<crate::AgentReport, crate::HostError>> + Send + '_>>
+    {
+        Box::pin(async move {
+            let spec = self.prepare(request).map_err(crate::HostError::Catchable)?;
+            self.parent.start_resolved_report(spec, scope).await
+        })
+    }
+
+    fn fatal(&self, message: &str) {
+        self.parent.fatal(message);
+    }
     fn phase(&self, title: &str) {
         if let Ok(mut phase) = self.phase.lock() {
             *phase = Some(title.into());

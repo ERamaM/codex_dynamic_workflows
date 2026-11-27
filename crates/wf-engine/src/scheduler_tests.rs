@@ -502,3 +502,127 @@ async fn worktree_result_exposes_only_public_fields() {
         json!({"result":"done","worktree":{"path":"tree","branch":"wf/test","changed":true}})
     );
 }
+
+async fn run_v2(
+    body: &str,
+    backend: Arc<FakeBackend>,
+    budget: Option<u64>,
+) -> (crate::RunOutput, Arc<Scheduler>) {
+    let limits = Limits {
+        max_concurrent: 4,
+        ..Limits::default()
+    };
+    let scheduler = Arc::new(Scheduler::new(backend, limits.clone(), budget).unwrap());
+    let script = parse_script(&format!(
+        "export const meta={{name:'v2',description:'fixture'}};{body}"
+    ))
+    .unwrap();
+    let output = run_workflow(
+        RunInput {
+            script,
+            args: Value::Null,
+            budget_total: budget,
+            limits,
+        },
+        scheduler.clone(),
+    )
+    .await;
+    (output, scheduler)
+}
+
+#[tokio::test(start_paused = true)]
+async fn parallel_local_concurrency_caps_inflight_below_global_limit() {
+    let mut plan = completed("done");
+    plan.delay = Duration::from_millis(100);
+    let backend = Arc::new(FakeBackend::new(vec![plan; 4]));
+    let (out, _) = run_v2(
+        "return await parallel([1,2,3,4].map(i=>()=>agent(String(i))), {concurrency:2});",
+        backend.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(out.result, json!(["done", "done", "done", "done"]));
+    assert_eq!(backend.max_active(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn race_returns_first_winner_and_cancels_losers() {
+    let mut slow = completed("slow");
+    slow.delay = Duration::from_secs(20);
+    let mut fast = completed("fast");
+    fast.delay = Duration::from_millis(10);
+    let backend = Arc::new(FakeBackend::new(vec![slow, fast]));
+    let (out, scheduler) = run_v2("return await race([async()=>{await agent('slow');await agent('loser follow-up');return 'slow'},()=>agent('fast')]);", backend.clone(), None).await;
+    assert_eq!(out.result, "fast");
+    assert_eq!(backend.active(), 0);
+    assert_eq!(backend.requests().unwrap().len(), 2);
+    assert!(scheduler.events().unwrap().iter().any(|event| matches!(
+        event,
+        RunEvent::AgentFinished {
+            outcome: AgentOutcome::Stopped,
+            ..
+        }
+    )));
+}
+
+#[tokio::test(start_paused = true)]
+async fn scoped_race_agent_cancels_after_an_initial_await() {
+    let mut fast = completed("fast");
+    fast.delay = Duration::from_millis(10);
+    let mut slow = completed("slow");
+    slow.delay = Duration::from_secs(20);
+    let backend = Arc::new(FakeBackend::new(vec![fast, slow]));
+    let (out, _) = run_v2(
+        "return await race([async ({agent}) => {await Promise.resolve(); return await agent('slow')}, () => agent('fast')]);",
+        backend.clone(),
+        None,
+    ).await;
+    assert_eq!(out.result, "fast");
+    assert_eq!(backend.active(), 0);
+    assert_eq!(backend.requests().unwrap().len(), 2);
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_wall_timeout_ms_stops_active_agent_despite_heartbeats() {
+    let mut plan = completed("late");
+    plan.delay = Duration::from_secs(9);
+    plan.events = vec![AgentEvent::Heartbeat; 3];
+    let backend = Arc::new(FakeBackend::new(vec![plan]));
+    let (out, _) = run_v2(
+        "return await agent.try('one', {stallMs:10000,timeoutMs:1000});",
+        backend.clone(),
+        None,
+    )
+    .await;
+    assert_eq!(out.result["ok"], false);
+    assert_eq!(out.result["reason"], "timeout");
+    assert_eq!(out.result["agentId"], "agent-1");
+    assert_eq!(backend.requests().unwrap().len(), 1);
+    assert_eq!(backend.active(), 0);
+}
+
+#[tokio::test(start_paused = true)]
+async fn agent_try_distinguishes_schema_budget_and_stopped() {
+    let mut used = completed("first");
+    used.events.push(AgentEvent::Tokens {
+        input: 2,
+        output: 3,
+    });
+    let backend = Arc::new(FakeBackend::new(vec![used]));
+    let (out, _) = run_v2("const first=await agent.try('first');return [first,await agent.try('budget'),await agent.try('wrong',{schema:{type:'bad'}}),await agent.try('denied',{sandbox:'workspace-write'})];", backend.clone(), Some(5)).await;
+    assert_eq!(out.result[0]["ok"], true);
+    assert_eq!(out.result[0]["tokens"], 5);
+    assert_eq!(out.result[1]["reason"], "budget");
+    assert_eq!(out.result[2]["reason"], "schema");
+    assert_eq!(out.result[3]["reason"], "sandbox");
+    assert_eq!(backend.requests().unwrap().len(), 1);
+    let mut plan = completed("unused");
+    plan.outcome = AgentOutcome::Stopped;
+    let (out, _) = run_v2(
+        "return await agent.try('stopped');",
+        Arc::new(FakeBackend::new(vec![plan])),
+        None,
+    )
+    .await;
+    assert_eq!(out.result["reason"], "stopped");
+}

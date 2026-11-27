@@ -1,5 +1,7 @@
 //! Workflow scripts and scheduling, independent of processes and terminals.
 
+mod agent_result;
+pub use agent_result::{AgentReport, HostError};
 mod meta;
 pub use meta::{ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script};
 mod child_sources;
@@ -10,6 +12,7 @@ pub use children::{LoadedChild, WorkflowRef, WorkflowSource};
 mod child_sources_tests;
 #[cfg(test)]
 mod children_tests;
+mod race;
 mod refs;
 mod runtime;
 pub use refs::{ScriptRefs, scan_refs};

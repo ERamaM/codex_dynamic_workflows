@@ -1,6 +1,6 @@
 //! Memory-bounded `QuickJS` execution with a process-independent host API.
 
-use crate::ParsedScript;
+use crate::{AgentReport, HostError, ParsedScript};
 use rquickjs::{AsyncContext, AsyncRuntime, CaughtError, Function, Promise, prelude::Async};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -13,7 +13,8 @@ use std::{
     },
     time::{Duration, Instant},
 };
-use wf_core::{AgentSpec, Limits, RunStatus, SandboxMode};
+use tokio_util::sync::CancellationToken;
+use wf_core::{AgentSpec, Limits, RunStatus, SandboxMode, ScriptAgentOptions};
 
 #[derive(Debug, Clone)]
 pub struct AgentRequest {
@@ -52,6 +53,30 @@ pub trait EngineHost: Send + Sync {
     ) -> Pin<Box<dyn Future<Output = Result<Value, String>> + Send + '_>> {
         self.start_agent(spec.into())
     }
+    /// Dispatch an invocation with a group cancellation scope and a structured result.
+    fn start_report(
+        &self,
+        request: AgentRequest,
+        scope: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        Box::pin(async move {
+            tokio::select! {
+                biased;
+                () = scope.cancelled() => Ok(AgentReport::stopped()),
+                result = self.start_agent(request) => result.map(AgentReport::legacy).map_err(HostError::Catchable),
+            }
+        })
+    }
+
+    fn start_resolved_report(
+        &self,
+        spec: AgentSpec,
+        scope: CancellationToken,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        self.start_report(spec.into(), scope)
+    }
+
+    fn fatal(&self, _message: &str) {}
     fn phase(&self, title: &str);
     fn log(&self, message: &str);
     fn spent(&self) -> u64;
@@ -138,23 +163,25 @@ async fn metered<F: Future>(clock: &Mutex<ScriptClock>, future: F, active: bool)
 
 async fn host_call(
     errors: &AtomicUsize,
-    call: impl Future<Output = rquickjs::Result<Value>>,
+    call: impl Future<Output = rquickjs::Result<(Value, bool)>>,
 ) -> rquickjs::Result<String> {
     if errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT {
         return Err(host_error(HOST_ERROR_MESSAGE));
     }
-    let result = call.await.and_then(|value| {
-        serde_json::to_string(&value).map_err(|error| host_error(error.to_string()))
+    let result = call.await.and_then(|(value, completed)| {
+        serde_json::to_string(&value)
+            .map(|encoded| (encoded, completed))
+            .map_err(|error| host_error(error.to_string()))
     });
-    if result.is_err() {
-        errors.fetch_add(1, Ordering::Relaxed);
-    } else {
+    if matches!(result, Ok((_, true))) {
         // Once exhausted, the ceiling is terminal even if a queued operation succeeds.
         let _ = errors.try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
             (count < HOST_ERROR_LIMIT).then_some(0)
         });
+    } else {
+        errors.fetch_add(1, Ordering::Relaxed);
     }
-    result
+    result.map(|(encoded, _)| encoded)
 }
 
 fn truncate(value: String, max: usize) -> String {
@@ -175,6 +202,78 @@ pub(crate) fn validate_stall_ms(value: Option<u64>) -> Result<(), String> {
     Ok(())
 }
 
+pub(crate) fn validate_timeout_ms(value: Option<u64>) -> Result<(), String> {
+    if value.is_some_and(|value| !(1_000..=86_400_000).contains(&value)) {
+        return Err("timeoutMs must be between 1000 and 86400000 milliseconds".into());
+    }
+    Ok(())
+}
+
+fn script_request(encoded: &str, ceiling: SandboxMode) -> Result<AgentRequest, String> {
+    let options: ScriptAgentOptions =
+        serde_json::from_str(encoded).map_err(|error| error.to_string())?;
+    validate_stall_ms(options.stall_ms)?;
+    validate_timeout_ms(options.timeout_ms)?;
+    let sandbox_explicit = options.sandbox.is_some();
+    let spec = AgentSpec::from(options);
+    if (spec.sandbox == SandboxMode::WorkspaceWrite || spec.isolation.is_some())
+        && ceiling != SandboxMode::WorkspaceWrite
+    {
+        return Err("agent exceeds approved meta.sandbox".into());
+    }
+    Ok(AgentRequest {
+        spec,
+        sandbox_explicit,
+    })
+}
+fn bind_agent(
+    ctx: &rquickjs::Ctx<'_>,
+    host: Arc<dyn EngineHost>,
+    ceiling: SandboxMode,
+    scopes: Arc<crate::race::RaceScopes>,
+    errors: Arc<AtomicUsize>,
+    fatal: Arc<Mutex<Option<String>>>,
+) -> rquickjs::Result<()> {
+    let agent = Function::new(
+        ctx.clone(),
+        Async(move |encoded: String, structured: bool, group: u32| {
+            let host = host.clone();
+            let errors = errors.clone();
+            let fatal = fatal.clone();
+            let scope = scopes.enter(group);
+            async move {
+                host_call(&errors, async move {
+                    let scope = scope.map_err(host_error)?;
+                    let result = match script_request(&encoded, ceiling) {
+                        Ok(request) => host.start_report(request, scope.token()).await,
+                        Err(error) => Err(HostError::Catchable(error)),
+                    };
+                    if scope.cancelled() && !matches!(result, Err(HostError::Fatal(_))) {
+                        return Err(host_error("race branch cancelled"));
+                    }
+                    match result {
+                        Ok(report) if structured => Ok((report.into_json(), true)),
+                        Ok(report) => Ok((report.into_legacy(), true)),
+                        Err(HostError::Catchable(error)) if structured => {
+                            Ok((AgentReport::catchable(error).into_json(), false))
+                        }
+                        Err(HostError::Catchable(error)) => Err(host_error(error)),
+                        Err(HostError::Fatal(error)) => {
+                            if let Ok(mut fault) = fatal.lock() {
+                                *fault = Some(error.clone());
+                            }
+                            host.fatal(&error);
+                            Err(host_error(error))
+                        }
+                    }
+                })
+                .await
+            }
+        }),
+    )?;
+    ctx.globals().set("__wfAgent", agent)
+}
+
 pub(crate) async fn execute(
     input: RunInput,
     host: Arc<dyn EngineHost>,
@@ -193,6 +292,8 @@ pub(crate) async fn execute(
         .await;
     let clock = Arc::new(Mutex::new(ScriptClock::default()));
     let errors = Arc::new(AtomicUsize::new(0));
+    let fatal = Arc::new(Mutex::new(None::<String>));
+    let fault = fatal.clone();
     let interrupt_clock = clock.clone();
     let interrupt_errors = errors.clone();
     let cancel_host = host.clone();
@@ -202,7 +303,8 @@ pub(crate) async fn execute(
         .min(std::time::Duration::from_secs(30));
     runtime
         .set_interrupt_handler(Some(Box::new(move || {
-            cancel_host.stopped()
+            fault.lock().map_or(true, |error| error.is_some())
+                || cancel_host.stopped()
                 || interrupt_errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT
                 || interrupt_clock
                     .lock()
@@ -215,25 +317,10 @@ pub(crate) async fn execute(
     let result = metered(&clock, context.async_with(async |ctx| {
         let convert = |error| CaughtError::from_error(&ctx, error).to_string();
         let globals = ctx.globals();
-        let call_host = host.clone();
-        let ceiling = input.script.meta.sandbox;
-        let call_errors = errors.clone();
-        let agent = Function::new(ctx.clone(), Async(move |encoded: String| {
-            let host = call_host.clone();
-            let errors = call_errors.clone();
-            async move { host_call(&errors, async move {
-                let value:Value=serde_json::from_str(&encoded).map_err(|error|host_error(error.to_string()))?;
-                if value.get("resolvedType").is_some() {return Err(host_error("resolvedType is reserved for the host"));}
-                let sandbox_explicit=value.get("sandbox").is_some();
-                let spec: AgentSpec = serde_json::from_value(value).map_err(|error| host_error(error.to_string()))?;
-                validate_stall_ms(spec.stall_ms).map_err(host_error)?;
-                if (spec.sandbox == SandboxMode::WorkspaceWrite || spec.isolation.is_some()) && ceiling != SandboxMode::WorkspaceWrite {
-                    return Err(host_error("agent exceeds approved meta.sandbox"));
-                }
-                host.start_agent(AgentRequest {spec,sandbox_explicit}).await.map_err(host_error)
-            }).await }
-        })).map_err(convert)?;
-        globals.set("__wfAgent", agent).map_err(convert)?;
+        let scopes = Arc::new(crate::race::RaceScopes::default());
+        bind_race(&ctx, &scopes).map_err(convert)?;
+        bind_agent(&ctx, host.clone(), input.script.meta.sandbox, scopes, errors.clone(), fatal.clone())
+            .map_err(convert)?;
         let child_host=host.clone();
         let child_input=input.clone();
         let child_clock=clock.clone();
@@ -246,7 +333,7 @@ pub(crate) async fn execute(
                 let reference=crate::children::reference(serde_json::from_str(&reference).map_err(|e|host_error(e.to_string()))?).map_err(host_error)?;
                 let args=serde_json::from_str(&args).map_err(|e|host_error(e.to_string()))?;
                 // A child has a watchdog for its own VM. Charge the parent only for its own work.
-                metered(&clock, crate::children::run(reference,args,input,host,depth,children), false).await.map_err(host_error)
+                metered(&clock, crate::children::run(reference,args,input,host,depth,children), false).await.map(|value|(value,true)).map_err(host_error)
             }).await }
         })).map_err(convert)?;
         globals.set("__wfChild",child).map_err(convert)?;
@@ -261,12 +348,20 @@ pub(crate) async fn execute(
         globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| children.message(host.as_ref(), || host.log(&truncate(message, 8192)))).map_err(convert)?).map_err(convert)?;
         globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
         globals.set("__wfMaxItems", input.limits.max_items.min(4096)).map_err(convert)?;
+        globals.set("__wfMaxConcurrent", input.limits.max_concurrent).map_err(convert)?;
         globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
         let source = format!("(async function(){{\n'use strict';\n{}\nreturn __wfEncode(await (async function(){{\n{}\n}})());\n}})()", include_str!("prelude.js"), input.script.body);
         let promise: Promise = ctx.eval(source).map_err(convert)?;
         let result: String = promise.into_future().await.map_err(convert)?;
         serde_json::from_str(&result).map_err(|error| format!("workflow result is not JSON: {error}"))
     }), true).await;
+    if let Some(error) = fatal
+        .lock()
+        .map_err(|_| "workflow failure lock poisoned")?
+        .take()
+    {
+        return Err(error);
+    }
     if errors.load(Ordering::Relaxed) >= HOST_ERROR_LIMIT {
         return Err(HOST_ERROR_MESSAGE.into());
     }
@@ -276,6 +371,35 @@ pub(crate) async fn execute(
     result
 }
 
+fn bind_race(
+    ctx: &rquickjs::Ctx<'_>,
+    scopes: &Arc<crate::race::RaceScopes>,
+) -> rquickjs::Result<()> {
+    let create = scopes.clone();
+    ctx.globals().set(
+        "__wfRaceCreate",
+        Function::new(ctx.clone(), move |parent: u32| {
+            create.create(parent).map_err(host_error)
+        })?,
+    )?;
+    let cancel = scopes.clone();
+    ctx.globals().set(
+        "__wfRaceCancel",
+        Function::new(ctx.clone(), move |group: u32| cancel.cancel(group))?,
+    )?;
+    let drain = scopes.clone();
+    ctx.globals().set(
+        "__wfRaceDrain",
+        Function::new(
+            ctx.clone(),
+            Async(move |group: u32| {
+                let drain = drain.clone();
+                async move { drain.drain(group).await.map_err(host_error) }
+            }),
+        )?,
+    )?;
+    Ok(())
+}
 /// Run a script without ambient process, filesystem or network capabilities.
 pub async fn run_workflow(input: RunInput, host: Arc<dyn EngineHost>) -> RunOutput {
     let result = execute(

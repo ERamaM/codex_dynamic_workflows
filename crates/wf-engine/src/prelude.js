@@ -1,26 +1,39 @@
-const {agent, workflow, parallel, pipeline, phase, log, args, budget, __wfEncode} = (() => {
+const {agent, workflow, parallel, pipeline, race, phase, log, args, budget, __wfEncode} = (() => {
 const __invoke = globalThis.__wfAgent;
 const __spent = globalThis.__wfSpent;
 const __phase = globalThis.__wfPhase;
 const __log = globalThis.__wfLog;
 const __limit = globalThis.__wfLimit;
 const __child = globalThis.__wfChild;
+const __createScope = globalThis.__wfRaceCreate;
+const __cancelScope = globalThis.__wfRaceCancel;
+const __drainScope = globalThis.__wfRaceDrain;
+delete globalThis.__wfRaceCreate;
+delete globalThis.__wfRaceCancel;
+delete globalThis.__wfRaceDrain;
 const __stringify = JSON.stringify;
 const __parse = JSON.parse;
 const __construct = Reflect.construct;
 const __isArray = Array.isArray;
 const __isFinite = Number.isFinite;
 const __max = Math.max;
+const __min = Math.min;
+const __isInteger = Number.isInteger;
 const __string = String;
 const __TypeError = TypeError;
 const __RangeError = RangeError;
 const __Error = Error;
 const __define = Object.defineProperty;
 const __all = Promise.all.bind(Promise);
-const __map = Function.call.bind(Array.prototype.map);
+const __any = Promise.any.bind(Promise);
+const __freeze = Object.freeze;
+let __scope = 0;
+const __Array = Array;
 const args = __parse(globalThis.__wfArgs);
 const __total = __parse(globalThis.__wfBudget);
 const __maxItems = globalThis.__wfMaxItems;
+const __maxConcurrent = globalThis.__wfMaxConcurrent;
+delete globalThis.__wfMaxConcurrent;
 delete globalThis.__wfMaxItems;
 delete globalThis.__wfAgent;
 delete globalThis.__wfSpent;
@@ -50,11 +63,13 @@ const budget = Object.freeze({
   spent: () => __spent(),
   remaining: () => __total === null ? null : __max(0, __total - __spent()),
 });
-const agent = async (prompt, opts = {}) => {
+const __runAgent = async (prompt, opts, structured, scope) => {
   if (typeof prompt !== 'string') throw new __TypeError('agent prompt must be a string');
   if (opts === null || typeof opts !== 'object' || __isArray(opts)) throw new __TypeError('agent options must be an object');
-  return __parse(await __invoke(__stringify({...opts, prompt})));
+  return __parse(await __invoke(__json({...opts, prompt}, 'agent options'), structured, scope));
 };
+const agent = (prompt, opts = {}) => __runAgent(prompt, opts, false, __scope);
+__define(agent, 'try', { value: (prompt, opts = {}) => __runAgent(prompt, opts, true, __scope) });
 const phase = title => __phase(__string(title));
 const log = message => __log(__string(message));
 const __listLimit = items => {
@@ -65,18 +80,95 @@ const __listLimit = items => {
     throw new __RangeError(message);
   }
 };
-const parallel = async thunks => {
-  __listLimit(thunks);
-  return __all(__map(thunks, async thunk => { try { return await thunk(); } catch { return null; } }));
+const __localLimit = (size, opts) => {
+  if (opts === null || typeof opts !== 'object' || __isArray(opts)) {
+    throw new __TypeError('expected concurrency options');
+  }
+  if (opts.concurrency === undefined) return size;
+  if (!__isInteger(opts.concurrency) || opts.concurrency < 1) {
+    throw new __RangeError('concurrency must be a positive integer');
+  }
+  return __min(size, opts.concurrency, __maxConcurrent);
 };
-const pipeline = async (items, ...stages) => {
+const __forEach = async (items, opts, apply) => {
   __listLimit(items);
-  return __all(__map(items, async (item, index) => {
+  const size = items.length;
+  const results = new __Array(size);
+  const workers = new __Array(__localLimit(size, opts));
+  let next = 0;
+  async function worker() {
+    while (next < size) {
+      const index = next++;
+      results[index] = await apply(items[index], index);
+    }
+  }
+  for (let index = 0; index < workers.length; index++) workers[index] = worker();
+  await __all(workers);
+  return results;
+};
+const parallel = (thunks, opts = {}) => __forEach(thunks, opts, async thunk => {
+  try { return await thunk(); }
+  catch { return null; }
+});
+__define(parallel, 'settled', { value: (thunks, opts = {}) => __forEach(thunks, opts, async thunk => {
+  try { return {ok: true, value: await thunk()}; }
+  catch (error) { return {ok: false, error: __string(error)}; }
+}) });
+const pipeline = (items, ...stages) => {
+  const last = stages[stages.length - 1];
+  const hasOptions = stages.length > 0 && last !== null && typeof last === 'object' && !__isArray(last);
+  const opts = hasOptions ? last : {};
+  const length = stages.length - (hasOptions ? 1 : 0);
+  const onError = opts.onError;
+  if (onError !== undefined && typeof onError !== 'function') {
+    throw new __TypeError('pipeline onError must be a function');
+  }
+  return __forEach(items, opts, async (item, index) => {
     let prev = item;
-    try { for (const stage of stages) { prev = await stage(prev, item, index); } }
-    catch { return null; }
+    for (let stageIndex = 0; stageIndex < length; stageIndex++) {
+      try { prev = await stages[stageIndex](prev, item, index); }
+      catch (error) {
+        if (onError === undefined) return null;
+        try { prev = await onError(error, item, stageIndex); }
+        catch { return null; }
+      }
+    }
     return prev;
-  }));
+  });
+};
+const race = async thunks => {
+  __listLimit(thunks);
+  if (thunks.length === 0) throw new __RangeError('race requires at least one branch');
+  const groups = new __Array(thunks.length);
+  const branches = new __Array(thunks.length);
+  const parent = __scope;
+  try {
+    for (let index = 0; index < thunks.length; index++) {
+      const group = __createScope(parent);
+      groups[index] = group;
+      const scopedAgent = (prompt, opts = {}) => __runAgent(prompt, opts, false, group);
+      __define(scopedAgent, 'try', { value: (prompt, opts = {}) => __runAgent(prompt, opts, true, group) });
+      __scope = group;
+      try {
+        const thunk = thunks[index];
+        branches[index] = (async () => await thunk(__freeze({agent: scopedAgent})))();
+      } finally {
+        __scope = parent;
+      }
+    }
+    return await __any(branches);
+  } finally {
+    const drains = [];
+    for (let index = 0; index < groups.length; index++) {
+      const group = groups[index];
+      if (group !== undefined) __cancelScope(group);
+    }
+    for (let index = 0; index < groups.length; index++) {
+      const group = groups[index];
+      if (group !== undefined) drains[drains.length] = __drainScope(group);
+    }
+    await __all(drains);
+  }
 };
 const __nondeterministic = () => { throw new __Error('nondeterministic clock/random operation is unavailable'); };
 __define(Math, 'random', { value: __nondeterministic, writable: false, configurable: false });
@@ -91,5 +183,5 @@ const __SafeDate = new Proxy(__OriginalDate, {
 });
 __define(__OriginalDate.prototype, 'constructor', { value: __SafeDate, writable: false, configurable: false });
 __define(globalThis, 'Date', { value: __SafeDate, writable: false, configurable: false });
-return {agent, workflow, parallel, pipeline, phase, log, args, budget, __wfEncode};
+return {agent, workflow, parallel, pipeline, race, phase, log, args, budget, __wfEncode};
 })();
