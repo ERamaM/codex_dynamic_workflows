@@ -132,34 +132,44 @@ async fn protocol_lists_schema_and_only_creates_a_run_when_requested() {
     .await
     .unwrap();
     check_saved_workflow(&mut writer, &mut reader, prepared, root.path()).await;
-    write(&mut writer,json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'continue',description:'live fake'}; return await agent('wait');","cwd":root.path()}}})).await;
-    let live_run = read(&mut reader).await;
-    let id = live_run["result"]["structuredContent"]["runId"]
-        .as_str()
-        .unwrap();
-    tokio::task::LocalSet::new().run_until(async {
-        let dir=codex_wf::commands::select_run(root.path(),Some(id)).unwrap();
-        let runner_dir=dir.clone();
-        let backend=std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![wf_core::fake::FakePlan {delay:std::time::Duration::from_secs(60),events:vec![],outcome:wf_core::AgentOutcome::Stopped}]));
-        let task=tokio::task::spawn_local(async move {codex_wf::runner::execute(runner_dir,backend).await});
-        tokio::time::timeout(std::time::Duration::from_secs(3),async {
-            while codex_wf::runner::status(&dir).unwrap().status!="running" {tokio::time::sleep(std::time::Duration::from_millis(5)).await;}
-        }).await.unwrap();
-        codex_wf::control::send(&dir,&wf_core::ControlCommand::Pause).await.unwrap();
-        write(&mut writer,json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"workflow_continue","arguments":{"runId":id}}})).await;
-        let continued=read(&mut reader).await;
-        assert_eq!(continued["id"],5,"continue must return directly, without elicitation");
-        assert_ne!(continued["result"]["isError"],true,"{continued}");
-        assert_eq!(codex_wf::runner::status(&dir).unwrap().status,"running");
-        codex_wf::control::send(&dir,&wf_core::ControlCommand::Stop).await.unwrap();
-        task.await.unwrap().unwrap();
-    }).await;
+    workflow_control_dispatches_pause_continue_and_stop(&mut writer, &mut reader, root.path())
+        .await;
     drop(writer);
     drop(reader);
     tokio::time::timeout(std::time::Duration::from_secs(5), task)
         .await
         .unwrap()
         .unwrap();
+}
+async fn workflow_control_dispatches_pause_continue_and_stop(
+    writer: &mut (impl tokio::io::AsyncWrite + Unpin),
+    reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
+    root: &std::path::Path,
+) {
+    write(writer,json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'continue',description:'live fake'}; return await agent('wait');","cwd":root}}})).await;
+    let live_run = read(reader).await;
+    let id = live_run["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap();
+    tokio::task::LocalSet::new().run_until(async {
+        let dir=codex_wf::commands::select_run(root,Some(id)).unwrap();
+        let runner_dir=dir.clone();
+        let backend=std::sync::Arc::new(wf_core::fake::FakeBackend::new(vec![wf_core::fake::FakePlan {delay:std::time::Duration::from_secs(60),events:vec![],outcome:wf_core::AgentOutcome::Stopped}]));
+        let task=tokio::task::spawn_local(async move {codex_wf::runner::execute(runner_dir,backend).await});
+        tokio::time::timeout(std::time::Duration::from_secs(3),async {
+            while codex_wf::runner::status(&dir).unwrap().status!="running" {tokio::time::sleep(std::time::Duration::from_millis(5)).await;}
+        }).await.unwrap();
+        for (seq, action, expected) in [(5, "pause", "paused"), (6, "continue", "running"), (7, "stop", "stopped")] {
+            write(writer,json!({"jsonrpc":"2.0","id":seq,"method":"tools/call","params":{"name":"workflow_control","arguments":{"runId":id,"action":action}}})).await;
+            let reply = read(reader).await;
+            assert_eq!(reply["id"], seq);
+            assert_ne!(reply["result"]["isError"], true, "{reply}");
+            if action != "stop" {
+                assert_eq!(codex_wf::runner::status(&dir).unwrap().status, expected);
+            }
+        }
+        assert_eq!(task.await.unwrap().unwrap().status, wf_core::RunStatus::Stopped);
+    }).await;
 }
 fn assert_workflow_schema(tools: &Value) {
     let names: Vec<_> = tools["result"]["tools"]
@@ -168,7 +178,7 @@ fn assert_workflow_schema(tools: &Value) {
         .iter()
         .map(|v| v["name"].as_str().unwrap())
         .collect();
-    assert!(names.contains(&"workflow_run") && names.contains(&"workflow_continue"));
+    assert!(names.contains(&"workflow_run") && names.contains(&"workflow_control"));
     assert!(names.contains(&"workflow_wait"));
     let start = tools["result"]["tools"]
         .as_array()
@@ -382,4 +392,33 @@ async fn workflow_wait_emits_mcp_progress_notifications_when_token_present() {
     drop(writer);
     drop(reader);
     task.await.unwrap();
+}
+
+#[test]
+fn mcp_direct_mode_hides_hosted_only_watch_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let server = codex_wf::mcp::McpServer::new(root.path().into());
+    let mut tools = server.tool_names();
+    tools.sort_unstable();
+    assert_eq!(
+        tools,
+        [
+            "workflow_control",
+            "workflow_list",
+            "workflow_open",
+            "workflow_result",
+            "workflow_run",
+            "workflow_save",
+            "workflow_status",
+            "workflow_wait",
+        ]
+    );
+}
+
+#[test]
+fn mcp_watch_tool_override_is_an_explicit_cli_option() {
+    use clap::Parser as _;
+    assert!(
+        codex_wf::cli::Cli::try_parse_from(["codex-wf", "mcp", "--enable-watch-tools"]).is_ok()
+    );
 }

@@ -157,6 +157,11 @@ y construye el sobre completo al devolver. Las llamadas con token de progreso ad
 
 ## Tarea 4: Registro condicional de herramientas `wf-watch`
 
+**Progreso:** un proceso MCP sin sesión expone ocho herramientas. El proceso con una lease de sesión
+ficticia viva expone quince, igual que el arranque con --enable-watch-tools. Al cerrarse la lease,
+un nuevo proceso vuelve a ocho. La prueba de protocolo envía pausa, continuación y parada al mismo runner.
+
+
 **Archivos:** modifica `crates/codex-wf/src/mcp/{tools.rs,mod.rs}`, `crates/codex-wf/src/cli.rs`, `crates/codex-wf/src/commands/install.rs`.
 
 **Comportamiento:**

@@ -22,7 +22,11 @@ pub enum Command {
         purge: bool,
     },
     Doctor,
-    Mcp,
+    Mcp {
+        /// Expose monitor and loop tools even when no hosted session was detected.
+        #[arg(long)]
+        enable_watch_tools: bool,
+    },
     /// Start a native Codex frontend whose monitors and loops stop when it closes.
     Session {
         #[arg(long)]
@@ -145,7 +149,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 return Err("doctor found errors; see checks above".into());
             }
         }
-        Command::Mcp => crate::mcp::serve(root).await?,
+        Command::Mcp { enable_watch_tools } => crate::mcp::serve(root, enable_watch_tools).await?,
         Command::Session {
             cwd,
             model,

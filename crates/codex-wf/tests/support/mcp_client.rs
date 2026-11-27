@@ -68,6 +68,10 @@ impl McpClient {
             approval,
         )
     }
+    #[allow(dead_code)] // Hosted registration is exercised by the native no-quota tests.
+    pub(super) fn list_tools(&mut self) -> Value {
+        self.request("tools/list", &json!({}), None)
+    }
     fn request(&mut self, method: &str, params: &Value, approval: Option<bool>) -> Value {
         let id = self.next;
         self.next += 1;

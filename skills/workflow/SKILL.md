@@ -62,8 +62,8 @@ execution validates its inputs; no additional human confirmation is requested.
 
 Explain the `runId`, whether the dashboard opened, and the manual command if it
 could not open. The dashboard can pause, stop/restart agents, and show details;
-quitting it with `q` leaves the runner active. `workflow_pause`,
-`workflow_continue`, and `workflow_stop` control a live run. Continuing a pause
+quitting it with `q` leaves the runner active. Use `workflow_control` with action
+`pause`, `continue`, or `stop` on a live run. Continuing a pause
 does not replay the journal. To resume an interruption, call `workflow_run`
 with `resume_from`; it validates and starts directly. A completed run also requires
 explicit `force: true`.

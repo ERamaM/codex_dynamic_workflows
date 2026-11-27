@@ -114,3 +114,53 @@ fn workflow_run_with_wait_seconds_returns_completed_result_inline() {
     assert_eq!(inline["status"], "completed", "{response}");
     assert_eq!(inline["result"], json!({"answer":4}));
 }
+
+#[test]
+fn mcp_hosted_session_exposes_watch_tools() {
+    let root = tempfile::tempdir().unwrap();
+    let home = root.path().join("codex-home");
+    let state = root.path().join("state");
+    std::fs::create_dir(&home).unwrap();
+    let host = wf_watch::SessionHost::claim(
+        &state,
+        "session-fixture",
+        &home,
+        &root.path().join("fixture-socket"),
+    )
+    .unwrap();
+    let run_client = |host_id: &str, override_watch: bool| {
+        let mut command = command(root.path());
+        command
+            .arg("mcp")
+            .env("CODEX_WF_SESSION_HOST", host_id)
+            .stderr(Stdio::null());
+        if override_watch {
+            command.arg("--enable-watch-tools");
+        }
+        let mut client = mcp_client::McpClient::from_command(command, &json!({}));
+        client.list_tools()
+    };
+    let hosted = run_client("session-fixture", false);
+    let tools = hosted["tools"].as_array().unwrap();
+    assert_eq!(tools.len(), 15);
+    for name in [
+        "monitor_prepare",
+        "monitor_start",
+        "loop_prepare",
+        "loop_start",
+        "schedule_wakeup",
+        "watch_list",
+        "watch_stop",
+    ] {
+        assert!(tools.iter().any(|tool| tool["name"] == name));
+    }
+    drop(host);
+    assert_eq!(
+        run_client("session-fixture", false)["tools"]
+            .as_array()
+            .unwrap()
+            .len(),
+        8
+    );
+    assert_eq!(run_client("", true)["tools"].as_array().unwrap().len(), 15);
+}

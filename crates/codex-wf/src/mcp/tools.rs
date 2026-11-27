@@ -34,6 +34,21 @@ struct RunRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(rename_all = "lowercase")]
+enum WorkflowAction {
+    Pause,
+    Continue,
+    Stop,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct ControlRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    action: WorkflowAction,
+}
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WaitRequest {
     #[serde(rename = "runId", alias = "run_id")]
@@ -81,6 +96,15 @@ pub struct McpServer {
     connection: String,
     launcher: fn(&wf_store::RunDir) -> Result<u32, String>,
 }
+const WATCH_TOOLS: [&str; 7] = [
+    "monitor_prepare",
+    "monitor_start",
+    "loop_prepare",
+    "loop_start",
+    "schedule_wakeup",
+    "watch_list",
+    "watch_stop",
+];
 fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
     match value {
         Ok(value) => CallToolResult::structured(value),
@@ -108,8 +132,24 @@ impl McpServer {
         root: PathBuf,
         launcher: fn(&wf_store::RunDir) -> Result<u32, String>,
     ) -> Self {
+        Self::configured(root, launcher, false)
+    }
+
+    fn configured(
+        root: PathBuf,
+        launcher: fn(&wf_store::RunDir) -> Result<u32, String>,
+        enable_watch_tools: bool,
+    ) -> Self {
+        let hosted = super::caller::hosted(&root, Some("mcp-registration"))
+            .is_ok_and(|session| session.is_some());
+        let mut tool_router = Self::tool_router();
+        if !enable_watch_tools && !hosted {
+            for tool in WATCH_TOOLS {
+                tool_router.remove_route(tool);
+            }
+        }
         Self {
-            tool_router: Self::tool_router(),
+            tool_router,
             watches: Arc::new(Mutex::new(super::watch::WatchService::new(root.clone()))),
             connection: uuid::Uuid::new_v4().to_string(),
             launcher,
@@ -315,40 +355,20 @@ impl McpServer {
                 .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
         )
     }
-    #[tool(description = "Stop the selected workflow and its active agents.")]
-    async fn workflow_stop(
-        &self,
-        Parameters(request): Parameters<RunRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        reply(
-            self.control(&request.run_id, ControlCommand::Stop, context.meta)
-                .await,
-        )
-    }
-    #[tool(description = "Pause scheduling of new agents; active agents continue.")]
-    async fn workflow_pause(
-        &self,
-        Parameters(request): Parameters<RunRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        reply(
-            self.control(&request.run_id, ControlCommand::Pause, context.meta)
-                .await,
-        )
-    }
     #[tool(
-        description = "Remove a live workflow's pause. Does not resume a journal or ask for confirmation."
+        description = "Control the caller's live workflow. pause stops scheduling, continue lifts a pause, and stop cancels the workflow and its agents."
     )]
-    async fn workflow_continue(
+    async fn workflow_control(
         &self,
-        Parameters(request): Parameters<RunRequest>,
+        Parameters(request): Parameters<ControlRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        reply(
-            self.control(&request.run_id, ControlCommand::Continue, context.meta)
-                .await,
-        )
+        let command = match request.action {
+            WorkflowAction::Pause => ControlCommand::Pause,
+            WorkflowAction::Continue => ControlCommand::Continue,
+            WorkflowAction::Stop => ControlCommand::Stop,
+        };
+        reply(self.control(&request.run_id, command, context.meta).await)
     }
     #[tool(description = "List runs owned by this MCP caller and their current state.")]
     fn workflow_list(&self, context: RequestContext<RoleServer>) -> CallToolResult {
@@ -531,24 +551,33 @@ impl ServerHandler for McpServer {
         )))
     }
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "An explicit user request to execute a workflow authorizes its launch. Use workflow_run directly without a second confirmation. Use dry_run for a preview. Token budgets are disabled unless the user requests one. Preserve caller binding and sandbox ceilings. After workflow_run, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session. Monitor and loop approval rules remain separate."
-        )
+        let mut instructions = String::from(
+            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_wait for completion in the current turn. Clients can provide a progress token for notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run. Use workflow_result to read the durable outcome and limitations.",
+        );
+        if self
+            .tool_router
+            .list_all()
+            .iter()
+            .any(|tool| tool.name == "monitor_prepare")
+        {
+            instructions.push_str(" Hosted monitor and loop tools require a live calling session and their own approval.");
+        }
+        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+            .with_instructions(instructions)
     }
 }
 /// Serve only MCP frames on stdout; all diagnostics remain on stderr.
 /// # Errors
 /// Reports transport initialization or protocol service failure.
-pub async fn serve(root: PathBuf) -> Result<(), String> {
+pub async fn serve(root: PathBuf, enable_watch_tools: bool) -> Result<(), String> {
     let _lease = commands::activity::ActivityLease::claim(&root)?;
-    let server = McpServer::new(root)
+    let server = McpServer::configured(root, commands::launch_runner, enable_watch_tools)
         .serve(rmcp::transport::stdio())
         .await
         .map_err(|e| e.to_string())?;
     server.waiting().await.map_err(|e| e.to_string())?;
     Ok(())
 }
-
 async fn watch_approval(
     context: &RequestContext<RoleServer>,
     preview: &str,

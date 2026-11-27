@@ -30,6 +30,7 @@ pub(super) const ENV_VARS: &[&str] = &[
     "TMUX",
     "TMUX_PANE",
     "CODEX_WF_CODEX",
+    // The MCP server selects watch tools only for a matching live host.
     "CODEX_WF_SESSION_HOST",
 ];
 #[derive(Debug, Clone)]
