@@ -75,6 +75,8 @@
 - `web_ui_binds_loopback_only_and_rejects_missing_or_wrong_token`.
 - `web_ui_streams_run_events_over_sse_and_proxies_control_commands`.
 
+**Progreso:** implementada. WezTerm, Kitty y Zellij reciben argumentos directos. WezTerm y Kitty respetan el tamaño configurado, y Zellij calcula el reparto de su panel en mosaico. Con `preferred = "web"`, el comando manual abre el servidor de loopback y muestra su URL autenticada. El dashboard consume el registro del run por SSE, renueva la sesión interactiva mientras la pestaña sigue conectada y envía los controles al runner. Ghostty y VS Code / Cursor muestran el comando manual cuando no hay un split disponible.
+
 **Commit:** `feat(terminal,ui): add WezTerm/Kitty/Zellij splits and optional local web dashboard`
 
 ---

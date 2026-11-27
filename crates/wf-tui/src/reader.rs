@@ -42,6 +42,14 @@ impl EventReader {
     /// # Errors
     /// Reports complete corrupt lines, truncation and filesystem failures.
     pub fn poll_observed(&mut self) -> Result<Vec<ObservedEvent>, StoreError> {
+        self.poll_observed_batch(usize::MAX)
+    }
+
+    /// Read at most `limit` complete events.
+    ///
+    /// # Errors
+    /// Reports complete corrupt lines, truncation and filesystem failures.
+    pub fn poll_observed_batch(&mut self, limit: usize) -> Result<Vec<ObservedEvent>, StoreError> {
         let path = self.path.clone();
         let io_error = |source| StoreError::Io {
             path: path.clone(),
@@ -65,7 +73,7 @@ impl EventReader {
         let mut events = vec![];
         let mut record = vec![];
         let mut consumed = 0;
-        loop {
+        while events.len() < limit {
             let received = reader.read_until(b'\n', &mut record).map_err(io_error)?;
             if record.last() != Some(&b'\n') {
                 break;

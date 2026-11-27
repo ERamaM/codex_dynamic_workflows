@@ -1,0 +1,314 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex Workflow</title>
+<style>
+:root {
+  color-scheme: dark;
+  --bg: #111318;
+  --surface: #191c23;
+  --border: #353a46;
+  --text: #f0f2f7;
+  --muted: #aeb7c7;
+  --active: #9dc8ff;
+  --success: #a5deb9;
+  --warning: #ffcf87;
+  --error: #ffa4a4;
+  font-family: system-ui, sans-serif;
+}
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--text); }
+main { width: min(100% - 2rem, 74rem); margin: 0 auto; padding: 2.5rem 0; }
+h1 { margin: .25rem 0 .5rem; font-size: clamp(1.65rem, 4vw, 2.4rem); overflow-wrap: anywhere; }
+h2 { font-size: 1rem; margin: 0 0 .9rem; }
+.subtitle, small, .empty { color: var(--muted); font-size: .875rem; }
+.summary { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 1rem 2rem; justify-content: space-between; }
+.badges, .actions { display: flex; flex-wrap: wrap; gap: .5rem; align-items: center; }
+.badge { border: 1px solid var(--border); border-radius: 1rem; padding: .2rem .6rem; font-size: .78rem; color: var(--muted); }
+[data-tone="active"] { color: var(--active); }
+[data-tone="success"] { color: var(--success); }
+[data-tone="warning"] { color: var(--warning); }
+[data-tone="error"] { color: var(--error); }
+button { border: 1px solid var(--border); border-radius: .5rem; min-height: 2.75rem; padding: .45rem .8rem; background: var(--surface); color: var(--text); font: inherit; font-size: .875rem; cursor: pointer; }
+button:hover:enabled { background: #292f3a; }
+button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+button:disabled { color: var(--muted); opacity: .65; cursor: default; }
+#stop, .deny { color: var(--error); }
+.feedback { min-height: 1.5rem; color: var(--warning); font-size: .875rem; margin: .75rem 0; }
+section { padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); min-width: 0; }
+section[hidden] { display: none; }
+#approvals { border-color: #8f6f44; margin-bottom: .85rem; }
+.layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: .85rem; align-items: start; }
+#result { grid-column: 1 / -1; }
+ul { list-style: none; padding: 0; margin: 0; }
+li { padding: .7rem 0; border-top: 1px solid var(--border); }
+li:first-child { padding-top: 0; border: 0; }
+li:last-child { padding-bottom: 0; }
+.agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
+.agent strong, .agent small { display: block; overflow-wrap: anywhere; }
+pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83rem/1.55 ui-monospace, monospace; }
+.scroll { max-height: 60vh; overflow: auto; }
+@media (max-width: 48rem) {
+  main { padding: 1.25rem 0; }
+  .layout { grid-template-columns: minmax(0, 1fr); }
+  .scroll { max-height: 45vh; }
+}
+</style>
+</head>
+<body>
+<main>
+  <header class="summary">
+    <div>
+      <div class="subtitle">Codex Workflow</div>
+      <h1 id="name">Workflow run</h1>
+      <div class="badges">
+        <span id="status" class="badge">Loading run</span>
+        <span id="connection" class="badge" role="status">Connecting</span>
+      </div>
+    </div>
+    <div class="actions" aria-label="Run controls">
+      <button id="pause" disabled>Pause</button>
+      <button id="continue" disabled>Continue</button>
+      <button id="stop" disabled>Stop run</button>
+    </div>
+  </header>
+  <p id="feedback" class="feedback" role="status"></p>
+  <section id="approvals" aria-labelledby="approval-title" hidden>
+    <h2 id="approval-title">Pending approvals</h2>
+    <ul id="requests"></ul>
+  </section>
+  <div class="layout">
+    <section aria-labelledby="agents-title">
+      <h2 id="agents-title">Agents</h2>
+      <p id="agents-empty" class="empty">Waiting for agents.</p>
+      <ul id="agents" class="scroll"></ul>
+    </section>
+    <section aria-labelledby="activity-title">
+      <h2 id="activity-title">Activity</h2>
+      <p id="activity-empty" class="empty">Waiting for run events.</p>
+      <ul id="activity" class="scroll"></ul>
+    </section>
+    <section id="result" aria-labelledby="result-title" hidden>
+      <h2 id="result-title">Result</h2>
+      <pre id="result-text" class="scroll"></pre>
+    </section>
+  </div>
+</main>
+<script>
+"use strict";
+const byId = id => document.getElementById(id);
+const token = new URLSearchParams(location.search).get("token");
+const stream = new EventSource("/events?token=" + encodeURIComponent(token ?? ""));
+const agents = new Map();
+const requests = new Map();
+let ready = false;
+let runStatus = "Loading run";
+
+function text(tag, value) {
+  const node = document.createElement(tag);
+  node.textContent = value;
+  return node;
+}
+
+function badge(id, label, tone = "") {
+  const node = byId(id);
+  node.textContent = label;
+  node.dataset.tone = tone;
+}
+
+function refreshControls() {
+  byId("pause").disabled = !ready || runStatus !== "Running";
+  byId("continue").disabled = !ready || runStatus !== "Paused";
+  byId("stop").disabled = !ready || !["Running", "Paused"].includes(runStatus);
+  const live = ["Running", "Paused"].includes(runStatus);
+  for (const agent of agents.values()) agent.restart.disabled = !ready || !live || !agent.running;
+  for (const row of requests.values()) {
+    for (const button of row.querySelectorAll("button")) button.disabled = !ready || !live;
+  }
+}
+
+function setRunStatus(label, tone) {
+  runStatus = label;
+  badge("status", label, tone);
+  refreshControls();
+}
+
+async function command(payload) {
+  byId("feedback").textContent = "";
+  try {
+    const response = await fetch("/control", {
+      method: "POST",
+      headers: {"X-Codex-Wf-Token": token, "Content-Type": "application/json"},
+      body: JSON.stringify(payload)
+    });
+    if (!response.ok) {
+      const body = await response.json().catch(() => ({}));
+      throw new Error(body.error ?? "Control request failed (" + response.status + ")");
+    }
+  } catch (error) {
+    byId("feedback").textContent = error.message;
+  }
+}
+
+function button(label, action) {
+  const node = text("button", label);
+  node.onclick = async () => {
+    node.disabled = true;
+    await command(action);
+    refreshControls();
+  };
+  return node;
+}
+
+byId("pause").onclick = () => command({command: "pause"});
+byId("continue").onclick = () => command({command: "continue"});
+byId("stop").onclick = () => {
+  if (confirm("Stop this workflow run?")) command({command: "stop"});
+};
+
+function activity(label, detail) {
+  const list = byId("activity");
+  const row = document.createElement("li");
+  row.append(text("strong", label), text("pre", detail));
+  list.prepend(row);
+  if (list.childElementCount > 200) list.lastElementChild.remove();
+  byId("activity-empty").hidden = true;
+}
+
+function agent(id) {
+  if (agents.has(id)) return agents.get(id);
+  const row = document.createElement("li");
+  row.className = "agent";
+  const info = document.createElement("div");
+  const title = text("strong", id);
+  const state = text("small", "");
+  const restart = button("Restart", {command: "restart_agent", id});
+  restart.setAttribute("aria-label", "Restart " + id);
+  restart.disabled = true;
+  info.append(title, state);
+  row.append(info, restart);
+  byId("agents").append(row);
+  byId("agents-empty").hidden = true;
+  const entry = {title, state, restart, running: false};
+  agents.set(id, entry);
+  return entry;
+}
+
+function approval(event) {
+  requests.get(event.request_id)?.remove();
+  const row = document.createElement("li");
+  row.append(text("strong", event.agent_id + " · " + event.kind), text("pre", event.summary));
+  const controls = document.createElement("div");
+  controls.className = "actions";
+  const reply = (label, decision) => button(label, {
+    command: "respond_approval", request_id: event.request_id, decision: {type: decision}
+  });
+  controls.append(reply("Approve once", "approve_once"));
+  if (event.allow_for_agent) controls.append(reply("Approve for agent", "approve_for_agent"));
+  const deny = reply("Deny", "deny");
+  deny.className = "deny";
+  controls.append(deny);
+  row.append(controls);
+  requests.set(event.request_id, row);
+  byId("requests").append(row);
+  byId("approvals").hidden = false;
+  refreshControls();
+}
+
+function observe(event) {
+  switch (event.type) {
+    case "run_started":
+      byId("name").textContent = event.name || event.run_id;
+      byId("result").hidden = true;
+      setRunStatus("Running", "active");
+      break;
+    case "paused":
+      setRunStatus(event.paused ? "Paused" : "Running", event.paused ? "warning" : "active");
+      break;
+    case "phase":
+      activity("Phase", event.title);
+      break;
+    case "agent_started": {
+      const entry = agent(event.id);
+      const label = event.spec?.label || event.id;
+      entry.title.textContent = label;
+      entry.restart.setAttribute("aria-label", "Restart " + label);
+      entry.state.textContent = "Running · attempt " + event.attempt;
+      entry.running = true;
+      refreshControls();
+      break;
+    }
+    case "agent_reused":
+    case "agent_finished": {
+      const entry = agent(event.id);
+      entry.running = false;
+      entry.state.textContent = event.outcome.type + (event.outcome.reason ? " · " + event.outcome.reason : "");
+      refreshControls();
+      break;
+    }
+    case "retry":
+      activity("Retry · " + event.id, event.reason);
+      break;
+    case "log":
+    case "limit":
+      activity(event.type === "log" ? "Log" : "Limit", event.message);
+      break;
+    case "agent_update":
+      if (event.event.type === "diagnostic") activity(event.id, event.event.message);
+      break;
+    case "approval_requested":
+      approval(event);
+      break;
+    case "approval_resolved":
+      requests.get(event.request_id)?.remove();
+      requests.delete(event.request_id);
+      byId("approvals").hidden = requests.size === 0;
+      break;
+    case "run_finished": {
+      const type = event.status.type;
+      requests.clear();
+      byId("requests").replaceChildren();
+      byId("approvals").hidden = true;
+      setRunStatus(type[0].toUpperCase() + type.slice(1), type === "completed" ? "success" : "warning");
+      byId("result").hidden = false;
+      byId("result-text").textContent = event.result == null ?
+        (event.status.message ?? "No result was returned.") : JSON.stringify(event.result, null, 2);
+      break;
+    }
+  }
+}
+
+stream.addEventListener("open", () => {
+  ready = false;
+  agents.clear();
+  requests.clear();
+  for (const id of ["agents", "activity", "requests"]) byId(id).replaceChildren();
+  for (const id of ["agents-empty", "activity-empty"]) byId(id).hidden = false;
+  byId("approvals").hidden = true;
+  byId("result").hidden = true;
+  setRunStatus("Loading run");
+  badge("connection", "Loading events", "active");
+});
+stream.addEventListener("run", message => observe(JSON.parse(message.data)));
+stream.addEventListener("ready", () => {
+  ready = true;
+  badge("connection", "Connected", "success");
+  refreshControls();
+});
+stream.addEventListener("error", () => {
+  ready = false;
+  badge("connection", stream.readyState === EventSource.CLOSED ? "Disconnected" : "Reconnecting", "warning");
+  refreshControls();
+});
+stream.addEventListener("read-error", message => {
+  stream.close();
+  ready = false;
+  badge("connection", "Event log unavailable", "error");
+  byId("feedback").textContent = JSON.parse(message.data).message;
+  refreshControls();
+});
+</script>
+</body>
+</html>

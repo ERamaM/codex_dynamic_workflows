@@ -25,7 +25,16 @@ pub struct TerminalEnv {
     pub wt: Option<PathBuf>,
     pub tmux_program: Option<PathBuf>,
     pub console_host: Option<PathBuf>,
+    pub extended: ExtendedTerminals,
 }
+#[derive(Debug, Default, Clone)]
+pub struct ExtendedTerminals {
+    pub wezterm: Option<(PathBuf, String)>,
+    pub kitty: Option<(PathBuf, String, String)>,
+    pub zellij: Option<PathBuf>,
+    pub integrated: Option<String>,
+}
+
 impl TerminalEnv {
     /// # Errors
     /// Reports an unavailable current executable.
@@ -44,6 +53,21 @@ impl TerminalEnv {
             executable: std::env::current_exe().map_err(|e| e.to_string())?,
             state_root,
             wt: find("wt.exe"),
+            extended: ExtendedTerminals {
+                wezterm: program("wezterm")
+                    .zip(present("WEZTERM_PANE").filter(|id| numeric_id(id))),
+                kitty: program("kitten")
+                    .zip(present("KITTY_WINDOW_ID").filter(|id| numeric_id(id)))
+                    .zip(present("KITTY_LISTEN_ON"))
+                    .map(|((program, window), address)| (program, window, address)),
+                zellij: present("ZELLIJ").and_then(|_| program("zellij")),
+                integrated: match present("TERM_PROGRAM").as_deref() {
+                    Some("ghostty") => Some("Ghostty".into()),
+                    Some("vscode") => Some("VS Code / Cursor".into()),
+                    _ if present("VSCODE_PID").is_some() => Some("VS Code / Cursor".into()),
+                    _ => None,
+                },
+            },
             tmux_program: find("tmux"),
             console_host: std::env::var_os("SystemRoot")
                 .map(PathBuf::from)
@@ -52,6 +76,18 @@ impl TerminalEnv {
         })
     }
 }
+fn numeric_id(value: &str) -> bool {
+    value.bytes().all(|byte| byte.is_ascii_digit())
+}
+
+fn program(name: &str) -> Option<PathBuf> {
+    if cfg!(windows) {
+        find(&format!("{name}.exe"))
+    } else {
+        find(name)
+    }
+}
+
 fn find(name: &str) -> Option<PathBuf> {
     std::env::split_paths(&std::env::var_os("PATH")?)
         .map(|p| p.join(name))
@@ -86,7 +122,14 @@ pub enum PanelPlan {
     Tmux(CommandSpec),
     WindowsTerminal(CommandSpec),
     NewWindow(CommandSpec),
-    Manual { command: String, reason: String },
+    NativeSplit {
+        terminal: &'static str,
+        command: CommandSpec,
+    },
+    Manual {
+        command: String,
+        reason: String,
+    },
 }
 fn panel_args(env: &TerminalEnv, id: &str) -> Vec<OsString> {
     vec![
@@ -123,8 +166,10 @@ fn quote(value: &OsStr, platform: Platform) -> String {
         )
     )
 }
-fn manual(env: &TerminalEnv, id: &str) -> String {
-    let command = panel_args(env, id)
+fn manual_for(env: &TerminalEnv, id: &str, subcommand: &str) -> String {
+    let mut args = panel_args(env, id);
+    args[1] = subcommand.into();
+    let command = args
         .iter()
         .map(|v| quote(v, env.platform))
         .collect::<Vec<_>>()
@@ -134,6 +179,91 @@ fn manual(env: &TerminalEnv, id: &str) -> String {
     } else {
         command
     }
+}
+
+fn manual(env: &TerminalEnv, id: &str) -> String {
+    manual_for(env, id, "watch")
+}
+
+fn native_split(
+    env: &TerminalEnv,
+    run_id: &str,
+    cwd: &Path,
+    panel: &PanelConfig,
+) -> Option<PanelPlan> {
+    let choose =
+        |terminal| matches!(panel.preferred, PanelPreference::Auto) || panel.preferred == terminal;
+    let size = format!("{:.0}", 100.0 * panel.split_size);
+    let (terminal, mut command) = if choose(PanelPreference::Zellij)
+        && let Some(program) = &env.extended.zellij
+    {
+        (
+            "Zellij split",
+            CommandSpec::new(
+                program.clone(),
+                cwd,
+                &[
+                    "action",
+                    "new-pane",
+                    "--direction",
+                    "right",
+                    "--no-focus",
+                    "--close-on-exit",
+                ],
+            ),
+        )
+    } else if choose(PanelPreference::Wezterm)
+        && let Some((program, pane)) = &env.extended.wezterm
+    {
+        let mut command = CommandSpec::new(
+            program.clone(),
+            cwd,
+            &[
+                "cli",
+                "split-pane",
+                "--pane-id",
+                pane,
+                "--right",
+                "--percent",
+                &size,
+            ],
+        );
+        command.focus = Some(Box::new(CommandSpec::new(
+            program.clone(),
+            cwd,
+            &["cli", "activate-pane", "--pane-id", pane],
+        )));
+        ("WezTerm split", command)
+    } else if choose(PanelPreference::Kitty)
+        && let Some((program, window, address)) = &env.extended.kitty
+    {
+        (
+            "Kitty split",
+            CommandSpec::new(
+                program.clone(),
+                cwd,
+                &[
+                    "@",
+                    "--to",
+                    address,
+                    "launch",
+                    "--location=vsplit",
+                    "--keep-focus",
+                    "--bias",
+                    &size,
+                    "--next-to",
+                    &format!("id:{window}"),
+                ],
+            ),
+        )
+    } else {
+        return None;
+    };
+    command
+        .args
+        .extend(["--cwd".into(), cwd.as_os_str().into(), "--".into()]);
+    command.args.extend(panel_args(env, run_id));
+    Some(PanelPlan::NativeSplit { terminal, command })
 }
 #[must_use]
 pub fn plan_panel(env: &TerminalEnv, run_id: &str, cwd: &Path) -> PanelPlan {
@@ -160,11 +290,11 @@ pub fn plan_configured_panel(
     if preferred == PanelPreference::Manual {
         return fallback("panel is configured for manual opening");
     }
-    if !matches!(
-        preferred,
-        PanelPreference::Auto | PanelPreference::Tmux | PanelPreference::Wt
-    ) {
-        return fallback("configured terminal is not available in this version");
+    if preferred == PanelPreference::Web {
+        return PanelPlan::Manual {
+            command: manual_for(env, run_id, "ui"),
+            reason: "open the local web dashboard with the supplied command".into(),
+        };
     }
     if matches!(preferred, PanelPreference::Auto | PanelPreference::Tmux)
         && env.platform == Platform::Linux
@@ -184,6 +314,9 @@ pub fn plan_configured_panel(
         command.args.insert(1, "-l".into());
         command.args.extend(panel_args(env, run_id));
         return PanelPlan::Tmux(command);
+    }
+    if let Some(plan) = native_split(env, run_id, cwd, panel) {
+        return plan;
     }
     if matches!(preferred, PanelPreference::Auto | PanelPreference::Wt)
         && env.wt_session.is_some()
@@ -230,6 +363,7 @@ pub fn plan_configured_panel(
     }
     if preferred == PanelPreference::Auto
         && env.platform == Platform::Windows
+        && env.extended.integrated.is_none()
         && let Some(program) = &env.console_host
     {
         // Inbox conhost can launch a client directly, including without Windows Terminal:
@@ -239,7 +373,16 @@ pub fn plan_configured_panel(
         command.detached = true;
         return PanelPlan::NewWindow(command);
     }
-    fallback("no supported terminal detected; open the panel with the supplied command")
+    fallback(&unavailable_terminal_reason(env, preferred))
+}
+
+fn unavailable_terminal_reason(env: &TerminalEnv, preferred: PanelPreference) -> String {
+    let terminal = match (preferred, &env.extended.integrated) {
+        (PanelPreference::Auto, Some(name)) => format!("{name} has no supported external split"),
+        (PanelPreference::Auto, None) => "no supported terminal detected".into(),
+        _ => "configured terminal is unavailable".into(),
+    };
+    format!("{terminal}; open the panel with the supplied command")
 }
 #[derive(Debug, Serialize)]
 pub struct PanelOutcome {
@@ -265,16 +408,17 @@ fn open_configured_with(
 ) -> PanelOutcome {
     let command = manual(env, id);
     let spec = match plan_configured_panel(env, id, cwd, panel) {
-        PanelPlan::Manual { reason, .. } => {
+        PanelPlan::Manual { reason, command } => {
             return PanelOutcome {
                 opened: false,
                 command,
                 warning: Some(reason),
             };
         }
-        PanelPlan::Tmux(spec) | PanelPlan::WindowsTerminal(spec) | PanelPlan::NewWindow(spec) => {
-            spec
-        }
+        PanelPlan::Tmux(spec)
+        | PanelPlan::WindowsTerminal(spec)
+        | PanelPlan::NewWindow(spec)
+        | PanelPlan::NativeSplit { command: spec, .. } => spec,
     };
     if let Err(error) = launch(&spec) {
         return PanelOutcome {
@@ -407,7 +551,15 @@ pub(crate) fn open_configured(
     match TerminalEnv::current(root.into()) {
         Ok(env) if !explicit && !panel.auto_open => PanelOutcome {
             opened: false,
-            command: manual(&env, id),
+            command: manual_for(
+                &env,
+                id,
+                if panel.preferred == PanelPreference::Web {
+                    "ui"
+                } else {
+                    "watch"
+                },
+            ),
             warning: None,
         },
         Ok(env) => open_configured_with(&env, id, cwd, panel, execute),

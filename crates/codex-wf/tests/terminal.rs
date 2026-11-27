@@ -1,8 +1,11 @@
 #![allow(clippy::unwrap_used)] // Pure command planning and test assertions only.
-use codex_wf::terminal::{CommandSpec, PanelPlan, Platform, TerminalEnv, open_with, plan_panel};
+use codex_wf::terminal::{
+    CommandSpec, ExtendedTerminals, PanelPlan, Platform, TerminalEnv, open_with, plan_panel,
+};
 use std::path::{Path, PathBuf};
 fn env(platform: Platform) -> TerminalEnv {
     TerminalEnv {
+        extended: ExtendedTerminals::default(),
         platform,
         tmux: None,
         tmux_pane: None,
@@ -141,4 +144,66 @@ fn wt_command_escapes_semicolons_and_strips_windows_verbatim_prefix() {
     );
     assert_eq!(command.cwd, PathBuf::from(r"C:\Repo;work"));
     assert_eq!(command.args.iter().filter(|arg| *arg == ";").count(), 1);
+}
+
+#[test]
+fn plan_panel_supports_wezterm_kitty_zellij_and_respects_config_preference() {
+    use codex_wf::terminal::plan_configured_panel;
+    use wf_core::config::{PanelConfig, PanelPreference};
+    let mut env = env(Platform::Linux);
+    env.extended.wezterm = Some(("/tools/wezterm".into(), "15".into()));
+    env.extended.kitty = Some((
+        "/tools/kitten".into(),
+        "17".into(),
+        "unix:/account/kitty".into(),
+    ));
+    env.extended.zellij = Some("/tools/zellij".into());
+    let root = Path::new("/fixture root");
+    for (preferred, label, switches) in [
+        (
+            PanelPreference::Wezterm,
+            "WezTerm split",
+            ["split-pane", "--percent", "37"],
+        ),
+        (
+            PanelPreference::Kitty,
+            "Kitty split",
+            ["launch", "--location=vsplit", "--keep-focus"],
+        ),
+        (
+            PanelPreference::Zellij,
+            "Zellij split",
+            ["new-pane", "--direction", "right"],
+        ),
+    ] {
+        let plan = plan_configured_panel(
+            &env,
+            "run-test",
+            root,
+            &PanelConfig {
+                preferred,
+                split_size: 0.37,
+                ..PanelConfig::default()
+            },
+        );
+        let PanelPlan::NativeSplit { terminal, command } = plan else {
+            panic!("unexpected plan: {plan:?}");
+        };
+        assert_eq!(terminal, label);
+        for switch in switches {
+            assert!(
+                command.args.iter().any(|value| value == switch),
+                "{command:?}"
+            );
+        }
+        assert!(command.args.iter().any(|value| value == "run-test"));
+        assert_eq!(command.cwd, root);
+    }
+    let config = PanelConfig {
+        preferred: PanelPreference::Web,
+        ..PanelConfig::default()
+    };
+    assert!(
+        matches!(plan_configured_panel(&env,"run-test",root,&config), PanelPlan::Manual {command,..} if command.contains("'ui'"))
+    );
 }

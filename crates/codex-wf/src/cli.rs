@@ -90,6 +90,14 @@ pub enum Command {
         #[arg(long)]
         state_root: Option<PathBuf>,
     },
+    /// Serve a local browser dashboard for a run.
+    Ui {
+        run_id: Option<String>,
+        #[arg(long, default_value_t = 0)]
+        port: u16,
+        #[arg(long)]
+        state_root: Option<PathBuf>,
+    },
     Stop {
         run_id: Option<String>,
     },
@@ -235,6 +243,18 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         Command::List => print_list(&root)?,
         Command::Watch { run_id, state_root } => {
             commands::watch::run(state_root.as_deref().unwrap_or(&root), run_id.as_deref()).await?;
+        }
+        Command::Ui {
+            run_id,
+            port,
+            state_root,
+        } => {
+            commands::ui::run(
+                state_root.as_deref().unwrap_or(&root),
+                run_id.as_deref(),
+                port,
+            )
+            .await?;
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,

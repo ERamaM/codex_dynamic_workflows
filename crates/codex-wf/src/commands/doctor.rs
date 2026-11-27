@@ -131,6 +131,7 @@ fn inspect(
             let (level, message) = match crate::terminal::plan_panel(&env, "doctor", cwd) {
                 PanelPlan::Tmux(_) => ("ok", "tmux split"),
                 PanelPlan::WindowsTerminal(_) => ("ok", "Windows Terminal split"),
+                PanelPlan::NativeSplit { terminal, .. } => ("ok", terminal),
                 PanelPlan::NewWindow(_) => ("ok", "Separate native console"),
                 PanelPlan::Manual { .. } => (
                     "warning",

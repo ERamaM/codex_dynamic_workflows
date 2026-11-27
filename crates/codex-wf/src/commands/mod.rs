@@ -33,3 +33,5 @@ pub fn digest(bytes: &[u8]) -> String {
     }
     encoded
 }
+
+pub(crate) mod ui;
