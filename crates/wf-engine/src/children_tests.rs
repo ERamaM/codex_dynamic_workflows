@@ -399,3 +399,29 @@ async fn child_ceiling_checks_sandbox_inherited_from_agent_type() {
     assert!(out.result.as_str().unwrap().contains("child meta.sandbox"));
     assert_eq!(backend.requests().unwrap(), []);
 }
+
+#[tokio::test]
+async fn child_workflow_validates_args_against_its_args_schema() {
+    let source = "export const meta={name:'child',description:'test',argsSchema:{type:'object',properties:{count:{type:'integer'}},required:['count']}};return agent('must not start');";
+    let sources = Arc::new(Sources(BTreeMap::from([("child".into(), source.into())])));
+    let backend = Arc::new(FakeBackend::new(vec![]));
+    let scheduler = Arc::new(
+        Scheduler::new(backend.clone(), Limits::default(), None)
+            .unwrap()
+            .with_workflows(sources),
+    );
+    let out = run_workflow(
+        input(
+            "try {return await workflow('child',{count:'bad'})}catch(e){return String(e)}",
+            SandboxMode::ReadOnly,
+        ),
+        scheduler,
+    )
+    .await;
+    assert!(
+        out.result.as_str().unwrap().contains("/count"),
+        "{:?}",
+        out.result
+    );
+    assert_eq!(backend.requests().unwrap(), [] as [wf_core::AgentSpec; 0]);
+}

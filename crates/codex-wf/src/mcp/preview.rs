@@ -136,6 +136,7 @@ pub(crate) fn inspect(
                 .map(WorkflowOwner::Hosted)
         })
     });
+    script.meta.validate_args(&config.args)?;
     config.resolve_settings(root)?;
     let (mut preview, references) =
         commands::preview_data(root, &script.meta, &config, &source, resume.as_ref())?;

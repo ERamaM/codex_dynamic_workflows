@@ -4,8 +4,6 @@ use oxc_ast::ast::{
     Argument, CallExpression, Expression, IdentifierReference, ObjectProperty, PropertyKey,
 };
 use oxc_ast_visit::{Visit, walk};
-use oxc_parser::{ParseOptions, Parser};
-use oxc_span::SourceType;
 
 #[derive(Debug, Default, Clone, PartialEq, Eq)]
 pub struct ScriptRefs {
@@ -108,12 +106,7 @@ impl<'a> Visit<'a> for ScriptRefs {
 #[must_use]
 pub fn scan_refs(source: &str) -> ScriptRefs {
     let allocator = Allocator::default();
-    let parsed = Parser::new(&allocator, source, SourceType::mjs())
-        .with_options(ParseOptions {
-            allow_return_outside_function: true,
-            ..ParseOptions::default()
-        })
-        .parse();
+    let (parsed, _) = crate::meta::parse_js_or_ts(&allocator, source);
     let mut refs = ScriptRefs::default();
     refs.visit_program(&parsed.program);
     refs.agent_types.sort();

@@ -402,3 +402,43 @@ async fn repo_operations_use_the_host_boundary() {
         output.result
     );
 }
+
+#[tokio::test]
+async fn typescript_workflow_strips_types_and_executes_in_quickjs() {
+    let result = run("interface Input { value: number }\n type Make<T> = (input: T) => T;\n const identity: Make<Input> = (input: Input): Input => input;\n return identity({value:42} as Input).value;").await;
+    assert_eq!(result.status, RunStatus::Completed);
+    assert_eq!(result.result, 42);
+}
+
+#[tokio::test]
+async fn typescript_runtime_errors_map_back_to_original_line() {
+    let out = run(
+        "interface Type {\n name: string;\n}\nconst name: string = 'x';\nthrow new Error(name);",
+    )
+    .await;
+    let RunStatus::Failed { message } = out.status else {
+        panic!("expected runtime error")
+    };
+    assert!(message.contains("workflow.ts:5"), "{message}");
+}
+
+#[tokio::test]
+async fn meta_args_schema_rejects_invalid_args_before_starting_agents() {
+    let host = Arc::new(Host::default());
+    let script = parse_script("export const meta={name:'schema',description:'test',argsSchema:{type:'object',properties:{count:{type:'integer'}},required:['count']}};return agent('must not start');").unwrap();
+    let out = run_workflow(
+        RunInput {
+            script,
+            args: json!({"count":"invalid"}),
+            budget_total: None,
+            limits: Limits::default(),
+        },
+        host.clone(),
+    )
+    .await;
+    let RunStatus::Failed { message } = out.status else {
+        panic!("arguments should fail")
+    };
+    assert!(message.contains("/count"), "{message}");
+    assert!(host.calls.lock().unwrap().is_empty());
+}

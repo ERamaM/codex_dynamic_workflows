@@ -1,4 +1,4 @@
-[package]
+﻿[package]
 name = "wf-engine"
 description = "Isolated JavaScript workflows and scheduling without processes or network"
 version.workspace = true
@@ -21,6 +21,9 @@ oxc_parser = "0.157"
 oxc_ast = "0.157"
 oxc_ast_visit = "0.157"
 oxc_span = "0.157"
+oxc_codegen = "0.157"
+oxc_semantic = "0.157"
+oxc_transformer = "0.157"
 rquickjs = { version = "0.14", features = ["futures"] }
 jsonschema = { version = "0.18.3", default-features = false, features = ["draft201909", "draft202012"] }
 url = "2.5"

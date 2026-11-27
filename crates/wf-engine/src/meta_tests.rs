@@ -62,3 +62,45 @@ fn preserves_source_and_top_level_await_return() {
     );
     assert!(parsed.body.ends_with("return await agent('Review');"));
 }
+
+#[test]
+fn typescript_syntax_error_reports_accurate_line_number() {
+    let source = "export const meta={name:'a',description:'b'};\ntype Result = string;\nconst value: Result = ;";
+    assert_eq!(parse_script(source).unwrap_err().line, Some(3));
+}
+
+#[test]
+fn rejects_typescript_with_runtime_emission_or_module_dependencies() {
+    let head = "export const meta={name:'a',description:'b'};\n";
+    for body in [
+        "enum Value { One }",
+        "namespace Value { export const one = 1; }",
+        "class Value { constructor(public one: number) {} }",
+        "import type { Value } from 'x';",
+        "export type Value = number;",
+    ] {
+        let error = parse_script(&format!("{head}{body}")).unwrap_err();
+        assert_eq!(error.line, Some(2), "{error}");
+        assert!(
+            error.message.contains("type-stripping")
+                || error.message.contains("additional exports"),
+            "{error}"
+        );
+    }
+}
+
+#[test]
+fn args_schema_rejects_external_schemas_and_non_schema_values() {
+    let head = "export const meta={name:'a',description:'b',argsSchema:";
+    for schema in [
+        "{'$ref':'https://example.invalid/schema'}",
+        "{type:'unknown'}",
+        "[]",
+        "false",
+        "null",
+    ] {
+        let result = parse_script(&format!("{head}{schema}}};"));
+        assert!(result.is_err(), "{schema}");
+    }
+    assert!(parse_script(&format!("{head}{{type:'object'}}}};")).is_ok());
+}

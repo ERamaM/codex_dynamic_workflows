@@ -15,6 +15,7 @@ use wf_store::RunDir;
 /// Rejects invalid JavaScript or metadata before creating a runnable record.
 pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunDir, String> {
     let script = parse_script(source).map_err(|e| e.to_string())?;
+    script.meta.validate_args(&config.args)?;
     if !config.cwd.is_absolute() || !config.cwd.is_dir() {
         return Err("cwd must be an existing absolute directory".into());
     }
@@ -25,6 +26,12 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
         return Err("concurrency must be between 1 and 16".into());
     }
     let mut config = config.clone();
+    config.typescript = script.is_typescript()
+        || config
+            .source_path
+            .as_ref()
+            .and_then(|p| p.extension())
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
     config.resolve_settings(root)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -136,6 +143,16 @@ pub(crate) fn preview_data(
             .join(", ")
     );
     writeln!(text, "Args (JSON): {}", cfg.args).map_err(|e| e.to_string())?;
+    if let Some(schema) = &meta.args_schema {
+        let summary = schema.to_string();
+        let end = summary.floor_char_boundary(summary.len().min(2048));
+        let suffix = if end < summary.len() {
+            " [truncated]"
+        } else {
+            ""
+        };
+        writeln!(text, "Args schema: {}{suffix}", &summary[..end]).map_err(|e| e.to_string())?;
+    }
     let origin = cfg
         .source_origin
         .as_deref()

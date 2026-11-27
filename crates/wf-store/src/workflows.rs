@@ -204,7 +204,7 @@ impl Workflows {
             let path = entry.path();
             if path
                 .extension()
-                .is_none_or(|s| !s.eq_ignore_ascii_case("js"))
+                .is_none_or(|s| !s.eq_ignore_ascii_case("js") && !s.eq_ignore_ascii_case("ts"))
             {
                 continue;
             }
@@ -253,10 +253,19 @@ impl Workflows {
                 ));
             }
         };
-        let path = dir.join(format!("{name}.js"));
+        let extension = saved_extension(run)?;
+        let path = dir.join(format!("{name}.{extension}"));
         refuse_links(&path)?;
         fs::create_dir_all(&dir).map_err(|e| io_error(&dir, e))?;
         refuse_links(&path)?;
+        let _lock = save_lock(&dir)?;
+        let mut existing = BTreeMap::new();
+        Self::scan(&dir, scope, &mut existing)?;
+        if existing.contains_key(&name.to_lowercase()) {
+            return Err(StoreError::InvalidPath(format!(
+                "workflow already exists: {name}"
+            )));
+        }
         let source = fs::read(run.script_path()).map_err(|e| io_error(&run.script_path(), e))?;
         let mut temp = tempfile::NamedTempFile::new_in(&dir).map_err(|e| io_error(&dir, e))?;
         temp.write_all(&source).map_err(|e| io_error(&path, e))?;
@@ -266,6 +275,43 @@ impl Workflows {
         Ok(path)
     }
 }
+fn save_lock(dir: &Path) -> Result<fs::File, StoreError> {
+    let path = dir.join(".save.lock");
+    refuse_links(&path)?;
+    let lock = fs::OpenOptions::new()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(&path)
+        .map_err(|e| io_error(&path, e))?;
+    lock.lock().map_err(|e| io_error(&path, e))?;
+    Ok(lock)
+}
+
+fn saved_extension(run: &RunDir) -> Result<&'static str, StoreError> {
+    let path = run.path().join("run.json");
+    refuse_links(&path)?;
+    let bytes = match fs::read(&path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok("js"),
+        Err(error) => return Err(io_error(&path, error)),
+    };
+    let config: serde_json::Value =
+        serde_json::from_slice(&bytes).map_err(|e| StoreError::InvalidPath(e.to_string()))?;
+    Ok(
+        if config
+            .get("typescript")
+            .and_then(serde_json::Value::as_bool)
+            == Some(true)
+        {
+            "ts"
+        } else {
+            "js"
+        },
+    )
+}
+
 /// # Errors
 /// Reports home, directory or path validation failures.
 pub fn find_workflows(cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {

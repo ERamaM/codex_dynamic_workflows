@@ -335,6 +335,7 @@ pub(crate) async fn execute(
         .set_memory_limit(input.limits.script_memory.min(64 * 1024 * 1024))
         .await;
     let clock = Arc::new(Mutex::new(ScriptClock::default()));
+    input.script.meta.validate_args(&input.args)?;
     let errors = Arc::new(AtomicUsize::new(0));
     let fatal = Arc::new(Mutex::new(None::<String>));
     let fault = fatal.clone();
@@ -358,48 +359,42 @@ pub(crate) async fn execute(
     let context = AsyncContext::full(&runtime)
         .await
         .map_err(|error| error.to_string())?;
-    let result = metered(&clock, context.async_with(async |ctx| {
-        let convert = |error| CaughtError::from_error(&ctx, error).to_string();
-        let globals = ctx.globals();
-        let scopes = Arc::new(crate::race::RaceScopes::default());
-        bind_race(&ctx, &scopes).map_err(convert)?;
-        bind_repo(&ctx, host.clone(), errors.clone(), fatal.clone()).map_err(convert)?;
-        bind_agent(&ctx, host.clone(), input.script.meta.sandbox, scopes, errors.clone(), fatal.clone())
+    let result = metered(
+        &clock,
+        context.async_with(async |ctx| {
+            let convert = |error| CaughtError::from_error(&ctx, error).to_string();
+            let globals = ctx.globals();
+            let scopes = Arc::new(crate::race::RaceScopes::default());
+            bind_race(&ctx, &scopes).map_err(convert)?;
+            bind_repo(&ctx, host.clone(), errors.clone(), fatal.clone()).map_err(convert)?;
+            bind_agent(
+                &ctx,
+                host.clone(),
+                input.script.meta.sandbox,
+                scopes,
+                errors.clone(),
+                fatal.clone(),
+            )
             .map_err(convert)?;
-        let child_host=host.clone();
-        let child_input=input.clone();
-        let child_clock=clock.clone();
-        let child_errors=errors.clone();
-        let child_runtime=children.clone();
-        let child=Function::new(ctx.clone(),Async(move |reference:String,args:String| {
-            let host=child_host.clone();let input=child_input.clone();let children=child_runtime.clone();
-            let clock=child_clock.clone();let errors=child_errors.clone();
-            async move { host_call(&errors, async move {
-                let reference=crate::children::reference(serde_json::from_str(&reference).map_err(|e|host_error(e.to_string()))?).map_err(host_error)?;
-                let args=serde_json::from_str(&args).map_err(|e|host_error(e.to_string()))?;
-                // A child has a watchdog for its own VM. Charge the parent only for its own work.
-                metered(&clock, crate::children::run(reference,args,input,host,depth,children), false).await.map(|value|(value,true)).map_err(host_error)
-            }).await }
-        })).map_err(convert)?;
-        globals.set("__wfChild",child).map_err(convert)?;
-        let spent_host = host.clone();
-        globals.set("__wfSpent", Function::new(ctx.clone(), move || spent_host.spent()).map_err(convert)?).map_err(convert)?;
-        let phase_host = host.clone();
-        let phase_runtime = children.clone();
-        globals.set("__wfPhase", Function::new(ctx.clone(), move |title: String| phase_runtime.message(phase_host.as_ref(), || phase_host.phase(&truncate(title, 256)))).map_err(convert)?).map_err(convert)?;
-        let limit_host=host.clone();
-        let limit_runtime = children.clone();
-        globals.set("__wfLimit",Function::new(ctx.clone(),move|message:String|limit_runtime.message(limit_host.as_ref(), || limit_host.limit(&message))).map_err(convert)?).map_err(convert)?;
-        globals.set("__wfLog", Function::new(ctx.clone(), move |message: String| children.message(host.as_ref(), || host.log(&truncate(message, 8192)))).map_err(convert)?).map_err(convert)?;
-        globals.set("__wfArgs", input.args.to_string()).map_err(convert)?;
-        globals.set("__wfMaxItems", input.limits.max_items.min(4096)).map_err(convert)?;
-        globals.set("__wfMaxConcurrent", input.limits.max_concurrent).map_err(convert)?;
-        globals.set("__wfBudget", serde_json::to_string(&input.budget_total).map_err(|error| error.to_string())?).map_err(convert)?;
-        let source = format!("(async function(){{\n'use strict';\n{}\nreturn __wfEncode(await (async function(){{\n{}\n}})());\n}})()", include_str!("prelude.js"), input.script.body);
-        let promise: Promise = ctx.eval(source).map_err(convert)?;
-        let result: String = promise.into_future().await.map_err(convert)?;
-        serde_json::from_str(&result).map_err(|error| format!("workflow result is not JSON: {error}"))
-    }), true).await;
+            bind_child(
+                &ctx,
+                host.clone(),
+                input.clone(),
+                depth,
+                children.clone(),
+                clock.clone(),
+                errors.clone(),
+            )
+            .map_err(convert)?;
+            bind_activity(&ctx, host.clone(), children).map_err(convert)?;
+            bind_input(&globals, &input).map_err(convert)?;
+            let result = eval_script(&ctx, &input.script).await?;
+            serde_json::from_str(&result)
+                .map_err(|error| format!("workflow result is not JSON: {error}"))
+        }),
+        true,
+    )
+    .await;
     if let Some(error) = fatal
         .lock()
         .map_err(|_| "workflow failure lock poisoned")?
@@ -414,6 +409,110 @@ pub(crate) async fn execute(
         return Err("script interrupted by the stall watchdog".into());
     }
     result
+}
+
+fn bind_input(globals: &rquickjs::Object<'_>, input: &RunInput) -> rquickjs::Result<()> {
+    globals.set("__wfArgs", input.args.to_string())?;
+    globals.set("__wfMaxItems", input.limits.max_items.min(4096))?;
+    globals.set("__wfMaxConcurrent", input.limits.max_concurrent)?;
+    globals.set(
+        "__wfBudget",
+        serde_json::to_string(&input.budget_total)
+            .map_err(|error| host_error(error.to_string()))?,
+    )
+}
+
+fn bind_child(
+    ctx: &rquickjs::Ctx<'_>,
+    host: Arc<dyn EngineHost>,
+    input: RunInput,
+    depth: usize,
+    children: Arc<crate::children::ChildRuntime>,
+    clock: Arc<Mutex<ScriptClock>>,
+    errors: Arc<AtomicUsize>,
+) -> rquickjs::Result<()> {
+    let child = Function::new(
+        ctx.clone(),
+        Async(move |reference: String, args: String| {
+            let host = host.clone();
+            let input = input.clone();
+            let children = children.clone();
+            let clock = clock.clone();
+            let errors = errors.clone();
+            async move {
+                host_call(&errors, async move {
+                    let reference =
+                        serde_json::from_str(&reference).map_err(|e| host_error(e.to_string()))?;
+                    let reference = crate::children::reference(reference).map_err(host_error)?;
+                    let args =
+                        serde_json::from_str(&args).map_err(|e| host_error(e.to_string()))?;
+                    // A child has a watchdog for its own VM. Charge the parent only for its own work.
+                    let run = crate::children::run(reference, args, input, host, depth, children);
+                    metered(&clock, run, false)
+                        .await
+                        .map(|value| (value, true))
+                        .map_err(host_error)
+                })
+                .await
+            }
+        }),
+    )?;
+    ctx.globals().set("__wfChild", child)
+}
+
+fn bind_activity(
+    ctx: &rquickjs::Ctx<'_>,
+    host: Arc<dyn EngineHost>,
+    children: Arc<crate::children::ChildRuntime>,
+) -> rquickjs::Result<()> {
+    let globals = ctx.globals();
+    let spent_host = host.clone();
+    globals.set(
+        "__wfSpent",
+        Function::new(ctx.clone(), move || spent_host.spent())?,
+    )?;
+    let phase_host = host.clone();
+    let phase_runtime = children.clone();
+    globals.set(
+        "__wfPhase",
+        Function::new(ctx.clone(), move |title: String| {
+            phase_runtime.message(phase_host.as_ref(), || {
+                phase_host.phase(&truncate(title, 256));
+            });
+        })?,
+    )?;
+    let limit_host = host.clone();
+    let limit_runtime = children.clone();
+    globals.set(
+        "__wfLimit",
+        Function::new(ctx.clone(), move |message: String| {
+            limit_runtime.message(limit_host.as_ref(), || limit_host.limit(&message));
+        })?,
+    )?;
+    globals.set(
+        "__wfLog",
+        Function::new(ctx.clone(), move |message: String| {
+            children.message(host.as_ref(), || host.log(&truncate(message, 8192)));
+        })?,
+    )
+}
+
+async fn eval_script(ctx: &rquickjs::Ctx<'_>, script: &ParsedScript) -> Result<String, String> {
+    const COMPILED: &str = "workflow-compiled.js";
+    let prefix = format!(
+        "(async function(){{\n'use strict';\n{}\nreturn __wfEncode(await (async function(){{\n",
+        include_str!("prelude.js")
+    );
+    let lines = u32::try_from(prefix.lines().count()).map_err(|e| e.to_string())?;
+    let source = format!("{prefix}{}\n}})());\n}})()", script.body);
+    let convert = |error| {
+        let message = CaughtError::from_error(ctx, error).to_string();
+        script.map_error(&message, lines, &format!("{COMPILED}:"))
+    };
+    let mut options = rquickjs::context::EvalOptions::default();
+    options.filename = Some(COMPILED.into());
+    let promise: Promise = ctx.eval_with_options(source, options).map_err(convert)?;
+    promise.into_future().await.map_err(convert)
 }
 
 fn bind_race(

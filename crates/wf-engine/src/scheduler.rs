@@ -118,68 +118,6 @@ impl fmt::Debug for Scheduler {
     }
 }
 
-#[derive(Debug)]
-struct NoExternalSchemas;
-
-fn validate_local_references(schema: &Value) -> Result<(), String> {
-    let mut pending = vec![schema];
-    while let Some(value) = pending.pop() {
-        match value {
-            Value::Object(object) => {
-                for (key, value) in object {
-                    if matches!(key.as_str(), "$ref" | "$dynamicRef" | "$recursiveRef")
-                        && let Some(reference) = value.as_str()
-                        && !reference.starts_with('#')
-                    {
-                        return Err("external schema retrieval is unavailable; use local fragment references".into());
-                    }
-                    match key.as_str() {
-                        "properties" | "patternProperties" | "definitions" | "$defs"
-                        | "dependentSchemas" | "dependencies" => {
-                            if let Value::Object(schemas) = value {
-                                pending.extend(schemas.values());
-                            }
-                        }
-                        "allOf" | "anyOf" | "oneOf" | "prefixItems" => {
-                            if let Value::Array(schemas) = value {
-                                pending.extend(schemas);
-                            }
-                        }
-                        "items"
-                        | "additionalItems"
-                        | "additionalProperties"
-                        | "unevaluatedProperties"
-                        | "unevaluatedItems"
-                        | "contains"
-                        | "propertyNames"
-                        | "not"
-                        | "if"
-                        | "then"
-                        | "else"
-                        | "contentSchema" => pending.push(value),
-                        _ => {}
-                    }
-                }
-            }
-            Value::Array(array) => pending.extend(array),
-            _ => {}
-        }
-    }
-    Ok(())
-}
-impl jsonschema::SchemaResolver for NoExternalSchemas {
-    fn resolve(
-        &self,
-        _root: &Value,
-        uri: &url::Url,
-        _reference: &str,
-    ) -> Result<Arc<Value>, jsonschema::SchemaResolverError> {
-        Err(jsonschema::SchemaResolverError::msg(format!(
-            "external schema retrieval is unavailable: {uri}"
-        )))
-    }
-}
-
 fn validate_output(
     validator: &jsonschema::JSONSchema,
     text: &str,
@@ -781,13 +719,7 @@ impl Scheduler {
         let validator = spec
             .schema
             .as_ref()
-            .map(|schema| {
-                validate_local_references(schema)?;
-                jsonschema::JSONSchema::options()
-                    .with_resolver(NoExternalSchemas)
-                    .compile(schema)
-                    .map_err(|error| format!("invalid schema: {error}"))
-            })
+            .map(crate::schema::compile)
             .transpose()?;
         if spec.phase.is_none() {
             spec.phase.clone_from(

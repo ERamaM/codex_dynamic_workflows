@@ -229,3 +229,24 @@ fn event_replay_waits_for_an_in_progress_append() {
     );
     thread.join().unwrap();
 }
+
+#[test]
+fn workflows_find_supports_ts_and_js_and_flags_same_name_collision() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = root.path().join("workflows");
+    std::fs::create_dir(&dir).unwrap();
+    std::fs::write(dir.join("typed.ts"), "type T = number;").unwrap();
+    std::fs::write(dir.join("plain.js"), "return 42;").unwrap();
+    let workflows = wf_store::Workflows::new(root.path().into());
+    let available = workflows.find(root.path()).unwrap();
+    assert!(available.iter().any(|workflow| workflow.name == "typed"));
+    assert!(available.iter().any(|workflow| workflow.name == "plain"));
+    std::fs::write(dir.join("typed.js"), "return 42;").unwrap();
+    assert!(
+        workflows
+            .find(root.path())
+            .unwrap_err()
+            .to_string()
+            .contains("ambiguous workflow typed")
+    );
+}

@@ -21,6 +21,8 @@ pub use refs::{ScriptRefs, scan_refs};
 pub use runtime::{AgentRequest, EngineHost, HostReadFuture, RunInput, RunOutput, run_workflow};
 pub use wf_core::RunStatus;
 mod scheduler;
+mod schema;
+mod typescript;
 pub use scheduler::{EventSink, Scheduler};
 mod reuse;
 pub use reuse::{ReuseDecision, ReusePolicy, WorktreeVerifier};

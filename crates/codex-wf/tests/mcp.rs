@@ -259,3 +259,45 @@ fn result_envelope_includes_limits_failures_and_worktrees_and_large_result_path(
     let _lease = wf_store::RunLock::acquire(&dir).unwrap();
     assert!(codex_wf::mcp::result_envelope(&dir).unwrap()["resultPath"].is_null());
 }
+
+#[test]
+fn typescript_args_schema_is_enforced_and_included_in_dry_run() {
+    let root = tempfile::tempdir().unwrap();
+    let state = root.path().join("state");
+    let source = "export const meta={name:'typed',description:'fixture',argsSchema:{type:'object',required:['count'],properties:{count:{type:'integer'}}}} as const; const count: number = args.count; return count;";
+    let request = |count: serde_json::Value| codex_wf::mcp::RunWorkflowRequest {
+        script: Some(source.into()),
+        cwd: Some(root.path().into()),
+        args: Some(serde_json::json!({ "count": count })),
+        dry_run: true,
+        ..Default::default()
+    };
+    let error = inspect_workflow(&state, request("bad".into())).unwrap_err();
+    assert!(error.contains("/count"), "{error}");
+    let preview = inspect_workflow(&state, request(4.into()))
+        .unwrap()
+        .dry_run();
+    assert_eq!(
+        preview["meta"]["argsSchema"]["properties"]["count"]["type"],
+        "integer"
+    );
+    assert!(preview["preview"].as_str().unwrap().contains("Args schema"));
+    assert!(!state.exists());
+}
+
+#[test]
+fn saved_typescript_workflow_keeps_its_extension() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'typed',description:'fixture'}; const value: number = 42; return value;";
+    let run = codex_wf::commands::prepare_run(
+        root.path(),
+        source,
+        &codex_wf::runner::RunConfig::new(root.path().into(), serde_json::Value::Null, None),
+    )
+    .unwrap();
+    let dest = wf_store::Workflows::new(root.path().into())
+        .save(&run, wf_store::Scope::Personal, root.path())
+        .unwrap();
+    assert_eq!(dest.extension().unwrap(), "ts");
+    assert_eq!(std::fs::read_to_string(dest).unwrap(), source);
+}

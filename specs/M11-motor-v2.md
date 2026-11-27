@@ -139,6 +139,8 @@ const log    = await repo.gitLog({ limit?: 20, range?: string });
 - `child_workflow_validates_args_against_its_args_schema`.
 - `workflows_find_supports_ts_and_js_and_flags_same_name_collision`.
 
+**Progreso:** implementada. OXC detecta la sintaxis TypeScript, elimina los tipos y conserva un mapa de posiciones para los errores de QuickJS. La vista previa valida los argumentos antes de crear el run y el motor repite esa validación para ejecuciones directas e hijas. Los scripts guardados mantienen `.ts` y los nombres quedan reservados para ambas extensiones dentro del mismo directorio.
+
 **Commit:** `feat(engine): support TypeScript type-stripping and meta.argsSchema validation`
 
 ---

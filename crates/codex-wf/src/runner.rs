@@ -38,6 +38,8 @@ pub struct RunConfig {
     pub source_origin: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub(crate) invalidate_repo: bool,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub(crate) typescript: bool,
     pub max_concurrent: Option<usize>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub settings: Option<wf_core::config::WorkflowConfig>,
@@ -81,6 +83,7 @@ impl RunConfig {
             source_path: None,
             source_origin: None,
             invalidate_repo: false,
+            typescript: false,
             max_concurrent: None,
             settings: None,
             notification_session: None,
