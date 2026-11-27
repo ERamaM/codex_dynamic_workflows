@@ -2,11 +2,12 @@
 use clap::Parser;
 use codex_wf::{
     cli::Cli,
-    mcp::{PrepareRequest, WorkflowService},
+    mcp::{RunWorkflowRequest, inspect_workflow},
 };
-fn prepare(root: &std::path::Path, cwd: &std::path::Path) -> codex_wf::mcp::PreparedWorkflow {
-    WorkflowService::new(root.into())
-        .prepare(PrepareRequest {
+fn prepare(root: &std::path::Path, cwd: &std::path::Path) -> codex_wf::mcp::ValidatedWorkflow {
+    inspect_workflow(
+        root,
+        RunWorkflowRequest {
             script: None,
             script_path: None,
             name: Some("code-review".into()),
@@ -14,9 +15,10 @@ fn prepare(root: &std::path::Path, cwd: &std::path::Path) -> codex_wf::mcp::Prep
             cwd: Some(cwd.into()),
             budget: None,
             resume_from: None,
-            force: false,
-        })
-        .unwrap()
+            ..RunWorkflowRequest::default()
+        },
+    )
+    .unwrap()
 }
 #[test]
 fn run_requires_script_or_name() {
@@ -36,20 +38,19 @@ fn new_cli_and_mcp_runs_have_no_token_budget_by_default() {
         codex_wf::cli::Command::Run { budget: None, .. }
     ));
     let temp = tempfile::tempdir().unwrap();
-    let request: PrepareRequest = serde_json::from_value(serde_json::json!({
+    let request: RunWorkflowRequest = serde_json::from_value(serde_json::json!({
         "name":"code-review", "cwd":temp.path(), "args":{"level":"high"}
     }))
     .unwrap();
-    let prepared = WorkflowService::new(temp.path().join("state"))
-        .prepare(request)
-        .unwrap();
-    let dir =
-        codex_wf::commands::select_run(&temp.path().join("state"), Some(&prepared.run_id)).unwrap();
+    let root = temp.path().join("state");
+    let prepared = inspect_workflow(&root, request).unwrap();
+    assert!(prepared.preview.contains("Budget (tokens): unlimited"));
+    let id = prepared.launch(|_| Ok(42)).unwrap();
+    let dir = codex_wf::commands::select_run(&root, Some(&id)).unwrap();
     assert_eq!(
         codex_wf::runner::RunConfig::load(&dir).unwrap().budget,
         None
     );
-    assert!(prepared.preview.contains("Budget (tokens): unlimited"));
 }
 #[test]
 fn project_code_review_overrides_builtin_and_preview_shows_origin() {
@@ -86,7 +87,8 @@ fn legacy_builtin_metadata_does_not_warn_about_an_override() {
     let cwd = temp.path().join("repo");
     std::fs::create_dir(&cwd).unwrap();
     let prepared = prepare(&root, &cwd);
-    let dir = codex_wf::commands::select_run(&root, Some(&prepared.run_id)).unwrap();
+    let id = prepared.launch(|_| Ok(42)).unwrap();
+    let dir = codex_wf::commands::select_run(&root, Some(&id)).unwrap();
     let mut config = codex_wf::runner::RunConfig::load(&dir).unwrap();
     // Existing runs keep their original serialized origin, even after UI translation.
     config.source_origin = Some("incluido".into());

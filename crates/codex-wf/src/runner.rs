@@ -40,6 +40,10 @@ pub(crate) enum WorkflowOwner {
         connection: String,
         thread: Option<String>,
     },
+    DirectThread {
+        codex_home: PathBuf,
+        thread_id: String,
+    },
 }
 
 #[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]

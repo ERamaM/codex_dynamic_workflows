@@ -84,15 +84,48 @@ fn preview_inner(
 ) -> Result<(String, PreparedReferences), String> {
     let meta: wf_engine::WorkflowMeta = crate::runner::read_json(&dir.path().join("meta.json"))?;
     let cfg = RunConfig::load(dir)?;
+    let root = dir
+        .path()
+        .parent()
+        .and_then(Path::parent)
+        .ok_or("state root missing")?;
+    let source = fs::read_to_string(dir.script_path()).map_err(|error| error.to_string())?;
+    let (mut text, identities) = preview_data(root, &meta, &cfg, &source, original)?;
+    if resume {
+        let entries = wf_store::read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
+        let policy = wf_engine::ReusePolicy::from_journal_and_events(
+            &entries,
+            &wf_store::read_events(dir).map_err(|e| e.to_string())?,
+        )?;
+        writeln!(
+            text,
+            "Resume {}: at most {} cached agents",
+            run_id(dir)?,
+            policy.cached_count()
+        )
+        .map_err(|e| e.to_string())?;
+        if let Some(warning) = super::resume_warning(dir)? {
+            writeln!(text, "WARNING: {warning}").map_err(|e| e.to_string())?;
+        }
+    }
+    Ok((text, identities))
+}
+pub(crate) fn preview_data(
+    root: &Path,
+    meta: &wf_engine::WorkflowMeta,
+    cfg: &RunConfig,
+    source: &str,
+    original: Option<&RunDir>,
+) -> Result<(String, PreparedReferences), String> {
     let mut text = format!(
         "{}\n{}\nSandbox ceiling: {:?}\nScript: {}\nWorking directory: {}\nBudget (tokens): {}\nPhases: {}\n",
         meta.name,
         meta.description,
         meta.sandbox,
-        cfg.source_path
-            .as_ref()
-            .unwrap_or(&dir.script_path())
-            .display(),
+        cfg.source_path.as_ref().map_or_else(
+            || "(inline script)".into(),
+            |path| path.display().to_string()
+        ),
         cfg.cwd.display(),
         cfg.budget
             .map_or_else(|| "unlimited".into(), |v| v.to_string()),
@@ -122,27 +155,10 @@ fn preview_inner(
         )
         .map_err(|e| e.to_string())?;
     }
-    let (references, identities) = reference_preview(dir, &cfg, original)?;
+    let (references, identities) = reference_preview(root, source, cfg, original)?;
     text.push_str(&references);
     if cfg.budget.is_some() {
         text.push_str("Budget stops new agents at known token usage; active agents may overshoot. Missing usage prevents exact enforcement.\n");
-    }
-    if resume {
-        let entries = wf_store::read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
-        let policy = wf_engine::ReusePolicy::from_journal_and_events(
-            &entries,
-            &wf_store::read_events(dir).map_err(|e| e.to_string())?,
-        )?;
-        writeln!(
-            text,
-            "Resume {}: at most {} cached agents",
-            run_id(dir)?,
-            policy.cached_count()
-        )
-        .map_err(|e| e.to_string())?;
-        if let Some(warning) = super::resume_warning(dir)? {
-            writeln!(text, "WARNING: {warning}").map_err(|e| e.to_string())?;
-        }
     }
     Ok((text, identities))
 }
@@ -151,18 +167,13 @@ fn is_builtin_origin(origin: &str) -> bool {
     origin == "builtin" || origin == "incluido"
 }
 fn reference_preview(
-    dir: &RunDir,
+    root: &Path,
+    source: &str,
     cfg: &RunConfig,
     original: Option<&RunDir>,
 ) -> Result<(String, PreparedReferences), String> {
     use wf_core::AgentTypeRegistry;
-    let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
-    let refs = wf_engine::scan_refs(&source);
-    let root = dir
-        .path()
-        .parent()
-        .and_then(Path::parent)
-        .ok_or("state root missing")?;
+    let refs = wf_engine::scan_refs(source);
     let mut registry =
         wf_store::AgentTypes::new(root.into(), cfg.cwd.clone(), crate::embedded::AGENT_TYPES);
     let mut text = String::new();

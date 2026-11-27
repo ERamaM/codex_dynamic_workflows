@@ -1,7 +1,7 @@
 #![allow(clippy::unwrap_used)] // Controlled scripts, fake plans and test assertions only.
 use codex_wf::{
     commands,
-    mcp::{PrepareRequest, WorkflowService, result_envelope},
+    mcp::{RunWorkflowRequest, inspect_workflow, result_envelope},
     runner,
 };
 use serde_json::{Value, json};
@@ -32,12 +32,11 @@ fn plan(known: bool) -> FakePlan {
 #[tokio::test]
 async fn budget_reaches_script() {
     let root = tempfile::tempdir().unwrap();
-    let request: PrepareRequest = serde_json::from_value(json!({"script":"export const meta={name:'budget',description:'budget path'}; return [budget.total,budget.remaining(),args.x];","cwd":root.path(),"budget":123,"args":{"x":42}})).unwrap();
-    let prepared = WorkflowService::new(root.path().into())
-        .prepare(request)
-        .unwrap();
+    let request: RunWorkflowRequest = serde_json::from_value(json!({"script":"export const meta={name:'budget',description:'budget path'}; return [budget.total,budget.remaining(),args.x];","cwd":root.path(),"budget":123,"args":{"x":42}})).unwrap();
+    let prepared = inspect_workflow(root.path(), request).unwrap();
     assert!(prepared.preview.contains("Budget (tokens): 123"));
-    let dir = commands::select_run(root.path(), Some(&prepared.run_id)).unwrap();
+    let id = prepared.launch(|_| Ok(42)).unwrap();
+    let dir = commands::select_run(root.path(), Some(&id)).unwrap();
     assert_eq!(runner::RunConfig::load(&dir).unwrap().budget, Some(123));
     let out = runner::execute(dir, Arc::new(FakeBackend::new(vec![])))
         .await

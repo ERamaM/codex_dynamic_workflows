@@ -249,8 +249,7 @@ fn resume_cli(
     _yes: bool,
 ) -> Result<(), String> {
     let dir = commands::select_run(root, run_id)?;
-    let mut service = crate::mcp::WorkflowService::new(root.into());
-    let request = crate::mcp::PrepareRequest {
+    let request = crate::mcp::RunWorkflowRequest {
         script: None,
         script_path: None,
         name: None,
@@ -259,22 +258,18 @@ fn resume_cli(
         budget: None,
         resume_from: Some(commands::run_id(&dir)?),
         force,
+        ..crate::mcp::RunWorkflowRequest::default()
     };
-    let prepared = service.prepare(request)?;
-    launch_prepared_cli(&mut service, &prepared)
+    launch_workflow_cli(root, request)
 }
 
-fn launch_prepared_cli(
-    service: &mut crate::mcp::WorkflowService,
-    prepared: &crate::mcp::PreparedWorkflow,
+fn launch_workflow_cli(
+    root: &std::path::Path,
+    request: crate::mcp::RunWorkflowRequest,
 ) -> Result<(), String> {
+    let prepared = crate::mcp::inspect(root, request, None)?;
     commands::show_preview(&prepared.preview)?;
-    let pending = service.take(
-        &prepared.token,
-        &prepared.preview,
-        std::time::Instant::now(),
-    )?;
-    let id = pending.launch(commands::launch_runner)?;
+    let id = prepared.launch(commands::launch_runner)?;
     println!("{id}");
     Ok(())
 }
@@ -296,7 +291,7 @@ fn run_cli(
         .map(std::path::Path::canonicalize)
         .transpose()
         .map_err(|error| error.to_string())?;
-    let request = crate::mcp::PrepareRequest {
+    let request = crate::mcp::RunWorkflowRequest {
         script: None,
         script_path,
         name: name.map(str::to_owned),
@@ -306,11 +301,9 @@ fn run_cli(
         cwd,
         budget,
         resume_from: None,
-        force: false,
+        ..crate::mcp::RunWorkflowRequest::default()
     };
-    let mut service = crate::mcp::WorkflowService::new(root.into());
-    let prepared = service.prepare(request)?;
-    launch_prepared_cli(&mut service, &prepared)
+    launch_workflow_cli(root, request)
 }
 
 async fn session_cli(

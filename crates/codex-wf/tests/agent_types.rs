@@ -63,21 +63,15 @@ fn mcp_start_rejects_static_reference_changes_after_preview() {
         let path = cwd.join(filename);
         std::fs::create_dir_all(path.parent().unwrap()).unwrap();
         std::fs::write(&path, before).unwrap();
-        let mut service = codex_wf::mcp::WorkflowService::new(temp.path().join("state"));
+        let state = temp.path().join("state");
         let request = serde_json::from_value(serde_json::json!({
             "cwd": cwd,
             "script": format!("export const meta={{name:'parent',description:'Review'}};{reference}"),
         }))
         .unwrap();
-        let prepared = service.prepare(request).unwrap();
+        let prepared = codex_wf::mcp::inspect_workflow(&state, request).unwrap();
         std::fs::write(&path, after).unwrap();
-        let result = service
-            .take(
-                &prepared.token,
-                &prepared.preview,
-                std::time::Instant::now(),
-            )
-            .and_then(|pending| pending.launch(|_| panic!("changed reference reached launch")));
+        let result = prepared.launch(|_| panic!("changed reference reached launch"));
         assert!(result.unwrap_err().contains("reference"), "{filename}");
     }
 }
@@ -95,22 +89,13 @@ async fn runner_checks_static_references_again_after_start() {
         "export const meta={name:'child',description:'Review'};return 1;",
     )
     .unwrap();
-    let mut service = codex_wf::mcp::WorkflowService::new(state.clone());
     let request = serde_json::from_value(serde_json::json!({
         "cwd": temp.path(),
         "script": "export const meta={name:'parent',description:'Review'};return await parallel([()=>agent('review',{agentType:'check'}),()=>workflow({scriptPath:'child.js'})]);",
     }))
     .unwrap();
-    let prepared = service.prepare(request).unwrap();
-    let run_id = service
-        .take(
-            &prepared.token,
-            &prepared.preview,
-            std::time::Instant::now(),
-        )
-        .unwrap()
-        .launch(|_| Ok(42))
-        .unwrap();
+    let prepared = codex_wf::mcp::inspect_workflow(&state, request).unwrap();
+    let run_id = prepared.launch(|_| Ok(42)).unwrap();
     std::fs::write(&role, "description='Review'\ninstructions='Updated'\n").unwrap();
     std::fs::write(
         &child,

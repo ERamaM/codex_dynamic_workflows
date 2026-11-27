@@ -71,6 +71,13 @@ auto_clean_days = 30        # opcional; null desactiva limpieza sugerida/automá
 
 ## Tarea 2: Herramienta unificada `workflow_run` y propiedad estable
 
+**Progreso:** implementado y verificado con MCP en memoria y con el runner nativo sin agentes. Las dos
+pruebas de arranque dieron RED por herramienta inexistente; en GREEN, un único mensaje devolvió el
+ID y el resultado cuando se pidió espera. Se eliminaron los tokens de workflow. Una reanudación
+revalida la huella del original y restaura los archivos al fallar el arranque. En modo directo,
+el dueño por hilo se conserva entre reconexiones; las ejecuciones sin hilo siguen ligadas a la conexión.
+
+
 **Archivos:** modifica `crates/codex-wf/src/mcp/{mod.rs,tools.rs,preview.rs,tokens.rs,caller.rs}`, `crates/codex-wf/src/runner.rs`, `crates/codex-wf/src/main.rs`.
 
 **Produce:**

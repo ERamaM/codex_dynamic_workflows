@@ -24,7 +24,7 @@ async fn read(reader: &mut (impl tokio::io::AsyncBufRead + Unpin)) -> Value {
 #[tokio::test]
 async fn direct_mcp_threads_cannot_read_or_list_each_others_runs() {
     let root = tempfile::tempdir().unwrap();
-    let server = codex_wf::mcp::McpServer::new(root.path().into());
+    let server = codex_wf::mcp::McpServer::with_launcher(root.path().into(), |_| Ok(42));
     let (server_io, client_io) = tokio::io::duplex(128 * 1024);
     let task = tokio::spawn(async move {
         server
@@ -44,7 +44,7 @@ async fn direct_mcp_threads_cannot_read_or_list_each_others_runs() {
         json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
     )
     .await;
-    write(&mut writer,json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"threadId":"owner"},"name":"workflow_prepare","arguments":{"script":"export const meta={name:'private',description:'test'};return 1;","cwd":root.path()}}})).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"_meta":{"threadId":"owner"},"name":"workflow_run","arguments":{"script":"export const meta={name:'private',description:'test'};return 1;","cwd":root.path()}}})).await;
     let prepared = read(&mut reader).await;
     let run_id = prepared["result"]["structuredContent"]["runId"]
         .as_str()
@@ -67,9 +67,9 @@ async fn direct_mcp_threads_cannot_read_or_list_each_others_runs() {
 }
 
 #[tokio::test]
-async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() {
+async fn protocol_lists_schema_and_only_creates_a_run_when_requested() {
     let root = tempfile::tempdir().unwrap();
-    let server = codex_wf::mcp::McpServer::new(root.path().into());
+    let server = codex_wf::mcp::McpServer::with_launcher(root.path().into(), |_| Ok(42));
     let (server_io, client_io) = tokio::io::duplex(128 * 1024);
     let task = tokio::spawn(async move {
         server
@@ -102,29 +102,22 @@ async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() 
     )
     .await;
     let tools = read(&mut reader).await;
-    let names: Vec<_> = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .map(|v| v["name"].as_str().unwrap())
-        .collect();
-    assert!(names.contains(&"workflow_start") && names.contains(&"workflow_continue"));
-    assert!(names.contains(&"workflow_wait"));
-    let start = tools["result"]["tools"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|v| v["name"] == "workflow_start")
-        .unwrap();
-    assert!(start["inputSchema"]["properties"]["preview"].is_object());
-    write(&mut writer,json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workflow_prepare","arguments":{"script":"export const meta={name:'protocol',description:'no agents'}; return 1;","cwd":root.path()}}})).await;
-    let prepared = read(&mut reader).await;
-    assert_ne!(prepared["result"]["isError"], true, "{prepared}");
-    let prepared = &prepared["result"]["structuredContent"];
-    write(&mut writer,json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workflow_start","arguments":{"token":prepared["token"],"preview":"modified preview"}}})).await;
-    let refused = read(&mut reader).await;
-    assert_eq!(refused["id"], 4);
-    assert_eq!(refused["result"]["isError"], true);
+    assert_workflow_schema(&tools);
+    write(&mut writer,json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'protocol',description:'no agents'}; return 1;","cwd":root.path(),"dry_run":true}}})).await;
+    let dry_run = read(&mut reader).await;
+    assert_eq!(
+        dry_run["result"]["structuredContent"]["dryRun"], true,
+        "{dry_run}"
+    );
+    assert!(
+        dry_run["result"]["structuredContent"]
+            .get("token")
+            .is_none()
+    );
+    assert!(!root.path().join("runs").exists());
+    write(&mut writer,json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'protocol',description:'no agents'}; return 1;","cwd":root.path()}}})).await;
+    let started = read(&mut reader).await;
+    let prepared = &started["result"]["structuredContent"];
     let dir = codex_wf::commands::select_run(root.path(), prepared["runId"].as_str()).unwrap();
     assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "prepared");
     assert!(!dir.events_path().exists());
@@ -139,7 +132,7 @@ async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() 
     .await
     .unwrap();
     check_saved_workflow(&mut writer, &mut reader, prepared, root.path()).await;
-    write(&mut writer,json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"workflow_prepare","arguments":{"script":"export const meta={name:'continue',description:'live fake'}; return await agent('wait');","cwd":root.path()}}})).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":31,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'continue',description:'live fake'}; return await agent('wait');","cwd":root.path()}}})).await;
     let live_run = read(&mut reader).await;
     let id = live_run["result"]["structuredContent"]["runId"]
         .as_str()
@@ -168,6 +161,24 @@ async fn protocol_lists_schemas_prepares_and_rejects_a_modified_start_preview() 
         .unwrap()
         .unwrap();
 }
+fn assert_workflow_schema(tools: &Value) {
+    let names: Vec<_> = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|v| v["name"].as_str().unwrap())
+        .collect();
+    assert!(names.contains(&"workflow_run") && names.contains(&"workflow_continue"));
+    assert!(names.contains(&"workflow_wait"));
+    let start = tools["result"]["tools"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|v| v["name"] == "workflow_run")
+        .unwrap();
+    assert!(start["inputSchema"]["properties"]["dry_run"].is_object());
+}
+
 async fn check_saved_workflow(
     writer: &mut (impl tokio::io::AsyncWrite + Unpin),
     reader: &mut (impl tokio::io::AsyncBufRead + Unpin),
@@ -180,10 +191,10 @@ async fn check_saved_workflow(
     assert!(root.join("workflows/protocol.js").is_file());
     write(writer,json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"workflow_save","arguments":{"runId":prepared["runId"],"scope":"personal"}}})).await;
     assert_eq!(read(reader).await["result"]["isError"], true);
-    write(writer,json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"workflow_prepare","arguments":{"name":"protocol","cwd":root,"args":{"answer":42}}}})).await;
+    write(writer,json!({"jsonrpc":"2.0","id":12,"method":"tools/call","params":{"name":"workflow_run","arguments":{"name":"protocol","cwd":root,"args":{"answer":42},"dry_run":true}}})).await;
     let response = read(reader).await;
     assert_ne!(response["result"]["isError"], true, "{response}");
-    assert!(response["result"]["structuredContent"]["token"].is_string());
+    assert_eq!(response["result"]["structuredContent"]["dryRun"], true);
 }
 
 async fn check_wait_contract(
@@ -200,4 +211,121 @@ async fn check_wait_contract(
     );
     write(writer,json!({"jsonrpc":"2.0","id":21,"method":"tools/call","params":{"name":"workflow_wait","arguments":{"runId":prepared["runId"],"timeout_seconds":51}}})).await;
     assert_eq!(read(reader).await["result"]["isError"], true);
+}
+
+type TestReader = BufReader<tokio::io::ReadHalf<tokio::io::DuplexStream>>;
+type TestWriter = tokio::io::WriteHalf<tokio::io::DuplexStream>;
+
+async fn connect_test(
+    server: codex_wf::mcp::McpServer,
+) -> (TestReader, TestWriter, tokio::task::JoinHandle<()>) {
+    let (server_io, client_io) = tokio::io::duplex(128 * 1024);
+    let task = tokio::spawn(async move {
+        server
+            .serve(server_io)
+            .await
+            .unwrap()
+            .waiting()
+            .await
+            .unwrap();
+    });
+    let (reader, mut writer) = tokio::io::split(client_io);
+    let mut reader = BufReader::new(reader);
+    write(&mut writer,json!({"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{},"clientInfo":{"name":"test","version":"0"}}})).await;
+    assert!(read(&mut reader).await.get("error").is_none());
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","method":"notifications/initialized"}),
+    )
+    .await;
+    (reader, writer, task)
+}
+
+#[tokio::test]
+async fn direct_owner_with_thread_id_survives_mcp_server_restart() {
+    let root = tempfile::tempdir().unwrap();
+    let server = || codex_wf::mcp::McpServer::with_launcher(root.path().into(), |_| Ok(42));
+    let (mut reader, mut writer, task) = connect_test(server()).await;
+    let request = |thread: Option<&str>| {
+        let mut params = json!({"name":"workflow_run","arguments":{
+            "script":"export const meta={name:'stable',description:'fixture'};return 1;","cwd":root.path()}});
+        if let Some(thread) = thread {
+            params["_meta"] = json!({"threadId":thread});
+        }
+        params
+    };
+    write(&mut writer, json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":request(Some("stable-thread"))})).await;
+    let started = read(&mut reader).await;
+    let id = started["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":request(None)}),
+    )
+    .await;
+    let temporary = read(&mut reader).await["result"]["structuredContent"]["runId"]
+        .as_str()
+        .unwrap()
+        .to_owned();
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
+
+    let (mut reader, mut writer, task) = connect_test(server()).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"workflow_status","_meta":{"threadId":"stable-thread"},"arguments":{"runId":id}}})).await;
+    assert_eq!(
+        read(&mut reader).await["result"]["structuredContent"]["status"],
+        "prepared"
+    );
+    write(&mut writer,json!({"jsonrpc":"2.0","id":6,"method":"tools/call","params":{"name":"workflow_status","arguments":{"runId":temporary}}})).await;
+    assert_eq!(read(&mut reader).await["result"]["isError"], true);
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
+}
+
+#[tokio::test]
+async fn concurrent_mcp_calls_do_not_stall_on_git_or_disk_io() {
+    let root = tempfile::tempdir().unwrap();
+    let server = codex_wf::mcp::McpServer::with_launcher(root.path().into(), |run| {
+        let until = std::time::Instant::now() + std::time::Duration::from_secs(4);
+        let release = run.path().join("release");
+        std::fs::write(run.path().join("launching"), []).map_err(|e| e.to_string())?;
+        while !release.is_file() {
+            if std::time::Instant::now() >= until {
+                return Err("test launch gate timed out".into());
+            }
+            std::thread::sleep(std::time::Duration::from_millis(5));
+        }
+        Ok(42)
+    });
+    let (mut reader, mut writer, task) = connect_test(server).await;
+    write(&mut writer,json!({"jsonrpc":"2.0","id":10,"method":"tools/call","params":{"name":"workflow_run","arguments":{"script":"export const meta={name:'concurrency',description:'fixture'};return 1;","cwd":root.path()}}})).await;
+    let dir = tokio::time::timeout(std::time::Duration::from_secs(3), async {
+        loop {
+            if let Some(dir) = codex_wf::commands::list_runs(root.path())
+                .unwrap()
+                .into_iter()
+                .find(|dir| dir.path().join("launching").is_file())
+            {
+                break dir;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+        }
+    })
+    .await
+    .unwrap();
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","id":11,"method":"tools/call","params":{"name":"workflow_list"}}),
+    )
+    .await;
+    assert_eq!(read(&mut reader).await["id"], 11);
+    std::fs::write(dir.path().join("release"), []).unwrap();
+    assert_eq!(read(&mut reader).await["id"], 10);
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
 }

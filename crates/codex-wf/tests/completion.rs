@@ -145,8 +145,7 @@ async fn wait_returns_failed_and_interrupted_states_without_claiming_success() {
 #[test]
 fn direct_prepare_announces_the_required_return_path() {
     let root = tempfile::tempdir().unwrap();
-    let mut service = codex_wf::mcp::WorkflowService::new(root.path().into());
-    let prepared = service.prepare(serde_json::from_value(json!({"cwd":root.path(),"script":"export const meta={name:'direct',description:'no push'};return 4;"})).unwrap()).unwrap();
+    let prepared = codex_wf::mcp::inspect_workflow(root.path(), serde_json::from_value(json!({"cwd":root.path(),"script":"export const meta={name:'direct',description:'no push'};return 4;"})).unwrap()).unwrap();
     assert!(prepared.preview.contains("workflow_wait"));
     assert!(prepared.preview.contains("no automatic"));
     assert!(

@@ -1,12 +1,12 @@
 mod caller;
+mod commit;
 mod completion;
 mod preview;
 mod result;
-mod tokens;
 mod tools;
 pub mod watch;
 pub use completion::wait_for_result;
-pub use preview::{PrepareRequest, PreparedWorkflow};
+pub(crate) use preview::inspect;
+pub use preview::{RunWorkflowRequest, ValidatedWorkflow, inspect_workflow};
 pub use result::result_envelope;
-pub use tokens::{PendingStart, WorkflowService};
 pub use tools::{McpServer, serve};

@@ -1,21 +1,15 @@
-use super::tokens::StagedRun;
-use super::{PendingStart, WorkflowService};
 use crate::{
     commands,
     runner::{RunConfig, WorkflowOwner},
 };
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
 use serde_json::Value;
-use std::{
-    fmt::Write as _,
-    path::PathBuf,
-    time::{Duration, Instant},
-};
+use std::{fmt::Write as _, path::Path, path::PathBuf};
 
-#[derive(Debug, Clone, Deserialize, JsonSchema)]
+#[derive(Debug, Default, Clone, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct PrepareRequest {
+pub struct RunWorkflowRequest {
     pub script: Option<String>,
     pub script_path: Option<PathBuf>,
     pub name: Option<String>,
@@ -27,6 +21,12 @@ pub struct PrepareRequest {
     pub resume_from: Option<String>,
     #[serde(default)]
     pub force: bool,
+    pub max_concurrent: Option<usize>,
+    #[serde(default)]
+    pub dry_run: bool,
+    #[serde(default)]
+    #[schemars(range(min = 0, max = 50))]
+    pub wait_seconds: u64,
 }
 fn json_args_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
     // An unconstrained `true` schema gives native clients no argument type to
@@ -37,140 +37,162 @@ fn json_args_schema(_: &mut schemars::SchemaGenerator) -> schemars::Schema {
         "description":"Actual JSON arguments, not encoded JSON text. Preserve arrays and objects as JSON values."
     })
 }
-#[derive(Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct PreparedWorkflow {
-    pub token: String,
-    pub run_id: String,
+#[derive(Debug)]
+pub struct ValidatedWorkflow {
+    root: PathBuf,
+    resume_fingerprint: Option<String>,
+    pub(super) source: String,
+    pub(super) config: RunConfig,
+    pub(super) resume: Option<wf_store::RunDir>,
     pub preview: String,
-    pub expires_in_seconds: u64,
+    pub(super) meta: wf_engine::WorkflowMeta,
 }
-impl WorkflowService {
-    /// Validate without evaluating the workflow or launching processes.
-    /// # Errors
-    /// Reports invalid source, ambiguous selection, paths, resume state or pending limit.
-    pub fn prepare(&mut self, request: PrepareRequest) -> Result<PreparedWorkflow, String> {
-        self.prepare_in_session(request, None)
-    }
-    /// # Errors
-    /// As prepare, additionally binding completion delivery and approval to the caller.
-    pub fn prepare_in_session(
-        &mut self,
-        request: PrepareRequest,
-        session: Option<wf_watch::SessionRef>,
-    ) -> Result<PreparedWorkflow, String> {
-        self.prepare_owned(request, session.map(WorkflowOwner::Hosted))
-    }
 
-    pub(super) fn prepare_owned(
-        &mut self,
-        mut request: PrepareRequest,
-        owner: Option<WorkflowOwner>,
-    ) -> Result<PreparedWorkflow, String> {
-        let now = Instant::now();
-        self.tokens
-            .retain(|_, p| now.saturating_duration_since(p.issued_at()) < Duration::from_mins(15));
-        if self.tokens.len() >= 256 {
-            return Err("too many pending starts (256); finish or wait for expiration".into());
-        }
-        let resume = resolve_resume(&self.root, &request, owner.as_ref())?;
-        let previous = resume.as_ref().map(RunConfig::load).transpose()?;
-        let selectors = usize::from(request.script.is_some())
-            + usize::from(request.script_path.is_some())
-            + usize::from(request.name.is_some());
-        if selectors > 1 || (selectors == 0 && resume.is_none()) {
-            return Err(
-                "provide exactly one of script, script_path or name (or resume_from)".into(),
-            );
-        }
-        let cwd = request
-            .cwd
-            .take()
-            .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
-            .map_or_else(std::env::current_dir, Ok)
-            .map_err(|e| e.to_string())?
-            .canonicalize()
-            .map_err(|e| e.to_string())?;
-        let SelectedSource {
-            source,
-            source_path,
-            origin,
-        } = select_source(
-            &mut request,
-            &self.root,
-            &cwd,
-            resume.as_ref(),
-            previous.as_ref(),
-            selectors,
-        )?;
-        // Parsing precedes state creation, including sandbox ceiling validation.
-        wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
-        let mut config = RunConfig::new(
-            cwd,
-            request
-                .args
-                .or_else(|| previous.as_ref().map(|c| c.args.clone()))
-                .unwrap_or(Value::Null),
-            request
-                .budget
-                .or_else(|| previous.as_ref().and_then(|c| c.budget)),
-        );
-        config.settings = previous.as_ref().and_then(|config| config.settings.clone());
-        config.max_concurrent = previous.as_ref().and_then(|config| config.max_concurrent);
-        config.source_path = source_path.or_else(|| {
+/// Inspect a locally requested workflow without writing files or running its script.
+/// # Errors
+/// Reports invalid source, arguments, references, settings and resume state.
+pub fn inspect_workflow(
+    root: &Path,
+    request: RunWorkflowRequest,
+) -> Result<ValidatedWorkflow, String> {
+    inspect(root, request, None)
+}
+pub(crate) fn inspect(
+    root: &Path,
+    mut request: RunWorkflowRequest,
+    owner: Option<WorkflowOwner>,
+) -> Result<ValidatedWorkflow, String> {
+    let resume = resolve_resume(root, &request, owner.as_ref())?;
+    let resume_fingerprint = resume
+        .as_ref()
+        .map(|dir| {
+            let fingerprint = super::commit::resume_fingerprint(dir)?;
+            commands::validate_resume(dir, request.force)?;
+            Ok::<_, String>(fingerprint)
+        })
+        .transpose()?;
+    let previous = resume.as_ref().map(RunConfig::load).transpose()?;
+    let selectors = usize::from(request.script.is_some())
+        + usize::from(request.script_path.is_some())
+        + usize::from(request.name.is_some());
+    if selectors > 1 || (selectors == 0 && resume.is_none()) {
+        return Err("provide exactly one of script, script_path or name (or resume_from)".into());
+    }
+    let cwd = request
+        .cwd
+        .take()
+        .or_else(|| previous.as_ref().map(|c| c.cwd.clone()))
+        .map_or_else(std::env::current_dir, Ok)
+        .map_err(|e| e.to_string())?
+        .canonicalize()
+        .map_err(|e| e.to_string())?;
+    let SelectedSource {
+        source,
+        source_path,
+        origin,
+    } = select_source(
+        &mut request,
+        root,
+        &cwd,
+        resume.as_ref(),
+        previous.as_ref(),
+        selectors,
+    )?;
+    // Parsing precedes state creation, including sandbox ceiling validation.
+    let script = wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
+    let mut config = RunConfig::new(
+        cwd,
+        request
+            .args
+            .or_else(|| previous.as_ref().map(|c| c.args.clone()))
+            .unwrap_or(Value::Null),
+        request
+            .budget
+            .or_else(|| previous.as_ref().and_then(|c| c.budget)),
+    );
+    config.settings = previous.as_ref().and_then(|config| config.settings.clone());
+    config.max_concurrent = request
+        .max_concurrent
+        .or_else(|| previous.as_ref().and_then(|config| config.max_concurrent));
+    config.source_path = source_path.or_else(|| {
+        previous
+            .as_ref()
+            .and_then(|config| config.source_path.clone())
+    });
+    config.source_origin = origin;
+    if let Some(WorkflowOwner::Hosted(session)) = &owner {
+        config.notification_session = Some(session.clone());
+    }
+    config.owner = owner.or_else(|| {
+        let previous = previous.as_ref()?;
+        previous.owner.clone().or_else(|| {
             previous
-                .as_ref()
-                .and_then(|config| config.source_path.clone())
-        });
-        config.source_origin = origin;
-        if let Some(WorkflowOwner::Hosted(session)) = &owner {
-            config.notification_session = Some(session.clone());
-        }
-        config.owner = owner.or_else(|| {
-            let previous = previous.as_ref()?;
-            previous.owner.clone().or_else(|| {
-                previous
-                    .notification_session
-                    .clone()
-                    .map(WorkflowOwner::Hosted)
-            })
-        });
-        let candidate = commands::prepare_run(&self.root, &source, &config)?;
-        let staging = StagedRun(Some(candidate.clone()));
-        let (mut preview, references) =
-            commands::preview_with_references(&candidate, resume.as_ref())?;
-        let mut config = RunConfig::load(&candidate)?;
-        config.prepared_references = references;
-        crate::runner::write_json(&candidate.path().join("run.json"), &config)?;
-        if let Some(session) = &config.notification_session {
-            writeln!(
-                preview,
-                "Completion notification to hosted session {} / {} (run id/status only).",
-                session.host_id, session.thread_id
-            )
-            .map_err(|e| e.to_string())?;
-        } else {
-            preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
-        }
-        if let Some(original) = &resume {
-            append_resume_preview(&mut preview, original)?;
-        }
-        let run_id = commands::run_id(&candidate)?;
-        let token = uuid::Uuid::new_v4().to_string();
-        let pending = PendingStart::new(candidate, resume, preview.clone(), staging)?;
-        self.tokens.insert(token.clone(), pending);
-        Ok(PreparedWorkflow {
-            token,
-            run_id,
+                .notification_session
+                .clone()
+                .map(WorkflowOwner::Hosted)
+        })
+    });
+    config.resolve_settings(root)?;
+    let (mut preview, references) =
+        commands::preview_data(root, &script.meta, &config, &source, resume.as_ref())?;
+    config.prepared_references = references;
+    if let Some(session) = &config.notification_session {
+        writeln!(
             preview,
-            expires_in_seconds: 900,
+            "Completion notification to hosted session {} / {} (run id/status only).",
+            session.host_id, session.thread_id
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
+    }
+    if let Some(original) = &resume {
+        append_resume_preview(&mut preview, original)?;
+    }
+    Ok(ValidatedWorkflow {
+        root: root.into(),
+        resume_fingerprint,
+        source,
+        config,
+        resume,
+        preview,
+        meta: script.meta,
+    })
+}
+impl ValidatedWorkflow {
+    /// # Errors
+    /// Rejects changed static references, changed resume state, or startup failures.
+    pub fn launch(
+        self,
+        launch: impl FnOnce(&wf_store::RunDir) -> Result<u32, String>,
+    ) -> Result<String, String> {
+        let candidate = commands::prepare_run(&self.root, &self.source, &self.config)?;
+        super::commit::launch_candidate(
+            &candidate,
+            self.resume.as_ref(),
+            self.resume_fingerprint.as_deref(),
+            launch,
+        )
+    }
+    #[must_use]
+    pub fn dry_run(self) -> Value {
+        let warnings: Vec<_> = self
+            .preview
+            .lines()
+            .filter_map(|line| line.strip_prefix("WARNING: "))
+            .collect();
+        serde_json::json!({
+            "dryRun": true,
+            "preview": self.preview,
+            "meta": self.meta,
+            "references": self.config.prepared_references,
+            "warnings": warnings
         })
     }
 }
-
 fn resolve_resume(
     root: &std::path::Path,
-    request: &PrepareRequest,
+    request: &RunWorkflowRequest,
     owner: Option<&WorkflowOwner>,
 ) -> Result<Option<wf_store::RunDir>, String> {
     let Some(id) = request.resume_from.as_deref() else {
@@ -182,7 +204,6 @@ fn resolve_resume(
     {
         return Err("workflow is not owned by this MCP caller".into());
     }
-    commands::validate_resume(&dir, request.force)?;
     Ok(Some(dir))
 }
 
@@ -193,7 +214,7 @@ struct SelectedSource {
     origin: Option<String>,
 }
 fn select_source(
-    request: &mut PrepareRequest,
+    request: &mut RunWorkflowRequest,
     root: &std::path::Path,
     cwd: &std::path::Path,
     resume: Option<&wf_store::RunDir>,

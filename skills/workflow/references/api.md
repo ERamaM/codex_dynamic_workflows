@@ -52,7 +52,7 @@ budget when usage may be unknown.
 
 ## Preparation and coverage
 
-Before `workflow_prepare`, compare the plan with the request. This is a semantic
+Before `workflow_run`, compare the plan with the request. This is a semantic
 review: valid JavaScript does not prove the plan will meet the request.
 
 - Define the requested decision or deliverable and the evidence needed to
@@ -85,7 +85,7 @@ with a larger budget.
 
 ## Receiving completion
 
-`workflow_start` returns `notification`. In a hosted session,
+`workflow_run` returns `notification`. In a hosted session,
 `automatic: true` uses the notification channel. In direct Codex,
 `automatic: false` and `waitTool: "workflow_wait"` require staying in the
 current turn to receive the result. Call `workflow_wait` with `runId` and

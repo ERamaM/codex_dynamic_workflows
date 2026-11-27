@@ -75,25 +75,42 @@ fn cli_starts_without_confirmation_or_stdin() {
 }
 
 #[test]
-fn mcp_starts_without_confirmation_or_elicitation_capability() {
+fn workflow_run_starts_directly_in_one_call_and_returns_preview() {
     let root = tempfile::tempdir().unwrap();
     let mut command = command(root.path());
     command.arg("mcp").stderr(Stdio::null());
     let mut client = mcp_client::McpClient::from_command(command, &json!({}));
-    let prepared = client.call(
-        "workflow_prepare",
+    let response = client.call(
+        "workflow_run",
         &json!({"script":SCRIPT,"cwd":root.path(),"args":{}}),
         None,
     );
-    assert_ne!(prepared["isError"], true, "{prepared}");
-    let prepared = &prepared["structuredContent"];
+    assert_ne!(response["isError"], true, "{response}");
+    let content = &response["structuredContent"];
+    assert!(
+        content["preview"]
+            .as_str()
+            .unwrap()
+            .contains("direct-start")
+    );
+    let id = content["runId"].as_str().unwrap();
+    let envelope = completed(root.path(), id);
+    assert_eq!(envelope["status"], "completed");
+}
+
+#[test]
+fn workflow_run_with_wait_seconds_returns_completed_result_inline() {
+    let root = tempfile::tempdir().unwrap();
+    let mut command = command(root.path());
+    command.arg("mcp").stderr(Stdio::null());
+    let mut client = mcp_client::McpClient::from_command(command, &json!({}));
     let response = client.call(
-        "workflow_start",
-        &json!({"token":prepared["token"],"preview":prepared["preview"]}),
+        "workflow_run",
+        &json!({"script":SCRIPT,"cwd":root.path(),"wait_seconds":6}),
         None,
     );
     assert_ne!(response["isError"], true, "{response}");
-    let id = response["structuredContent"]["runId"].as_str().unwrap();
-    let envelope = completed(root.path(), id);
-    assert_eq!(envelope["status"], "completed");
+    let inline = &response["structuredContent"]["result"];
+    assert_eq!(inline["status"], "completed", "{response}");
+    assert_eq!(inline["result"], json!({"answer":4}));
 }

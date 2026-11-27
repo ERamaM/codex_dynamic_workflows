@@ -1,4 +1,4 @@
-use super::{PrepareRequest, WorkflowService, result_envelope};
+use super::{RunWorkflowRequest, result_envelope};
 use crate::{
     commands, control,
     runner::{RunConfig, WorkflowOwner},
@@ -76,10 +76,10 @@ struct WakeRequest {
 #[derive(Debug, Clone)]
 pub struct McpServer {
     tool_router: ToolRouter<Self>,
-    service: Arc<Mutex<WorkflowService>>,
     root: PathBuf,
     watches: Arc<Mutex<super::watch::WatchService>>,
     connection: String,
+    launcher: fn(&wf_store::RunDir) -> Result<u32, String>,
 }
 fn reply(value: Result<serde_json::Value, String>) -> CallToolResult {
     match value {
@@ -99,11 +99,20 @@ impl McpServer {
     }
     #[must_use]
     pub fn new(root: PathBuf) -> Self {
+        Self::with_launcher(root, commands::launch_runner)
+    }
+
+    /// Build the MCP router with the specified execution transport.
+    #[must_use]
+    pub fn with_launcher(
+        root: PathBuf,
+        launcher: fn(&wf_store::RunDir) -> Result<u32, String>,
+    ) -> Self {
         Self {
             tool_router: Self::tool_router(),
-            service: Arc::new(Mutex::new(WorkflowService::new(root.clone()))),
             watches: Arc::new(Mutex::new(super::watch::WatchService::new(root.clone()))),
             connection: uuid::Uuid::new_v4().to_string(),
+            launcher,
             root,
         }
     }
@@ -220,24 +229,17 @@ impl McpServer {
     }
 
     #[tool(
-        description = "Validate a requested workflow without executing it. Returns its exact preview and a single-use start token expiring in 15 minutes. Token budgets are disabled unless explicitly requested."
+        description = "Validate and launch the requested workflow in one call. Use dry_run for a read-only preview. Token budgets are disabled unless explicitly requested."
     )]
-    fn workflow_prepare(
+    async fn workflow_run(
         &self,
-        Parameters(request): Parameters<PrepareRequest>,
+        Parameters(request): Parameters<RunWorkflowRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        reply((|| {
-            let prepared = self
-                .service
-                .lock()
-                .map_err(|_| "approval store lock poisoned")?
-                .prepare_owned(request, Some(self.workflow_caller(context.meta)?))?;
-            serde_json::to_value(prepared).map_err(|e| e.to_string())
-        })())
+        reply(self.run_workflow(request, context).await)
     }
     #[tool(
-        description = "Save a workflow this caller already started, on the user's request. Never overwrites an existing workflow; rename meta.name to save a new version. Reuse validates through workflow_prepare(name) and starts directly on the user's request."
+        description = "Save a workflow this caller already started, on the user's request. Never overwrites an existing workflow; rename meta.name to save a new version. Reuse validates through workflow_run(name) and starts directly on the user's request."
     )]
     fn workflow_save(
         &self,
@@ -264,16 +266,6 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Start the exact prepared workflow directly on the user's execution request, without a second confirmation or elicitation. Pass the token and unchanged preview from workflow_prepare. Caller, sandbox, integrity and single-use checks remain enforced."
-    )]
-    async fn workflow_start(
-        &self,
-        Parameters(request): Parameters<StartRequest>,
-        context: RequestContext<RoleServer>,
-    ) -> CallToolResult {
-        reply(self.start(request, context).await)
-    }
-    #[tool(
         description = "Read the current workflow state and result envelope, including limits, failures, retained worktrees, usage and durable paths."
     )]
     fn workflow_result(
@@ -287,7 +279,7 @@ impl McpServer {
         )
     }
     #[tool(
-        description = "Wait up to 45 seconds by default (maximum 50) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_start to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
+        description = "Wait up to 45 seconds by default (maximum 50) for a requested running workflow to finish, then return its result envelope. In direct Codex use after workflow_run to receive completion in the current turn. A timeout or cancelled wait never stops/restarts the runner; paused/prepared states return immediately. This is not an idle-session push notification."
     )]
     async fn workflow_wait(
         &self,
@@ -389,10 +381,16 @@ impl McpServer {
         if let Some(session) = super::caller::hosted(&self.root, thread.as_deref())? {
             return Ok(WorkflowOwner::Hosted(session));
         }
-        Ok(WorkflowOwner::Direct {
-            connection: self.connection.clone(),
-            thread,
-        })
+        match thread {
+            Some(thread_id) => Ok(WorkflowOwner::DirectThread {
+                codex_home: super::caller::direct_home(&self.root)?,
+                thread_id,
+            }),
+            None => Ok(WorkflowOwner::Direct {
+                connection: self.connection.clone(),
+                thread: None,
+            }),
+        }
     }
 
     fn owned_run(
@@ -468,29 +466,46 @@ impl McpServer {
         let status = control::send(&dir, &command).await?;
         Ok(json!({"runId":id,"status":status}))
     }
-    async fn start(
+    async fn run_workflow(
         &self,
-        request: StartRequest,
+        request: RunWorkflowRequest,
         context: RequestContext<RoleServer>,
     ) -> Result<serde_json::Value, String> {
-        let pending = self
-            .service
-            .lock()
-            .map_err(|_| "approval store lock poisoned")?
-            .take(&request.token, &request.preview, Instant::now())?;
-        pending.verify_owner(&self.workflow_caller(context.meta)?)?;
-        let id = tokio::task::spawn_blocking(move || pending.launch(commands::launch_runner))
-            .await
-            .map_err(|e| e.to_string())??;
-        let panel=self.open_panel(id.clone(), false).await.unwrap_or_else(|error|json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}}));
-        // A read failure after launching must not pretend the start failed;
-        // keep the id so callers do not accidentally prepare a duplicate.
-        let notification = commands::select_run(&self.root, Some(&id))
-            .and_then(|dir| super::completion::notification(&dir))
-            .unwrap_or_else(|error| json!({"mode":"unknown","automatic":false,"waitTool":"workflow_wait","warning":error}));
-        Ok(
-            json!({"runId":id,"panel":panel["panel"],"resultTool":"workflow_result","notification":notification}),
-        )
+        let owner = self.workflow_caller(context.meta)?;
+        let wait = Duration::from_secs(request.wait_seconds);
+        if wait > Duration::from_secs(50) {
+            return Err("wait_seconds must be between 0 and 50".into());
+        }
+        let root = self.root.clone();
+        let launcher = self.launcher;
+        let (mut response, id) = tokio::task::spawn_blocking(move || {
+            let dry_run = request.dry_run;
+            let workflow = super::inspect(&root, request, Some(owner))?;
+            if dry_run {
+                return Ok::<_, String>((workflow.dry_run(), None));
+            }
+            let preview = workflow.preview.clone();
+            let id = workflow.launch(launcher)?;
+            let notification = commands::select_run(&root, Some(&id))
+                .and_then(|dir| super::completion::notification(&dir))
+                .unwrap_or_else(|error| json!({"mode":"unknown","automatic":false,"waitTool":"workflow_wait","warning":error}));
+            Ok((json!({"runId":id,"preview":preview,"resultTool":"workflow_result","notification":notification}), Some(id)))
+        }).await.map_err(|error| error.to_string())??;
+        let Some(id) = id else {
+            return Ok(response);
+        };
+        let panel = self.open_panel(id.clone(), false).await.unwrap_or_else(|error| {
+            json!({"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}})
+        });
+        response["panel"] = panel["panel"].clone();
+        if !wait.is_zero() {
+            match super::wait_for_result(&self.root, &id, wait).await {
+                Ok(result) if result["wait"]["terminal"] == true => response["result"] = result,
+                Ok(result) => response["wait"] = result["wait"].clone(),
+                Err(error) => response["waitWarning"] = json!(error),
+            }
+        }
+        Ok(response)
     }
 }
 #[tool_handler(router=self.tool_router)]
@@ -508,7 +523,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         ServerConfig::new(ServerCapabilities::builder().enable_tools().build()).with_instructions(
-            "An explicit user request to execute a workflow authorizes its launch. Prepare and start it directly without a second confirmation; token budgets are disabled unless the user requests one. Preserve exact-preview integrity, caller binding and sandbox ceilings. After workflow_start, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session. Monitor and loop approval rules remain separate."
+            "An explicit user request to execute a workflow authorizes its launch. Use workflow_run directly without a second confirmation. Use dry_run for a preview. Token budgets are disabled unless the user requests one. Preserve caller binding and sandbox ceilings. After workflow_run, check notification. If automatic=false, call workflow_wait to receive completion and report the result in this turn; do not finish with only a runId or ask the user to request results. Waits are bounded and never stop the runner. Stop waiting on pause/prepared, user interruption, explicit detach, or after 20 consecutive waits, and explain any pending state. Idle push requires codex-wf session. Monitor and loop approval rules remain separate."
         )
     }
 }

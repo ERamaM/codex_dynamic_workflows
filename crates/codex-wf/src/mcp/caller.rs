@@ -49,3 +49,16 @@ pub(super) fn thread_id(meta: rmcp::model::RequestMetaObject) -> Result<Option<S
     }
     Ok(Some(thread.into()))
 }
+
+pub(super) fn direct_home(root: &Path) -> Result<std::path::PathBuf, String> {
+    let home = crate::commands::InstallPaths::current(root.into())?.codex_home;
+    match wf_store::canonicalize_display(&home) {
+        Ok(path) => Ok(path),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            // A fresh Codex home can be configured before its first use.
+            wf_store::refuse_links(&home).map_err(|error| error.to_string())?;
+            std::path::absolute(home).map_err(|error| error.to_string())
+        }
+        Err(error) => Err(format!("cannot resolve caller Codex home: {error}")),
+    }
+}
