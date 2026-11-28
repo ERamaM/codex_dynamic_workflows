@@ -207,48 +207,6 @@ fn startup_exited(state_path: &Path) -> Result<bool, String> {
     }
 }
 
-#[cfg(test)]
-mod runner_probe_tests {
-    use super::*;
-
-    #[test]
-    fn smoke_lock_probe_uses_shared_lock_and_fails_fast_on_pre_lock_crash()
-    -> Result<(), Box<dyn std::error::Error>> {
-        let root = tempfile::tempdir()?;
-        let path = root.path().join("runner.lock");
-        let holder = fs::OpenOptions::new()
-            .read(true)
-            .write(true)
-            .create_new(true)
-            .open(&path)?;
-        holder.try_lock_shared()?;
-        assert!(!runner_holds_lock(&path)?);
-        holder.unlock()?;
-        holder.try_lock()?;
-        assert!(runner_holds_lock(&path)?);
-        let state = root.path().join("state.json");
-        fs::write(&state, br#"{"status":"prepared"}"#)?;
-        let marker = state.with_file_name("starting.json");
-        fs::write(
-            &marker,
-            serde_json::to_vec(&json!({"pid":std::process::id()}))?,
-        )?;
-        assert!(!startup_exited(&state)?);
-        let work = if cfg!(windows) {
-            Command::new(environment::system_shell()?)
-                .args(["/d", "/c", "exit", "0"])
-                .spawn()
-        } else {
-            Command::new("true").spawn()
-        };
-        let mut child = work?;
-        let pid = child.id();
-        child.wait()?;
-        fs::write(marker, serde_json::to_vec(&json!({"pid":pid}))?)?;
-        assert!(startup_exited(&state)?);
-        Ok(())
-    }
-}
 fn record(results: &mut BTreeMap<String, Value>, name: &str, result: Result<Value, String>) {
     results.insert(
         name.into(),
@@ -444,6 +402,63 @@ fn extract(root: &Path, package: &archive::VerifiedPackage) -> Result<PathBuf, S
     Ok(extracted)
 }
 
+/// Return only normalized terminal failure fields, never streamed reasoning.
+/// # Errors
+/// Rejects invalid event records rather than hiding a corrupt diagnostic log.
+pub fn failure_summaries(events: &str) -> Result<Vec<Value>, String> {
+    let mut failures = Vec::new();
+    for line in events.lines() {
+        let value: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
+        if value["type"] == "agent_finished" && value["outcome"]["type"] == "failed" {
+            failures.push(json!({"id":value["id"],"reason":value["outcome"]["reason"],"retryable":value["outcome"]["retryable"]}));
+        }
+    }
+    Ok(failures)
+}
+
+#[cfg(test)]
+mod runner_probe_tests {
+    use super::*;
+
+    #[test]
+    fn smoke_lock_probe_uses_shared_lock_and_fails_fast_on_pre_lock_crash()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("runner.lock");
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        holder.try_lock_shared()?;
+        assert!(!runner_holds_lock(&path)?);
+        holder.unlock()?;
+        holder.try_lock()?;
+        assert!(runner_holds_lock(&path)?);
+        let state = root.path().join("state.json");
+        fs::write(&state, br#"{"status":"prepared"}"#)?;
+        let marker = state.with_file_name("starting.json");
+        fs::write(
+            &marker,
+            serde_json::to_vec(&json!({"pid":std::process::id()}))?,
+        )?;
+        assert!(!startup_exited(&state)?);
+        let work = if cfg!(windows) {
+            Command::new(environment::system_shell()?)
+                .args(["/d", "/c", "exit", "0"])
+                .spawn()
+        } else {
+            Command::new("true").spawn()
+        };
+        let mut child = work?;
+        let pid = child.id();
+        child.wait()?;
+        fs::write(marker, serde_json::to_vec(&json!({"pid":pid}))?)?;
+        assert!(startup_exited(&state)?);
+        Ok(())
+    }
+}
+
 #[cfg(all(test, windows))]
 #[allow(clippy::unwrap_used)] // Native shell fixture only; no Codex, auth, or models.
 mod shell_tests {
@@ -479,18 +494,4 @@ mod shell_tests {
         );
         assert!(result.unwrap().contains("SMOKE_CMD_READY"));
     }
-}
-
-/// Return only normalized terminal failure fields, never streamed reasoning.
-/// # Errors
-/// Rejects invalid event records rather than hiding a corrupt diagnostic log.
-pub fn failure_summaries(events: &str) -> Result<Vec<Value>, String> {
-    let mut failures = Vec::new();
-    for line in events.lines() {
-        let value: Value = serde_json::from_str(line).map_err(|e| e.to_string())?;
-        if value["type"] == "agent_finished" && value["outcome"]["type"] == "failed" {
-            failures.push(json!({"id":value["id"],"reason":value["outcome"]["reason"],"retryable":value["outcome"]["retryable"]}));
-        }
-    }
-    Ok(failures)
 }
