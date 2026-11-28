@@ -20,7 +20,15 @@ fn skill_mentions_only_existing_tools() {
     let server = codex_wf::mcp::McpServer::new(std::path::PathBuf::from("unused"));
     let names = server.tool_names();
     let mut count = 0;
-    for text in [WORKFLOW_SKILL, WORKFLOW_API, CODE_REVIEW_SKILL] {
+    for text in [
+        WORKFLOW_SKILL,
+        WORKFLOW_API,
+        CODE_REVIEW_SKILL,
+        codex_wf::embedded::MONITOR_SKILL,
+        codex_wf::embedded::LOOP_SKILL,
+        include_str!("../../../docs/guia.md"),
+        include_str!("../../../README.md"),
+    ] {
         for word in text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
             if word.starts_with("workflow_") {
                 assert!(
@@ -57,6 +65,38 @@ fn embedded_skills_match_repo_and_pass_validation() {
         );
     }
     assert!(WORKFLOW_API.lines().count() <= 110);
+    for api in [
+        "agent.try",
+        "agent.session",
+        "repo.glob",
+        "repo.listFiles",
+        "repo.read",
+        "repo.gitStatus",
+        "repo.gitDiff",
+        "repo.gitLog",
+        "worktree.diff",
+        "parallel.settled",
+        "concurrency",
+        "onError",
+        "race",
+        "timeoutMs",
+        "meta.argsSchema",
+        "meta.cacheByRepoState",
+        ".ts",
+        "budget.usage()",
+        "budget_mode",
+        "rerun_agents",
+        "from_phase",
+        "invalidate_repo",
+    ] {
+        assert!(WORKFLOW_API.contains(api), "missing v2 script API {api}");
+    }
+    for (name, _) in codex_wf::embedded::BUILTIN_WORKFLOWS {
+        assert!(
+            WORKFLOW_API.contains(name),
+            "missing built-in workflow {name}"
+        );
+    }
 }
 
 #[test]

@@ -266,6 +266,8 @@
 **Tests:**
 - `embedded_skills_match_repo_and_pass_validation` y verificación de que `docs/guia.md`, `skills/` y `README.md` no referencian tools eliminadas (`workflow_prepare`, `workflow_start`, `workflow_continue`).
 
+**Progreso:** documentadas las APIs v2, el catálogo y los controles de ambos paneles. La regresión comprueba las APIs y cruza los nombres MCP publicados con el catálogo que expone el servidor. La validación final se registra en `verificacion-final.md`.
+
 **Commit:** `docs(skills,guia): document v2 script APIs, workflows, web UI and remove stale v1 MCP references`
 
 ---

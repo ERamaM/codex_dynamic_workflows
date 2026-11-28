@@ -86,18 +86,28 @@ id=$("$wf" run ./examples/primer-workflow.js --args '[1,2,3]')
 "$wf" watch "$id"
 ```
 
-Watch requiere terminal interactiva: flechas/Enter navegan, j/k desplazan, f
-filtra, p pausa/continúa, x para (con confirmación al parar todo), r reinicia el
-agente activo y q cierra solo el panel. El runner sigue. Un run archivado permite
-consultar/guardar, sin controles de procesos vivos.
+`watch` requiere una terminal interactiva. Un run archivado puede consultarse,
+guardarse y reanudarse desde un agente fallido o detenido.
+
+| Teclas | Acción |
+|---|---|
+| Flechas, Enter, Esc | Navegar y volver. Enter expande o pliega el detalle y el resultado. |
+| `j` / `k`, PgUp / PgDn, `g` / `G` | Desplazar, paginar e ir al inicio o al final. En la traza, PgUp y PgDn cambian de página al llegar a un extremo. |
+| `f`, Espacio | Filtrar por estado y plegar o desplegar un workflow hijo. |
+| `l`, `o`, `t` | Abrir logs, resultado o, desde el detalle, la traza del agente. |
+| `/`, `n` / `N` | Buscar y saltar a la coincidencia siguiente o anterior. |
+| `c` / `C` | Copiar el contenido visible, o el prompt del agente con `C`. |
+| `a` / `A` / `d` | Revisar o aprobar una vez, aprobar para el agente si se ofrece, o denegar. Las acciones requieren una aprobación visible. |
+| `p`, `x`, `r`, `R` | Pausar o continuar, detener, reintentar y ajustar modelo o esfuerzo para el reintento. Las acciones de parada y reanudación muestran confirmación cuando procede. |
+| `s`, `1` / `2`, `q` | Guardar en proyecto o personal y cerrar el panel. El runner sigue activo al cerrar. |
 
 ## Agentes desde Codex
 
 Pide explícitamente `$workflow` con alcance y criterio de terminación. Ejemplo:
-«$workflow revisa el módulo X en solo lectura y contrasta omisiones; dos agentes
-y sin presupuesto de tokens». Se escribe JS, workflow_prepare devuelve preview
-y workflow_start ejecuta directamente la petición, sin elicitation ni segunda
-confirmación. El token de un solo uso sigue validando inputs, caller y sandbox.
+«$workflow revisa el módulo X en solo lectura y contrasta omisiones con dos
+agentes y sin presupuesto de tokens». `workflow_run` valida las entradas,
+el caller y el sandbox y arranca con la autorización de la petición. Usa
+`dry_run: true` para inspeccionar origen, referencias y permisos sin arrancar.
 
 Los agentes consumen cuota. El presupuesto está desactivado salvo límite explícito
 del usuario. Cuando se pide, budget cuenta tokens conocidos, no dinero: detiene
@@ -107,19 +117,19 @@ imports ni temporizadores; el backend hace las operaciones bajo el sandbox aprob
 Read-only es el techo por defecto; las escrituras requieren autorización y pueden
 aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos.
 
-Si falla el panel, se devuelve un comando manual. En Codex directo la skill
-recibe el resultado en el turno mediante workflow_wait (45s por llamada, hasta
-20 esperas); una espera agotada no detiene el runner. Avisos a una sesión
-inactiva requieren codex-wf session. workflow_result también permite consultar
-el informe: incluye fallos, límites, uso y worktrees conservados; por encima de
-64 KiB usa resultPath durable. Esta versión
-entrega avisos automáticos si se usa codex-wf session. En Codex directo,
-`workflow_start` devuelve `notification.automatic: false` y `workflow_wait`
-recibe la terminación en el turno actual:45 segundos por llamada, máximo50.
-Un timeout devuelve estado activo sin detener el runner; el asistente puede
-esperar hasta20 llamadas antes de informar del límite. Pausa o prepared se
-devuelven de inmediato. Esto permite informar sin otra pregunta del usuario,
-pero no crea avisos en reposo después de cerrar el turno.
+El lanzamiento devuelve un comando manual si el panel queda cerrado.
+`workflow_control` usa el `runId` y la acción `pause`, `continue` o `stop`.
+En Codex directo, `workflow_wait` recibe el resultado en el turno actual.
+Cada espera dura 45 segundos por defecto. La skill informa tras 20 esperas
+agotadas, y el runner sigue. `codex-wf session` permite avisos a una sesión
+inactiva. `workflow_result` devuelve el informe con fallos, límites, consumo
+y worktrees. Para resultados de más de 64 KiB devuelve `resultPath`.
+
+El `config.toml` global vive en `~/.codex-wf/` y el del proyecto en
+`.codex-wf/`. El del proyecto ajusta el global dentro de los techos de seguridad.
+Admite `limits`, `defaults`, `backend`, `budget`, `approvals`, `panel` y
+`retention`. Los parámetros explícitos de la llamada o la CLI tienen prioridad
+cuando se admiten. `doctor` muestra la configuración efectiva.
 
 ## Guardar y reanudar
 
@@ -128,9 +138,9 @@ project/personal. Guarda el script, sin resultados ni credenciales. Meta.name
 admite letras, números, guion y guion bajo; no rutas, puntos o nombres de dispositivo.
 No sobrescribe: usa otro nombre para una versión nueva. Se busca desde cwd hasta
 la raíz Git en .codex-wf/workflows; gana el más cercano, después el personal en
-~/.codex-wf/workflows y finalmente los incluidos en el binario. En otra sesión workflow_prepare con name/cwd/args vuelve a
-pedir confirmación adicional. examples/revision.js requiere args.scope y consume dos agentes:
-revisa contenido/coste antes de autorizarlo.
+`~/.codex-wf/workflows` y finalmente el catálogo `builtin`. En otra sesión usa
+`workflow_run` con `name`, `cwd` y `args`. `examples/revision.js` requiere
+`args.scope` y lanza dos agentes.
 
 Para el run completado del ejemplo (force permite este caso, sin confirmación adicional):
 
@@ -142,12 +152,15 @@ Para el run completado del ejemplo (force permite este caso, sin confirmación a
 "$wf" resume "$id" --force
 ```
 
-Para uno interrumpido basta resume con id. Conserva el journal; se muestra la
-revisión del archivo original y máximo de aciertos de cache. Rechazar conserva
-copia/resultados anteriores. Por MCP usa prepare con resume_from y start;
-workflow_continue solo quita una pausa viva. Cambios en prompts, opciones o
-resultados de dependencias invalidan sus claves; escrituras compartidas y
-worktrees modificados tienen reutilización conservadora.
+Para un run interrumpido basta `resume` con su ID o `workflow_run` con
+`resume_from`. La vista previa indica cuántos agentes podrían reutilizarse.
+Si falta el archivo original, avisa y usa la copia guardada. Una fuente inline
+reemplaza la ruta previa. Selecciona `--rerun agent-2` (`rerun_agents`) o
+`--from-phase Review` (`from_phase`) para invalidar desde ese punto.
+`--invalidate-repo` (`invalidate_repo`) vuelve a leer el repositorio.
+`workflow_control` con `continue` reanuda una pausa del runner vivo.
+Cambios en prompts, opciones o dependencias invalidan las claves afectadas.
+Las escrituras compartidas y los worktrees modificados restringen la reutilización.
 
 ## Limpiar y desinstalar
 
@@ -272,13 +285,13 @@ luego tipo, luego read-only, sin superar techo del tipo ni del workflow.
 Las instrucciones van antes del prompt por stdin. `resolvedType` solo lo pone
 el host; el detalle muestra tipo/origen e instrucciones solo al expandir.
 
-`workflow('nombre', args)` usa la búsqueda de workflows guardados, con prioridad
-proyecto/personal/incluido. `workflow({scriptPath:'scripts/child.js'}, args)` usa
+`workflow('nombre', args)` busca en proyecto, personal y catálogo `builtin`.
+`workflow({scriptPath:'scripts/child.js'}, args)` usa
 una ruta dentro del cwd, sin enlaces. El hijo tiene runtime y prototipos propios;
 solo cruzan JSON. Sus fases llevan prefijo y no cambian la fase del padre.
-Comparte presupuesto, contador de agentes, concurrencia y cancelación. Solo se
-admite un nivel y hasta ocho hijos activos; los demás esperan con aviso. Nunca
-supera su propio sandbox ni el aprobado para el padre. El texto que devuelva sí
+Comparte presupuesto, contador de agentes, concurrencia y cancelación. Admite
+hasta cuatro niveles, con límites de concurrencia por profundidad y detección
+de ciclos. Respeta su propio sandbox y el aprobado para el padre. El texto que devuelva
 puede influir en prompts si el padre decide utilizarlo.
 
 Al primer uso se guardan las definiciones de tipos en agent-types/ y los hijos
@@ -290,7 +303,7 @@ Consulta examples/agent-types.js y examples/sub-workflow.js antes de aprobarlos.
 
 ## Revisión incluida
 
-`$code-review low` prepara el workflow incluido por nombre y lo arranca directamente.
+`$code-review low` arranca el workflow `code-review` del catálogo por nombre.
 Sin nivel usa medium. Desde CLI, `codex-wf run --name code-review` usa también
 medium; para argumentos JSON complejos en PowerShell antiguo prefiere MCP.
 El argumento opcional `target` acepta una revisión local, un rango `a..b` o
@@ -327,7 +340,7 @@ indica origen y sandbox y avisa; la skill los comunica sin pedir una segunda
 confirmación. Su activación implícita está deshabilitada. La instalación conserva
 skills ajenas o editadas y puede rechazar una colisión; no las sobrescribe.
 
-## Catálogo de workflows incluidos
+## Catálogo integrado de workflows
 
 Usa `codex-wf run --name <nombre> --args <JSON>` o `workflow_run` con
 `name` y `args`. La vista previa muestra el esquema, el origen y el sandbox.
@@ -336,7 +349,7 @@ Usa `codex-wf run --name <nombre> --args <JSON>` o `workflow_run` con
 |---|---|---|
 | `code-review` | `target?`, `level?`, `focus?`, `exclude?` | Hallazgos sobre los cambios Git y votos de verificación. |
 | `bug-hunt` | `paths`, `focus?`, `depth?` | Auditoría de corrección y fiabilidad sobre archivos o directorios locales. Divide el alcance por subsistema y somete los hallazgos al examen de un segundo agente de solo lectura. `depth` acepta `quick`, `standard` y `deep`. |
-| `refactor-worktrees` | `goal`, `groups`, `verifyCommand?` | Cada grupo `{"name":"parser","paths":["src/parser"]}` usa un worktree independiente. Las rutas son relativas a la raíz Git. El informe conserva los worktrees y registra archivos compartidos y conflictos de integración. |
+| `refactor-worktrees` | `goal`, `groups`, `verifyCommand?` | Cada grupo `{"name":"parser","paths":["src/parser"]}` usa un worktree independiente. Las rutas de entrada son relativas a `cwd`. El informe conserva los worktrees y registra archivos compartidos y conflictos de integración. |
 | `test-coverage` | `paths`, `framework?` | Localiza comportamientos sin pruebas, genera tests en worktrees y contrasta las aserciones con un revisor de solo lectura. |
 | `deep-research` | `question`, `areas?` | Responde sobre el repositorio con citas `archivo:línea` comprobadas mediante lectura local. Sin `areas`, explora los directorios principales detectados. |
 
@@ -351,14 +364,22 @@ Para comprobar si un parche conservado se puede aplicar, usa
 
 `codex-wf ui [runId] --port 0` sirve el dashboard de un run en
 `127.0.0.1` y devuelve en la terminal la URL con el token de acceso. La
-página muestra agentes, actividad, aprobaciones y resultado. Detén el servidor
-con Ctrl+C cuando acabes. La preferencia `panel.preferred = "web"`
-hace que el lanzador ofrezca el comando del dashboard.
+página muestra agentes, actividad, aprobaciones y resultados guardados de
+hasta 2 MiB. Para resultados mayores indica que se abra `result.json`.
+La página retira el token de la barra al cargar. Usa la URL original del
+lanzador para volver a abrirla. Detén el servidor con Ctrl+C cuando acabes.
+`panel.preferred = "web"` hace que el lanzador ofrezca el comando del dashboard.
 
-WezTerm y Kitty usan `panel.split_size`. Kitty requiere un socket de control
-remoto y el layout `splits`. Zellij aplica el tamaño de su panel en mosaico.
-En Ghostty y los terminales integrados de VS Code o Cursor se ofrece el comando
-manual del panel.
+El panel abre splits en tmux, Windows Terminal, WezTerm, Kitty y Zellij.
+También puede abrir una consola nativa separada en Windows. WezTerm y Kitty
+usan `panel.split_size`. Kitty requiere un socket de control remoto y el
+layout `splits`. Zellij aplica su tamaño de panel en mosaico. En Ghostty,
+VS Code y Cursor se ofrece el comando manual.
+
+Windows Terminal abre el split con `-w 0` en su ventana más reciente. El
+identificador `WT_SESSION` corresponde a la sesión de una pestaña o panel.
+Con varias ventanas abiertas, ejecuta el comando manual en la ventana que
+quieras usar. [Opciones de Windows Terminal](https://learn.microsoft.com/en-us/windows/terminal/command-line-arguments)
 
 ## Higiene del repositorio de desarrollo
 

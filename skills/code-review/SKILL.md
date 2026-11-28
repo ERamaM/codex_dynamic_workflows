@@ -15,7 +15,7 @@ against HEAD, including untracked files. Use `focus` for a review emphasis and
 Use `max` for the deepest supported local review. Report PR numbers or requests
 for `ultra` as unsupported by this workflow.
 
-Token budgets are disabled by default. Omit the preparation `budget` field
+Token budgets are disabled by default. Omit the `workflow_run` field `budget`
 unless the user explicitly requests a token limit; do not block reviewers or
 verification with a limit chosen by the assistant.
 

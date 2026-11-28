@@ -4,18 +4,16 @@ Script-driven Codex workflows with background agents, a terminal dashboard,
 persistent execution history and resume support. Runs on Windows PowerShell
 and native Linux in WSL.
 
-**Status: experimental, 0.1.0. Not approved for production.** Three Luna review
-workflows and parent-owned regressions led to five bug fixes; native acceptance
-still has open gates. See the [audit and repairs](docs/bug-audit-2026-11-09.md),
-[publication report](docs/publicacion.md)
-and [verification record](specs/verificacion-final.md) before deploying.
+**Status: experimental, 0.1.0.** See the
+[verification record](specs/verificacion-final.md) for current validation and
+open native acceptance checks.
 
 ## Features
 
-- JavaScript workflows with parallel agents, pipelines and execution phases.
+- JavaScript and TypeScript workflows with parallel agents, pipelines and execution phases.
 - Agent types and child workflows with model, effort and sandbox selection.
 - Durable journals, result reuse and preservation of worktrees with changes.
-- Terminal dashboard showing activity, known token usage and execution controls.
+- Terminal and local web dashboards showing activity and execution controls.
 - MCP integration and the `workflow`, `code-review`, `monitor` and `loop` skills.
 
 QuickJS scripts have no direct file, network or process access. Agents perform
@@ -56,11 +54,9 @@ To update, close processes using the installation and run the new ZIP installer.
 `uninstall` preserves runs. `uninstall --purge` removes eligible runs while
 preserving worktrees, unreadable data and unrelated changes with a warning.
 
-The [release receipt](specs/evidence/bug-fixes-release.json) identifies the current
-local ZIP and its exact source commit. Packaging passes on both platforms and
-Windows smoke passes; Linux authenticated smoke and other native acceptance
-steps remain open. The local installed plugin can still be older when a live
-MCP process prevents replacement; package validation does not prove installation.
+See the [verification record](specs/verificacion-final.md) for the current local
+ZIP, source commit and checksum. Installation can remain on an earlier build
+while a live MCP process prevents replacement.
 
 ## Use from Codex
 
@@ -87,9 +83,9 @@ and loop tools.
 it reviews working-tree changes against HEAD, including untracked files. That
 is not a whole-repository audit. It supports `low`, `medium`, `high`, `xhigh`
 and `max`, but not PR numbers, `ultra`, publishing comments or applying fixes.
-A project or personal workflow can override the included definition; check its
-origin and sandbox in the preview. Preview origin values are `builtin`,
-`project` and `personal`; `incluido` is accepted only for legacy compatibility.
+A project or personal workflow can override the built-in definition. Check
+its origin and sandbox in the preview. Workflow origins are `builtin`,
+`project` and `personal`.
 
 In direct Codex sessions the skill receives results through `workflow_wait` in
 the current turn. Idle-session notifications require `codex-wf session`.
@@ -99,10 +95,39 @@ If the panel cannot open, the tool returns a manual command. Closing the panel
 with `q` leaves the runner active. Windows can deny process breakaway, in which
 case closing the host may interrupt the runner.
 
-The [usage guide](docs/guia.md) and [troubleshooting guide](docs/solucion-de-problemas.md)
-currently provide additional instructions in Spanish. The [examples](examples/)
-cover quota-free execution, agent types, review and child workflows. Examples
-that launch agents consume quota and require an explicit execution request.
+## Built-in workflows
+
+Launch with `codex-wf run --name <name> --args <JSON>` or `workflow_run` with
+`name` and JSON `args`.
+
+| Workflow | Purpose |
+|---|---|
+| `code-review` | Review a Git scope and verify findings. |
+| `bug-hunt` | Audit correctness and reliability across paths. |
+| `refactor-worktrees` | Edit named path groups in independent worktrees. |
+| `test-coverage` | Find coverage gaps and generate reviewed test patches. |
+| `deep-research` | Answer a repository question with checked file and line citations. |
+
+Check a retained patch with `codex-wf apply <runId> <agentId> --check`.
+Run the same command without `--check` to apply it. See the
+[script API](skills/workflow/references/api.md) for options and examples.
+
+## Dashboards
+
+`codex-wf watch [runId]` opens the terminal dashboard. Navigate with arrows,
+Enter and Esc. Use `l` for logs, `o` for the result, `t` for trace, `/` to search,
+`c` to copy, `r` to retry and `R` to choose model and effort. The launcher
+supports tmux, Windows Terminal, WezTerm, Kitty, Zellij and a Windows console
+window. Ghostty and integrated VS Code or Cursor terminals use the manual command.
+
+`codex-wf ui [runId] --port 0` prints a loopback URL with an access token.
+The page shows activity, approvals and results up to 2 MiB. Set
+`panel.preferred = "web"` to select it in the launcher. See the
+[usage guide](docs/guia.md) for the full key map and terminal requirements.
+
+The examples cover quota-free execution, agent types, review and child
+workflows. Examples that launch agents consume quota and require an explicit
+execution request. [Examples](examples/) · [Troubleshooting in Spanish](docs/solucion-de-problemas.md)
 
 ## Security and cost
 

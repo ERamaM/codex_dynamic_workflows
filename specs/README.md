@@ -2,15 +2,15 @@
 
 **Objetivo:** dar a Codex workflows dirigidos por scripts, con muchos agentes en segundo plano, panel en terminal y reanudación, en PowerShell y WSL bash.
 
-**Arquitectura:** un binario Rust ejecuta scripts JavaScript en QuickJS embebido y lanza cada agente como un proceso `codex exec --json`. El panel lee los archivos de la ejecución y envía órdenes por un canal local. Codex lo lanza mediante una skill y un servidor MCP.
+**Arquitectura:** un binario Rust ejecuta scripts JavaScript/TypeScript en QuickJS embebido y lanza agentes vía `AgentBackend` (`codex exec --json` en v1; `codex app-server` compartido con fallback a `exec` en v2/M12). El panel lee los archivos de la ejecución y envía órdenes por un canal local. Codex lo lanza mediante una skill y un servidor MCP.
 
 **Tecnología:** Rust 1.99, tokio, rquickjs, oxc_parser, ratatui, crossterm, rmcp, sha2, jsonschema, clap.
 
-**Diseño:** [`00-diseno.md`](00-diseno.md). Es la fuente de verdad. Lee el diseño y el plan del hito antes de empezar.
+**Diseño:** [`00-diseno.md`](00-diseno.md) (v1, M0–M8) y [`01-diseno-v2.md`](01-diseno-v2.md) (v2, M9–M14, con cambios rompedores explícitos). Lee el diseño correspondiente y el plan del hito antes de empezar.
 
 ## Cómo trabajar
 
-M0 a M8 están implementados. **M8 tiene aceptación nativa parcial por D2/D8 y visual P1**, detalladas en `verificacion-final.md`; CI y package pasan en Windows y WSL. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+M0 a M13 están implementados (ver `verificacion-final.md`). El hito **M14** recoge la remediación de todos los hallazgos críticos, altos y medios de la revisión adversarial de v2. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
 
 No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 
@@ -25,6 +25,12 @@ No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprob
 | 6 | [M6: Monitor y loop](M6-monitor-loop.md) | `monitor_start`, `$loop`, recordatorios y cron |
 | 7 | [M7: Empaquetado](M7-empaquetado.md) | Un zip autocontenido que se instala de una vez |
 | 8 | [M8: Inspección y composición](M8-inspeccion-y-composicion.md) | Actividad y modelo en el panel, `agentType`, `workflow()` y `code-review` |
+| 9 | [M9: Endurecimiento y bugs](M9-endurecimiento-y-bugs.md) | Corrección TDD de todos los bugs críticos, altos y medios de la auditoría |
+| 10 | [M10: MCP v2, config y DX](M10-mcp-config-y-dx.md) | `workflow_run`, `notifications/progress`, tools dinámicas, `config.toml` y skills concisas |
+| 11 | [M11: Motor v2](M11-motor-v2.md) | `repo.*` determinista, errores tipados, TS + `argsSchema`, AIMD 429, worktrees nombrados y `RunSink` rápido |
+| 12 | [M12: Backend `app-server`](M12-backend-app-server.md) | `AppServerBackend`, streaming, multi-turno, aprobaciones TUI y tokens cacheados/razonamiento |
+| 13 | [M13: Panel v2 y workflows](M13-panel-v2-y-workflows.md) | TUI operativa v2, más terminales, `codex-wf ui`, `code-review` v2 y catálogo built-in |
+| 14 | [M14: Remediación v2](M14-remediacion-v2.md) | Corrección TDD de hallazgos de la revisión adversarial de M9–M13 |
 
 Para cada tarea:
 1. Escribe el test que se indica y comprueba que falla.
@@ -42,9 +48,11 @@ Mantén siempre al día `specs/verificacion-final.md`, y haz commit de él tras 
 
 ## Decidir sin parar
 
-Si M0 contradice el diseño, aplica la decisión indicada en su plan. Si no la hay, elige la opción más conservadora que respete las restricciones globales, actualiza `00-diseno.md` en el mismo commit, anótalo en `verificacion-final.md` y sigue.
+Si una verificación real contradice el diseño, aplica la decisión indicada en su plan. Si no la hay, elige la opción más conservadora que respete las restricciones globales, actualiza `01-diseno-v2.md` (o `00-diseno.md` para v1) en el mismo commit, anótalo en `verificacion-final.md` y sigue.
 
-Una funcionalidad inviable se retira de v1 y se anota. Nunca se simula ni se da por hecha.
+En M9–M13 están expresamente autorizados los cambios rompedores documentados en [`01-diseno-v2.md`](01-diseno-v2.md) (unificación MCP `workflow_run`/`workflow_control`, refactor de `AgentBackend`, eventos v2, etc.), siempre conservando todas las restricciones globales de seguridad y calidad.
+
+Una funcionalidad inviable se retira y se anota. Nunca se simula ni se da por hecha.
 
 ## Bloqueos
 
@@ -72,10 +80,11 @@ No reintentes en bucle una acción denegada: prueba una alternativa permitida o 
 - Presupuestos de tokens desactivados por defecto; solo se activan si el usuario pide un límite explícito.
 - Estado en `~/.codex-wf/`. Workflows de proyecto en `<repo>/.codex-wf/workflows/`.
 - Concurrencia por defecto `max(1, min(6, CPUs - 2))`, hasta 16. Máximo de 1000 agentes por ejecución y 4096 elementos en `parallel` o `pipeline`.
-- Los scripts tienen 64 MiB de memoria, sin `import`, temporizadores, archivos, red ni procesos. `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error.
-- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan una vez al cerrar M2, M4, M5, M6, M7 y M8; repítelos solo si un fallo lo exige. M8 Tarea 1 hace además una captura real de eventos.
-- **Autocontenido:** para usar `codex-wf` no hacen falta Node, Rust, un compilador, Python ni runtimes de C. Solo hace falta Codex; Git, Windows Terminal y tmux son opcionales.
+- Los scripts tienen 64 MiB de memoria (y techo compartido en hijos en M11), sin `import`, temporizadores, acceso directo a archivos, red ni procesos; en M11 el host expone únicamente el namespace determinista read-only `repo.*` acotado a `cwd` y grabado en journal. `Date.now()`, `Math.random()` y `new Date()` sin argumentos lanzan un error.
+- Los tests normales no lanzan Codex ni usan la red. Los fin a fin llevan `#[ignore]`, requieren `CODEX_WF_E2E=1` y se ejecutan solo al cerrar los hitos que lo indiquen (en v2: únicamente al cerrar M12/M13 si hay login válido, máximo 3 workflows cortos; si falla auth/política se anota como bloqueo sin repetir en bucle).
+- **Autocontenido:** para usar `codex-wf` no hacen falta Node, Rust, un compilador, Python ni runtimes de C. Solo hace falta Codex; Git, Windows Terminal, tmux, WezTerm, Kitty y Zellij son opcionales.
 - Los límites aplicados nunca son silenciosos: aparecen en el log y en el resultado.
+- En M10 se retira `spikes/m0/mcp` de `[workspace] members` y en M12 se divide `AgentBackend` (motor) de `HostAdminBackend` (CLI/sesión/monitor).
 
 ## Estructura de crates
 

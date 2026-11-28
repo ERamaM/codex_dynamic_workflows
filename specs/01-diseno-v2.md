@@ -61,6 +61,7 @@ Cada hito mantiene la disciplina TDD del proyecto (test que falla → implementa
 | 11 | [M11: Motor de scripts v2](M11-motor-v2.md) | `repo.*` determinista, errores tipados, TypeScript + `argsSchema`, AIMD 429, reanudación flexible, worktrees nombrados, `RunSink` rápido | M9, M10 |
 | 12 | [M12: Backend `app-server` y tokens reales](M12-backend-app-server.md) | Split de `AgentBackend`, `AppServerBackend`, streaming, multi-turno, aprobaciones interactivas, tokens cacheados/razonamiento, `ProcessTree` unificado | M9, M11 |
 | 13 | [M13: Panel v2, terminales/web y workflows](M13-panel-v2-y-workflows.md) | TUI v2 completa, aprobación desde TUI, WezTerm/Kitty/Ghostty/Zellij, `codex-wf ui`, `code-review` v2 y catálogo built-in | M10, M11, M12 |
+| 14 | [M14: Remediación de auditoría v2](M14-remediacion-v2.md) | Cierre TDD de hallazgos críticos, altos y medios de la revisión adversarial de M9–M13 | M13 |
 
 ## 5. Resumen de hallazgos de la auditoría profunda (2026-11-27)
 
