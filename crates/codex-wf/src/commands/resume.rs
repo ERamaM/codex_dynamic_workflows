@@ -5,6 +5,7 @@ use wf_store::{RunDir, read_journal};
 /// # Errors
 /// Rejects live, completed-without-force or journal-less runs.
 pub fn validate_resume(dir: &RunDir, force: bool) -> Result<(), String> {
+    wf_store::RunLock::refuse_cleanup(dir).map_err(|error| error.to_string())?;
     let state = status(dir)?;
     if matches!(state.status.as_str(), "running" | "paused") {
         return Err("run is already running; use continue to remove a pause".into());

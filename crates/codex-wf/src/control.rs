@@ -77,6 +77,7 @@ async fn read_line(stream: impl tokio::io::AsyncRead + Unpin) -> Result<String, 
 pub async fn send(dir: &RunDir, command: &ControlCommand) -> Result<Value, String> {
     tokio::time::timeout(Duration::from_secs(5), async {
         let state = crate::runner::status(dir)?;
+        reject_inactive_agent_action(command, &state)?;
         let endpoint = state
             .endpoint
             .ok_or("runner is not alive; control unavailable")?;
@@ -148,6 +149,7 @@ fn handle_command(
     approvals: &ApprovalGate,
 ) -> Result<Value, String> {
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
+    reject_inactive_agent_action(&command, &state)?;
     if matches!(state.status.as_str(), "running" | "paused") {
         let changed = match command {
             ControlCommand::Pause => {
@@ -205,6 +207,26 @@ fn handle_command(
     serde_json::to_value(&*state).map_err(|error| error.to_string())
 }
 
+fn reject_inactive_agent_action(
+    command: &ControlCommand,
+    state: &RunnerState,
+) -> Result<(), String> {
+    if !matches!(state.status.as_str(), "running" | "paused")
+        && matches!(
+            command,
+            ControlCommand::StopAgent { .. }
+                | ControlCommand::RestartAgent { .. }
+                | ControlCommand::RespondApproval { .. }
+        )
+    {
+        return Err(format!(
+            "run is {}; agent actions and approval responses are unavailable",
+            state.status
+        ));
+    }
+    Ok(())
+}
+
 pub(crate) async fn serve(
     mut accept: impl AsyncFnMut() -> io::Result<Stream>,
     dir: RunDir,
@@ -237,7 +259,7 @@ pub(crate) async fn serve(
     Ok(())
 }
 
-fn transient_accept(error: &io::Error) -> bool {
+pub(crate) fn transient_accept(error: &io::Error) -> bool {
     matches!(
         error.kind(),
         io::ErrorKind::Interrupted
@@ -258,6 +280,43 @@ mod tests {
         fn emit(&self, _: &wf_core::RunEvent) -> Result<(), String> {
             Ok(())
         }
+    }
+
+    #[test]
+    fn control_rejects_agent_actions_on_terminal_run() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let dir =
+            RunDir::create(root.path(), "terminal-control").map_err(|error| error.to_string())?;
+        let scheduler = Scheduler::new(
+            Arc::new(wf_core::fake::FakeBackend::new(Vec::new())),
+            wf_core::Limits::default(),
+            None,
+        )?;
+        let state = Mutex::new(RunnerState {
+            status: "completed".into(),
+            pid: None,
+            paused: false,
+            endpoint: None,
+            updated_at: None,
+        });
+        let approvals = ApprovalGate::new(false, Duration::ZERO, Arc::new(Silent));
+        for command in [
+            ControlCommand::StopAgent {
+                id: "agent-1".into(),
+            },
+            ControlCommand::RestartAgent {
+                id: "agent-1".into(),
+                model_override: None,
+                effort_override: None,
+            },
+            ControlCommand::RespondApproval {
+                request_id: "unavailable".into(),
+                decision: wf_core::ApprovalDecision::Deny { reason: None },
+            },
+        ] {
+            assert!(handle_command(command, &dir, &scheduler, &state, &approvals).is_err());
+        }
+        Ok(())
     }
 
     #[tokio::test]

@@ -12,14 +12,21 @@ pub fn uninstall(paths: &InstallPaths) -> Result<InstallReport, String> {
 pub fn uninstall_with_purge(paths: &InstallPaths, purge: bool) -> Result<InstallReport, String> {
     let _lock = install::lock(paths)?;
     install::ensure_inactive(&paths.state_root)?;
-    let Some(manifest) = install::manifest(paths)? else {
+    let committed = install::manifest(paths)?;
+    let manifest_name = if committed.is_some() {
+        "install.json"
+    } else {
+        "install.pending.json"
+    };
+    let Some(manifest) = (match committed {
+        Some(manifest) => Some(manifest),
+        None => install::pending_manifest(paths)?,
+    }) else {
         let mut report = InstallReport::default();
         purge_runs(paths, purge, &mut report)?;
         return Ok(report);
     };
-    if manifest.home != paths.codex_home {
-        return Err("installation manifest belongs to another CODEX_HOME".into());
-    }
+    install::validate_manifests(paths, &[&manifest])?;
     let (before, mut doc) = install::config(paths)?;
     let mut report = InstallReport::default();
     if let Some(server) = doc.get("mcp_servers").and_then(|m| m.get("codex-wf")) {
@@ -60,7 +67,8 @@ pub fn uninstall_with_purge(paths: &InstallPaths, purge: bool) -> Result<Install
         }
     }
     if !preserve_installation {
-        fs::remove_file(paths.state_root.join("install.json")).map_err(|e| e.to_string())?;
+        fs::remove_file(paths.state_root.join(manifest_name)).map_err(|e| e.to_string())?;
+        report.changed = true;
     }
     Ok(report)
 }

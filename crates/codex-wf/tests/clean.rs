@@ -60,6 +60,27 @@ fn clean_skips_running_and_kept_worktrees() {
     drop(lease);
 }
 #[test]
+fn clean_recovers_orphaned_cleaning_marker_inside_runs() {
+    let root = tempfile::tempdir().unwrap();
+    let orphan = run(root.path(), "completed");
+    let active = run(root.path(), "completed");
+    let lease = RunLock::acquire(&active).unwrap();
+    for dir in [&orphan, &active] {
+        fs::write(dir.path().join(".cleaning"), []).unwrap();
+        assert!(RunLock::acquire(dir).is_err());
+    }
+    assert!(
+        commands::validate_resume(&orphan, true)
+            .unwrap_err()
+            .contains("manual cleanup")
+    );
+    let report = clean_runs(root.path(), &opts(true)).unwrap();
+    assert!(!orphan.path().exists(), "{report:?}");
+    assert!(active.path().exists());
+    drop(lease);
+}
+
+#[test]
 fn dry_run_deletes_nothing() {
     let root = tempfile::tempdir().unwrap();
     let dir = run(root.path(), "completed");

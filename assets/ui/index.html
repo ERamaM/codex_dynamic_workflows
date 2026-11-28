@@ -100,11 +100,14 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
 "use strict";
 const byId = id => document.getElementById(id);
 const token = new URLSearchParams(location.search).get("token");
+history.replaceState(null, "", "/");
 const stream = new EventSource("/events?token=" + encodeURIComponent(token ?? ""));
 const agents = new Map();
 const requests = new Map();
 let ready = false;
 let runStatus = "Loading run";
+let attempt = 0;
+let needsResult = false;
 
 function text(tag, value) {
   const node = document.createElement(tag);
@@ -217,9 +220,43 @@ function approval(event) {
   refreshControls();
 }
 
+function clearRequests() {
+  requests.clear();
+  byId("requests").replaceChildren();
+  byId("approvals").hidden = true;
+}
+
+function clearAgents() {
+  agents.clear();
+  byId("agents").replaceChildren();
+  byId("agents-empty").hidden = false;
+}
+
+function showResult(value) {
+  byId("result").hidden = false;
+  byId("result-text").textContent = value;
+}
+
+async function showSavedResult(revision) {
+  try {
+    const response = await fetch("/result", {headers: {"X-Codex-Wf-Token": token}});
+    if (response.status === 404) return;
+    const body = await response.json();
+    if (revision !== attempt) return;
+    if (!response.ok) throw new Error(body.error ?? "Saved result unavailable");
+    if (body.result != null) showResult(JSON.stringify(body.result, null, 2));
+  } catch (error) {
+    if (revision === attempt) showResult(error.message);
+  }
+}
+
 function observe(event) {
   switch (event.type) {
     case "run_started":
+      attempt += 1;
+      needsResult = true;
+      clearAgents();
+      clearRequests();
       byId("name").textContent = event.name || event.run_id;
       byId("result").hidden = true;
       setRunStatus("Running", "active");
@@ -268,13 +305,11 @@ function observe(event) {
       break;
     case "run_finished": {
       const type = event.status.type;
-      requests.clear();
-      byId("requests").replaceChildren();
-      byId("approvals").hidden = true;
+      clearRequests();
       setRunStatus(type[0].toUpperCase() + type.slice(1), type === "completed" ? "success" : "warning");
-      byId("result").hidden = false;
-      byId("result-text").textContent = event.result == null ?
-        (event.status.message ?? "No result was returned.") : JSON.stringify(event.result, null, 2);
+      needsResult = event.result == null;
+      showResult(needsResult ?
+        (event.status.message ?? "No result was returned.") : JSON.stringify(event.result, null, 2));
       break;
     }
   }
@@ -282,16 +317,31 @@ function observe(event) {
 
 stream.addEventListener("open", () => {
   ready = false;
-  agents.clear();
-  requests.clear();
-  for (const id of ["agents", "activity", "requests"]) byId(id).replaceChildren();
-  for (const id of ["agents-empty", "activity-empty"]) byId(id).hidden = false;
-  byId("approvals").hidden = true;
+  attempt += 1;
+  needsResult = true;
+  clearAgents();
+  clearRequests();
+  byId("activity").replaceChildren();
+  byId("activity-empty").hidden = false;
   byId("result").hidden = true;
   setRunStatus("Loading run");
   badge("connection", "Loading events", "active");
 });
 stream.addEventListener("run", message => observe(JSON.parse(message.data)));
+stream.addEventListener("status", message => {
+  const {status} = JSON.parse(message.data);
+  const live = status === "running" || status === "paused";
+  const label = status === "prepared" ? "Starting" : status[0].toUpperCase() + status.slice(1);
+  setRunStatus(label, status === "completed" ? "success" : status === "running" ? "active" : "warning");
+  if (!live && status !== "prepared") {
+    clearRequests();
+    if (status === "interrupted") showResult("The runner exited before finishing. Use resume to continue.");
+    else if (needsResult) {
+      needsResult = false;
+      void showSavedResult(attempt);
+    }
+  }
+});
 stream.addEventListener("ready", () => {
   ready = true;
   badge("connection", "Connected", "success");

@@ -414,9 +414,8 @@ fn run_cli(root: &std::path::Path, options: RunOptions) -> Result<(), String> {
     // Relative CLI script paths are relative to the caller, even with --cwd.
     let script_path = script
         .as_deref()
-        .map(std::path::Path::canonicalize)
-        .transpose()
-        .map_err(|error| error.to_string())?;
+        .map(crate::mcp::canonical_source_path)
+        .transpose()?;
     let request = crate::mcp::RunWorkflowRequest {
         script: None,
         script_path,

@@ -28,6 +28,7 @@ async fn fixture(dir: RunDir) -> (Dashboard, Arc<FixtureControls>) {
             token: "0".repeat(64),
             dir,
             controls: controls.clone(),
+            streams: Semaphore::new(STREAM_LIMIT),
         },
         controls,
     )
@@ -92,6 +93,16 @@ async fn web_ui_binds_loopback_only_and_rejects_missing_or_wrong_token() {
 async fn web_ui_streams_run_events_over_sse_and_proxies_control_commands() {
     let root = tempfile::tempdir().unwrap();
     let dir = RunDir::create(root.path(), "ui-sse").unwrap();
+    let _lease = wf_store::RunLock::acquire(&dir).unwrap();
+    crate::runner::RunnerState {
+        status: "running".into(),
+        paused: false,
+        pid: Some(std::process::id()),
+        endpoint: None,
+        updated_at: None,
+    }
+    .save(&dir)
+    .unwrap();
     wf_store::append_event(
         &dir,
         &RunEvent::Log {
@@ -115,13 +126,14 @@ async fn web_ui_streams_run_events_over_sse_and_proxies_control_commands() {
             .await
             .unwrap();
         let mut buffer = vec![];
-        while !String::from_utf8_lossy(&buffer).contains("observable fixture signal") {
+        while !String::from_utf8_lossy(&buffer).contains("\"status\":\"running\"") {
             let mut chunk = [0_u8; 512];
             let count = client.read(&mut chunk).await.unwrap();
             assert!(count > 0);
             buffer.extend_from_slice(&chunk[..count]);
         }
         assert!(String::from_utf8_lossy(&buffer).contains("text/event-stream"));
+        assert!(String::from_utf8_lossy(&buffer).contains("observable fixture signal"));
         let action = r#"{"command":"pause"}"#;
         let query_token = request(
             &dashboard,
@@ -167,4 +179,97 @@ async fn web_ui_streams_run_events_over_sse_and_proxies_control_commands() {
         command,
         ControlCommand::RegisterInteractive { ttl_secs: 0, .. }
     )));
+}
+
+#[tokio::test]
+async fn web_ui_serves_large_result_json_shows_interrupted_state_and_reserves_control_slots() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-result").unwrap();
+    let (dashboard, _) = fixture(dir.clone()).await;
+    let result = json!({"status":{"type":"completed"}, "result":"a".repeat(80 * 1024)});
+    crate::runner::write_json(&dir.result_path(), &result).unwrap();
+    let mut state = crate::runner::RunnerState {
+        status: "completed".into(),
+        paused: false,
+        pid: None,
+        endpoint: None,
+        updated_at: None,
+    };
+    state.save(&dir).unwrap();
+    let get = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nX-Codex-Wf-Token: {}\r\n\r\n",
+            dashboard.address, dashboard.token
+        )
+    };
+    let response = request(&dashboard, get("/result")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{}", &response[..32]);
+    assert_eq!(
+        serde_json::from_str::<Value>(response.split_once("\r\n\r\n").unwrap().1).unwrap(),
+        result
+    );
+    {
+        let _event_slots = dashboard
+            .streams
+            .try_acquire_many(u32::try_from(STREAM_LIMIT).unwrap())
+            .unwrap();
+        assert!(
+            request(&dashboard, get("/events"))
+                .await
+                .starts_with("HTTP/1.1 503")
+        );
+        let action = r#"{"command":"stop"}"#;
+        let response = request(&dashboard, format!(
+            "POST /control HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nX-Codex-Wf-Token: {}\r\nContent-Length: {}\r\n\r\n{action}",
+            dashboard.address, dashboard.address, dashboard.token, action.len()
+        )).await;
+        assert!(response.starts_with("HTTP/1.1 200"));
+    }
+    state.status = "running".into();
+    state.save(&dir).unwrap();
+    let (mut client, server) = tokio::io::duplex(16 * 1024);
+    let stop = CancellationToken::new();
+    let read = async {
+        client.write_all(get("/events").as_bytes()).await.unwrap();
+        let mut buffer = Vec::new();
+        while !String::from_utf8_lossy(&buffer).contains("\"status\":\"interrupted\"") {
+            let mut chunk = [0; 1024];
+            let count = client.read(&mut chunk).await.unwrap();
+            assert!(count > 0);
+            buffer.extend_from_slice(&chunk[..count]);
+        }
+        stop.cancel();
+    };
+    let ((), outcome) = time::timeout(Duration::from_secs(3), async {
+        tokio::join!(read, connection(server, &dashboard, stop.clone()))
+    })
+    .await
+    .unwrap();
+    outcome.unwrap();
+}
+
+#[tokio::test]
+async fn web_ui_retries_transient_accept_errors_and_clears_state_on_resume() {
+    let mut calls = 0;
+    let accepted = accept_with_retry(async || {
+        calls += 1;
+        if calls == 1 {
+            Err(io::Error::from(io::ErrorKind::Interrupted))
+        } else {
+            Ok(42)
+        }
+    })
+    .await;
+    assert_eq!(accepted.unwrap(), 42);
+    assert_eq!(calls, 2);
+    let resume = PAGE
+        .split_once("case \"run_started\":")
+        .unwrap()
+        .1
+        .split_once("break;")
+        .unwrap()
+        .0;
+    assert!(resume.contains("clearAgents();"));
+    assert!(resume.contains("clearRequests();"));
+    assert!(PAGE.contains("history.replaceState"));
 }

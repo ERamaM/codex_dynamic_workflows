@@ -100,13 +100,11 @@ pub(super) fn private(path: &Path) -> Result<(), String> {
     {
         use windows_acl::{
             acl::{ACL, AceType},
-            helper::{current_user, name_to_sid, sid_to_string, string_to_sid},
+            helper::string_to_sid,
         };
         let path = path.to_str().ok_or("smoke directory must be Unicode")?;
-        let user = current_user().ok_or("cannot identify smoke owner")?;
-        let mut sid = name_to_sid(&user, None).map_err(|e| format!("smoke owner SID: {e}"))?;
-        let owner =
-            sid_to_string(sid.as_mut_ptr().cast()).map_err(|e| format!("smoke SID: {e}"))?;
+        let owner = process_user_sid()?;
+        let mut sid = string_to_sid(&owner).map_err(|e| format!("smoke owner SID: {e}"))?;
         let mut acl = ACL::from_file_path(path, false).map_err(|e| format!("smoke ACL: {e}"))?;
         acl.allow(sid.as_mut_ptr().cast(), true, 0x001f_01ff)
             .map_err(|e| format!("smoke owner grant: {e}"))?;
@@ -130,4 +128,48 @@ pub(super) fn private(path: &Path) -> Result<(), String> {
         }
     }
     Ok(())
+}
+
+#[cfg(windows)]
+fn process_user_sid() -> Result<String, String> {
+    use winsafe::{HPROCESS, TokenInfo, co};
+    let token = HPROCESS::GetCurrentProcess()
+        .OpenProcessToken(co::TOKEN::QUERY)
+        .map_err(|error| format!("open smoke process token: {error}"))?;
+    let info = token
+        .GetTokenInformation(co::TOKEN_INFORMATION_CLASS::User)
+        .map_err(|error| format!("read smoke process SID: {error}"))?;
+    let TokenInfo::User(user) = info else {
+        return Err("smoke process token did not return a user SID".into());
+    };
+    let sid = user.User.Sid().ok_or("smoke process user SID missing")?;
+    winsafe::ConvertSidToStringSid(sid)
+        .map_err(|error| format!("convert smoke process SID: {error}"))
+}
+
+#[cfg(windows)]
+pub(super) fn process_alive(pid: u32) -> Result<bool, String> {
+    use winsafe::{HPROCESS, co};
+    let process = match HPROCESS::OpenProcess(co::PROCESS::SYNCHRONIZE, false, pid) {
+        Ok(process) => process,
+        Err(co::ERROR::INVALID_PARAMETER) => return Ok(false),
+        Err(error) => return Err(format!("open smoke runner process {pid}: {error}")),
+    };
+    process
+        .WaitForSingleObject(Some(0))
+        .map(|wait| wait == co::WAIT::TIMEOUT)
+        .map_err(|error| format!("probe smoke runner process {pid}: {error}"))
+}
+
+#[cfg(unix)]
+pub(super) fn process_alive(pid: u32) -> Result<bool, String> {
+    match fs::read_to_string(format!("/proc/{pid}/stat")) {
+        Ok(stat) => stat
+            .rsplit_once(") ")
+            .and_then(|(_, fields)| fields.chars().next())
+            .map(|state| !matches!(state, 'Z' | 'X'))
+            .ok_or_else(|| format!("invalid smoke runner process status for {pid}")),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(format!("probe smoke runner process {pid}: {error}")),
+    }
 }

@@ -8,6 +8,8 @@ impl Drop for StagedRun {
     fn drop(&mut self) {
         if let Some(dir) = &self.0
             && wf_store::refuse_links(dir.path()).is_ok()
+            && !crate::runner::startup_pending(dir)
+            && wf_store::RunLock::is_held(dir).is_ok_and(|held| !held)
         {
             let _ = std::fs::remove_dir_all(dir.path());
         }
@@ -31,8 +33,8 @@ pub(super) fn launch_candidate(
         launch_resume(candidate, original, expected, launch)?;
         commands::run_id(original)
     } else {
-        staging.0 = None;
         launch(candidate)?;
+        staging.0 = None;
         commands::run_id(candidate)
     }
 }

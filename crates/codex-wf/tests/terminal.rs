@@ -126,7 +126,7 @@ fn wt_command_escapes_semicolons_and_strips_windows_verbatim_prefix() {
     let mut env = env(Platform::Windows);
     env.wt_session = Some("session".into());
     env.executable = PathBuf::from(r"\\?\C:\Tools;bin\codex-wf.exe");
-    let cwd = Path::new(r"\\?\C:\Repo;work");
+    let cwd = Path::new(r"\\?\C:\Repo;work\;child");
     let PanelPlan::WindowsTerminal(command) = plan_panel(&env, "run-test", cwd) else {
         unreachable!()
     };
@@ -134,7 +134,7 @@ fn wt_command_escapes_semicolons_and_strips_windows_verbatim_prefix() {
         command
             .args
             .windows(2)
-            .any(|args| args == ["-d", r"C:\Repo\;work"])
+            .any(|args| args == ["-d", r"C:\Repo\;work\\;child"])
     );
     assert!(
         command
@@ -142,7 +142,7 @@ fn wt_command_escapes_semicolons_and_strips_windows_verbatim_prefix() {
             .iter()
             .any(|arg| arg == r"C:\Tools\;bin\codex-wf.exe")
     );
-    assert_eq!(command.cwd, PathBuf::from(r"C:\Repo;work"));
+    assert_eq!(command.cwd, PathBuf::from(r"C:\Repo;work\;child"));
     assert_eq!(command.args.iter().filter(|arg| *arg == ";").count(), 1);
 }
 

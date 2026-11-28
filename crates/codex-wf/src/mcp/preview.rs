@@ -84,9 +84,8 @@ pub(crate) fn inspect(
     let resume_fingerprint = resume
         .as_ref()
         .map(|dir| {
-            let fingerprint = super::commit::resume_fingerprint(dir)?;
             commands::validate_resume(dir, request.force)?;
-            Ok::<_, String>(fingerprint)
+            super::commit::resume_fingerprint(dir)
         })
         .transpose()?;
     let previous = resume.as_ref().map(RunConfig::load).transpose()?;
@@ -108,14 +107,8 @@ pub(crate) fn inspect(
         source,
         source_path,
         origin,
-    } = select_source(
-        &mut request,
-        root,
-        &cwd,
-        resume.as_ref(),
-        previous.as_ref(),
-        selectors,
-    )?;
+        warning,
+    } = select_source(&mut request, root, &cwd, resume.as_ref(), previous.as_ref())?;
     // Parsing precedes state creation, including sandbox ceiling validation.
     let script = parse_selected(
         &source,
@@ -139,11 +132,7 @@ pub(crate) fn inspect(
     config.max_concurrent = request
         .max_concurrent
         .or_else(|| previous.as_ref().and_then(|config| config.max_concurrent));
-    config.source_path = source_path.or_else(|| {
-        previous
-            .as_ref()
-            .and_then(|config| config.source_path.clone())
-    });
+    config.source_path = source_path;
     config.source_origin = origin;
     config.typescript = script.is_typescript();
     if let Some(WorkflowOwner::Hosted(session)) = &owner {
@@ -164,6 +153,9 @@ pub(crate) fn inspect(
     let (mut preview, references) =
         commands::preview_data(root, &script.meta, &config, &source, resume.as_ref())?;
     config.prepared_references = references;
+    if let Some(warning) = warning {
+        writeln!(preview, "WARNING: {warning}").map_err(|error| error.to_string())?;
+    }
     describe_completion(&mut preview, &config)?;
     if let Some(original) = &resume {
         append_resume_preview(&mut preview, original, &config)?;
@@ -282,6 +274,7 @@ struct SelectedSource {
     source: String,
     source_path: Option<PathBuf>,
     origin: Option<String>,
+    warning: Option<String>,
 }
 fn select_source(
     request: &mut RunWorkflowRequest,
@@ -289,7 +282,6 @@ fn select_source(
     cwd: &std::path::Path,
     resume: Option<&wf_store::RunDir>,
     previous: Option<&RunConfig>,
-    selectors: usize,
 ) -> Result<SelectedSource, String> {
     let saved = request
         .name
@@ -312,41 +304,63 @@ fn select_source(
                 .and_then(|workflow| workflow.source.file_path().map(PathBuf::from))
         })
         .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
-        .map(|p| wf_store::canonicalize_display(&p).map_err(|e| e.to_string()))
+        .map(|p| canonical_source_path(&p))
         .transpose()?;
     let source = if let Some(script) = request.script.take() {
         script
     } else if let Some(path) = &source_path {
-        wf_store::WorkflowSourceRef::File(path.clone())
-            .read_text()
-            .map_err(|e| e.to_string())?
+        read_source(path)?
     } else if let Some(saved) = &saved {
         saved.source.read_text().map_err(|e| e.to_string())?
     } else if let Some(dir) = &resume {
-        let path = previous
-            .as_ref()
-            .and_then(|c| c.source_path.clone())
-            .unwrap_or_else(|| dir.script_path());
-        std::fs::read_to_string(path).map_err(|e| e.to_string())?
+        return resume_source(dir, previous);
     } else {
         return Err("script is required".into());
     };
-    let origin = saved
-        .as_ref()
-        .map(wf_store::SavedWorkflow::origin)
-        .or_else(|| {
-            if selectors == 0 {
-                previous
-                    .as_ref()
-                    .and_then(|previous| previous.source_origin.clone())
-            } else {
-                None
-            }
-        });
+    let origin = saved.as_ref().map(wf_store::SavedWorkflow::origin);
     Ok(SelectedSource {
         source,
         source_path,
         origin,
+        warning: None,
+    })
+}
+
+pub(crate) fn canonical_source_path(path: &Path) -> Result<PathBuf, String> {
+    wf_store::refuse_links(path).map_err(|error| error.to_string())?;
+    wf_store::canonicalize_display(path).map_err(|error| error.to_string())
+}
+
+fn read_source(path: &Path) -> Result<String, String> {
+    wf_store::WorkflowSourceRef::File(path.to_owned())
+        .read_text()
+        .map_err(|error| error.to_string())
+}
+
+fn resume_source(
+    dir: &wf_store::RunDir,
+    previous: Option<&RunConfig>,
+) -> Result<SelectedSource, String> {
+    let source_path = previous.and_then(|run| run.source_path.clone());
+    let origin = previous.and_then(|run| run.source_origin.clone());
+    let mut warning = None;
+    let mut path = dir.script_path();
+    if let Some(original) = &source_path {
+        wf_store::refuse_links(original).map_err(|error| error.to_string())?;
+        if original.try_exists().map_err(|error| error.to_string())? {
+            path = canonical_source_path(original)?;
+        } else {
+            warning = Some(format!(
+                "Original workflow source {} is missing. Using the saved script.",
+                original.display()
+            ));
+        }
+    }
+    Ok(SelectedSource {
+        source: read_source(&path)?,
+        source_path,
+        origin,
+        warning,
     })
 }
 
@@ -385,4 +399,57 @@ fn append_resume_preview(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn resume_falls_back_to_saved_script_when_source_deleted_and_clears_path_on_inline_override()
+    -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let path = root.path().join("original.ts");
+        let source =
+            "export const meta={name:'saved',description:'test'}; return Array<number>(3).length;";
+        let mut config = RunConfig::new(root.path().into(), Value::Null, None);
+        config.source_path = Some(path.clone());
+        std::fs::write(&path, source).map_err(|error| error.to_string())?;
+        let dir = commands::prepare_run(root.path(), source, &config)?;
+        wf_store::RunSink::acquire(&dir)
+            .map_err(|error| error.to_string())?
+            .record_revision(1, commands::digest(source.as_bytes()))?;
+        std::fs::remove_file(&path).map_err(|error| error.to_string())?;
+        let mut request = RunWorkflowRequest {
+            resume_from: Some(commands::run_id(&dir)?),
+            ..Default::default()
+        };
+        request.script =
+            Some("export const meta={name:'inline',description:'test'}; return 2;".into());
+        let inline = inspect(root.path(), request.clone(), None)?;
+        assert_eq!(inline.config.source_path, None);
+        assert!(!inline.config.typescript);
+        request.script = None;
+        let fallback = inspect(root.path(), request, None)?;
+        assert_eq!(fallback.source, source);
+        assert_eq!(fallback.config.source_path, Some(path));
+        assert!(fallback.preview.contains("saved script"));
+        assert!(fallback.config.typescript);
+        Ok(())
+    }
+
+    #[test]
+    fn unsuccessful_first_launch_removes_staged_candidate() -> Result<(), String> {
+        let root = tempfile::tempdir().map_err(|error| error.to_string())?;
+        let request = RunWorkflowRequest {
+            cwd: Some(root.path().into()),
+            script: Some("export const meta={name:'launch',description:'test'}; return 2;".into()),
+            ..Default::default()
+        };
+        let error =
+            inspect(root.path(), request, None)?.launch(|_| Err("fixture launch failed".into()));
+        assert_eq!(error, Err("fixture launch failed".into()));
+        assert_eq!(commands::list_runs(root.path())?.len(), 0);
+        Ok(())
+    }
 }

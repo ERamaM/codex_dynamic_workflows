@@ -203,6 +203,8 @@
 - `control_rejects_agent_actions_on_terminal_run`.
 - `smoke_lock_probe_uses_shared_lock_and_fails_fast_on_pre_lock_crash`.
 
+**Progreso:** implementada. El panel web sirve resultados de hasta 2 MiB y detecta interrupciones a partir del lease. Reserva capacidad para peticiones de control y reduce el sondeo al terminar una ejecución. La limpieza recupera marcadores huérfanos, la reanudación advierte cuando usa la copia guardada y la fuente inline reemplaza la ruta previa. El instalador, el diagnóstico y las comprobaciones de paquetes tienen regresiones con directorios temporales y procesos locales.
+
 **Commit:** `fix(cli,ui,xtask): fix terminal env_vars, web UI large results/state, clean recovery and resume fallback`
 
 ---

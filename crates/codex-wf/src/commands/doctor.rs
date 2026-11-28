@@ -65,7 +65,7 @@ fn inspect(
     cwd: &Path,
 ) -> DoctorReport {
     let mut report = DoctorReport::default();
-    check_workflow_config(&mut report, paths, cwd);
+    let panel = check_workflow_config(&mut report, paths, cwd);
     let app_server = version
         .as_ref()
         .map_err(Clone::clone)
@@ -128,16 +128,14 @@ fn inspect(
     match crate::terminal::TerminalEnv::current(paths.state_root.clone()) {
         Ok(env) => {
             use crate::terminal::PanelPlan;
-            let (level, message) = match crate::terminal::plan_panel(&env, "doctor", cwd) {
-                PanelPlan::Tmux(_) => ("ok", "tmux split"),
-                PanelPlan::WindowsTerminal(_) => ("ok", "Windows Terminal split"),
-                PanelPlan::NativeSplit { terminal, .. } => ("ok", terminal),
-                PanelPlan::NewWindow(_) => ("ok", "Separate native console"),
-                PanelPlan::Manual { .. } => (
-                    "warning",
-                    "No automatic panel; manual watch command available",
-                ),
-            };
+            let (level, message) =
+                match crate::terminal::plan_configured_panel(&env, "doctor", cwd, &panel) {
+                    PanelPlan::Tmux(_) => ("ok", "tmux split".into()),
+                    PanelPlan::WindowsTerminal(_) => ("ok", "Windows Terminal split".into()),
+                    PanelPlan::NativeSplit { terminal, .. } => ("ok", terminal.into()),
+                    PanelPlan::NewWindow(_) => ("ok", "Separate native console".into()),
+                    PanelPlan::Manual { reason, .. } => ("warning", reason),
+                };
             report.add("terminal", level, message);
         }
         Err(error) => report.add("terminal", "warning", error),
@@ -237,7 +235,11 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
     }
 }
 
-fn check_workflow_config(report: &mut DoctorReport, paths: &InstallPaths, cwd: &Path) {
+fn check_workflow_config(
+    report: &mut DoctorReport,
+    paths: &InstallPaths,
+    cwd: &Path,
+) -> wf_core::config::PanelConfig {
     match wf_store::config::load(&paths.state_root, cwd) {
         Ok(config) => {
             report.add(
@@ -268,7 +270,11 @@ fn check_workflow_config(report: &mut DoctorReport, paths: &InstallPaths, cwd: &
                     format!("{} eligible runs", cleanup.candidates.len()),
                 );
             }
+            config.panel
         }
-        Err(error) => report.add("workflow_config", "error", error),
+        Err(error) => {
+            report.add("workflow_config", "error", error);
+            wf_core::config::PanelConfig::default()
+        }
     }
 }

@@ -29,6 +29,12 @@ pub(super) const ENV_VARS: &[&str] = &[
     "WSL_DISTRO_NAME",
     "TMUX",
     "TMUX_PANE",
+    "WEZTERM_PANE",
+    "KITTY_WINDOW_ID",
+    "KITTY_LISTEN_ON",
+    "ZELLIJ",
+    "TERM_PROGRAM",
+    "VSCODE_PID",
     "CODEX_WF_CODEX",
     // The MCP server selects watch tools only for a matching live host.
     "CODEX_WF_SESSION_HOST",
@@ -245,21 +251,24 @@ pub(super) fn owned_server(paths: &InstallPaths, manifest: &Manifest, item: &Ite
     if !same_server(&manifest.server, item) {
         return false;
     }
-    manifest.server.trim_start().starts_with('{')
-        || item
-            .get("env")
-            .and_then(Item::as_table_like)
-            .is_some_and(|env| {
-                env.len() == 2
-                    && [
-                        ("CODEX_HOME", &paths.codex_home),
-                        ("CODEX_WF_HOME", &paths.state_root),
-                    ]
-                    .into_iter()
-                    .all(|(key, path)| {
-                        env.get(key).and_then(Item::as_str).map(Path::new) == Some(path.as_path())
-                    })
-            })
+    let Ok(serialized) = item.clone().into_value() else {
+        return false;
+    };
+    Item::Value(serialized)
+        .as_table_like()
+        .and_then(|server| server.get("env"))
+        .and_then(Item::as_table_like)
+        .is_some_and(|env| {
+            env.len() == 2
+                && [
+                    ("CODEX_HOME", &paths.codex_home),
+                    ("CODEX_WF_HOME", &paths.state_root),
+                ]
+                .into_iter()
+                .all(|(key, path)| {
+                    env.get(key).and_then(Item::as_str).map(Path::new) == Some(path.as_path())
+                })
+        })
 }
 pub(super) fn config(paths: &InstallPaths) -> Result<(Option<Vec<u8>>, DocumentMut), String> {
     let bytes = read_file(&paths.codex_home, &paths.codex_home.join("config.toml"))?;
@@ -401,7 +410,10 @@ pub async fn install(
     Ok(report)
 }
 
-fn validate_manifests(paths: &InstallPaths, manifests: &[&Manifest]) -> Result<(), String> {
+pub(super) fn validate_manifests(
+    paths: &InstallPaths,
+    manifests: &[&Manifest],
+) -> Result<(), String> {
     for manifest in manifests {
         if manifest.home != paths.codex_home || manifest.executable != paths.installed_binary() {
             return Err("state root belongs to a different installation".into());

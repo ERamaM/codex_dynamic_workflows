@@ -6,7 +6,7 @@ mod result;
 mod tools;
 pub mod watch;
 pub use completion::wait_for_result;
-pub(crate) use preview::inspect;
 pub use preview::{RunWorkflowRequest, ValidatedWorkflow, inspect_workflow};
+pub(crate) use preview::{canonical_source_path, inspect};
 pub use result::result_envelope;
 pub use tools::{McpServer, serve};

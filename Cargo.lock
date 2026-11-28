@@ -3737,6 +3737,7 @@ dependencies = [
  "tempfile",
  "wf-core",
  "windows-acl",
+ "winsafe",
  "zip",
 ]
 

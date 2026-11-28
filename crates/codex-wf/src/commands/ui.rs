@@ -1,9 +1,16 @@
 use serde_json::{Value, json};
-use std::{io, net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use std::{
+    io,
+    net::SocketAddr,
+    path::Path,
+    sync::Arc,
+    time::{Duration, SystemTime},
+};
 use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::TcpListener,
+    sync::{Semaphore, watch},
     task::JoinSet,
     time::{self, MissedTickBehavior},
 };
@@ -19,8 +26,10 @@ const PAGE: &str = include_str!(concat!(
 const IO_TIMEOUT: Duration = Duration::from_secs(5);
 const HEADER_LIMIT: usize = 8 * 1024;
 const BODY_LIMIT: usize = 64 * 1024;
+const RESULT_LIMIT: u64 = 2 * 1024 * 1024;
 const BATCH_SIZE: usize = 32;
 const CONNECTION_LIMIT: usize = 32;
+const STREAM_LIMIT: usize = 16;
 
 const SECURITY: &str = concat!(
     "Cache-Control: no-store\r\n",
@@ -52,10 +61,22 @@ struct Dashboard {
     token: String,
     dir: RunDir,
     controls: Arc<dyn Controls>,
+    streams: Semaphore,
 }
 
 async fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await
+}
+
+async fn accept_with_retry<T>(mut accept: impl AsyncFnMut() -> io::Result<T>) -> io::Result<T> {
+    loop {
+        match accept().await {
+            Err(error) if crate::control::transient_accept(&error) => {
+                time::sleep(Duration::from_millis(25)).await;
+            }
+            outcome => return outcome,
+        }
+    }
 }
 
 pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), String> {
@@ -72,6 +93,7 @@ pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), 
         address,
         token,
         controls: Arc::new(dir.clone()),
+        streams: Semaphore::new(STREAM_LIMIT),
         dir,
     });
     let stop = CancellationToken::new();
@@ -82,7 +104,7 @@ pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), 
         tokio::select! {
             outcome = &mut signal => break outcome,
             Some(_) = clients.join_next(), if !clients.is_empty() => {}
-            incoming = listener.accept(), if clients.len() < CONNECTION_LIMIT => {
+            incoming = accept_with_retry(async || listener.accept().await), if clients.len() < CONNECTION_LIMIT => {
                 match incoming {
                     Ok((stream, peer)) if peer.ip().is_loopback() => {
                         let dashboard = Arc::clone(&dashboard);
@@ -107,6 +129,7 @@ pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), 
 enum Route {
     Page,
     Events,
+    Result,
     Control(usize),
 }
 
@@ -158,6 +181,7 @@ fn route(head: &[u8], dashboard: &Dashboard) -> Result<Route, &'static str> {
             match path {
                 "/" => Ok(Route::Page),
                 "/events" => Ok(Route::Events),
+                "/result" => Ok(Route::Result),
                 _ => Err("404 Not Found"),
             }
         }
@@ -225,7 +249,19 @@ async fn connection(
     };
     match route {
         Ok(Route::Page) => reply(stream, OK, "text/html; charset=utf-8", PAGE.as_bytes()).await,
-        Ok(Route::Events) => events(stream, dashboard, stop).await,
+        Ok(Route::Events) => match dashboard.streams.try_acquire() {
+            Ok(_permit) => events(stream, dashboard, stop).await,
+            Err(_) => {
+                reply(
+                    stream,
+                    "503 Service Unavailable",
+                    "text/plain; charset=utf-8",
+                    b"All dashboard event slots are occupied",
+                )
+                .await
+            }
+        },
+        Ok(Route::Result) => result(stream, &dashboard.dir).await,
         Ok(Route::Control(length)) => control(stream, dashboard, length).await,
         Err(status) => {
             reply(
@@ -237,6 +273,51 @@ async fn connection(
             .await
         }
     }
+}
+
+async fn result(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()> {
+    let current = state(dir.clone()).await?;
+    if !current.terminal() || current.status == "interrupted" {
+        return reply(
+            output,
+            "404 Not Found",
+            "application/json",
+            br#"{"error":"No saved result for the current attempt"}"#,
+        )
+        .await;
+    }
+    let path = dir.result_path();
+    let (status, body) = match tokio::fs::symlink_metadata(&path).await {
+        Ok(metadata) if metadata.is_file() => {
+            if metadata.len() > RESULT_LIMIT {
+                return result_too_large(output).await;
+            }
+            let mut bytes = Vec::new();
+            timed(async {
+                tokio::fs::File::open(&path)
+                    .await?
+                    .take(RESULT_LIMIT + 1)
+                    .read_to_end(&mut bytes)
+                    .await
+            })
+            .await?;
+            if bytes.len() as u64 > RESULT_LIMIT {
+                return result_too_large(output).await;
+            }
+            (OK, bytes)
+        }
+        Ok(_) => ("404 Not Found", br#"{"error":"No saved result"}"#.to_vec()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {
+            ("404 Not Found", br#"{"error":"No saved result"}"#.to_vec())
+        }
+        Err(error) => return Err(error),
+    };
+    reply(output, status, "application/json", &body).await
+}
+
+async fn result_too_large(output: impl AsyncWrite + Unpin) -> io::Result<()> {
+    reply(output, "413 Content Too Large", "application/json",
+        br#"{"error":"Saved result exceeds 2 MiB. Open result.json in the run directory.","tooLarge":true}"#).await
 }
 
 async fn control(
@@ -274,80 +355,164 @@ async fn events(
         "HTTP/1.1 {OK}\r\n{SECURITY}Connection: close\r\nContent-Type: text/event-stream\r\n\r\n"
     );
     timed(output.write_all(head.as_bytes())).await?;
+    let buffer = EventReader::open(dashboard.dir.events_path());
+    let (active, status) = watch::channel(false);
+    let latest_status = status.clone();
     let client_id = format!("web-{}", uuid::Uuid::new_v4());
-    let register = |ttl_secs| {
-        dashboard
-            .controls
-            .send(ControlCommand::RegisterInteractive {
-                client_id: client_id.clone(),
-                ttl_secs,
-            })
-    };
-    let mut heartbeat = time::interval(Duration::from_secs(5));
-    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    heartbeat.tick().await;
-    let reader = EventReader::open(dashboard.dir.events_path());
-    let _ = tokio::select! {
-        () = stop.cancelled() => None,
-        result = register(15) => Some(result),
-    };
     let result = tokio::select! {
         () = stop.cancelled() => Ok(()),
         _ = input.read_u8() => Ok(()),
-        result = stream_events(&mut output, reader) => result,
-        () = async {
-            loop {
-                heartbeat.tick().await;
-                let _ = register(15).await;
-            }
-        } => Ok(())
+        result = stream_events(&mut output, buffer, dashboard.dir.clone(), active) => result,
+        () = register_interactive(dashboard, &client_id, status) => Ok(()),
     };
-    let _ = register(0).await;
+    if *latest_status.borrow() {
+        let _ = registration(dashboard, &client_id, 0).await;
+    }
     result
+}
+
+async fn registration(
+    dashboard: &Dashboard,
+    client_id: &str,
+    ttl_secs: u64,
+) -> Result<Value, String> {
+    dashboard
+        .controls
+        .send(ControlCommand::RegisterInteractive {
+            client_id: client_id.to_owned(),
+            ttl_secs,
+        })
+        .await
+}
+
+async fn register_interactive(
+    dashboard: &Dashboard,
+    client_id: &str,
+    mut status: watch::Receiver<bool>,
+) {
+    let mut heartbeat = time::interval(Duration::from_secs(5));
+    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
+    let mut registered = false;
+    loop {
+        let active = *status.borrow_and_update();
+        if active != registered {
+            let _ = registration(dashboard, client_id, if active { 15 } else { 0 }).await;
+            registered = active;
+            heartbeat.reset();
+        }
+        tokio::select! {
+            result = status.changed() => if result.is_err() { return; },
+            _ = heartbeat.tick(), if registered => {
+                let _ = registration(dashboard, client_id, 15).await;
+            }
+        }
+    }
+}
+
+#[derive(PartialEq, Eq)]
+struct DashboardState {
+    status: String,
+    updated_at: Option<SystemTime>,
+}
+
+impl DashboardState {
+    fn terminal(&self) -> bool {
+        matches!(
+            self.status.as_str(),
+            "completed" | "failed" | "stopped" | "interrupted"
+        )
+    }
+
+    fn active(&self) -> bool {
+        matches!(self.status.as_str(), "running" | "paused")
+    }
+}
+
+async fn state(dir: RunDir) -> io::Result<DashboardState> {
+    let state = tokio::task::spawn_blocking(move || crate::runner::status(&dir))
+        .await
+        .map_err(io::Error::other)?
+        .map_err(io::Error::other)?;
+    Ok(DashboardState {
+        status: state.status,
+        updated_at: state.updated_at,
+    })
 }
 
 async fn stream_events(
     mut output: impl AsyncWrite + Unpin,
     mut reader: EventReader,
+    dir: RunDir,
+    active: watch::Sender<bool>,
 ) -> io::Result<()> {
-    let mut last_sent = time::Instant::now();
     let mut initial = true;
+    let mut previous: Option<DashboardState> = None;
+    let mut latest = state(dir.clone()).await?;
+    let mut last_sent = time::Instant::now();
     loop {
-        let (next, batch) = tokio::task::spawn_blocking(move || {
-            let batch = reader.poll_observed_batch(BATCH_SIZE);
-            (reader, batch)
-        })
-        .await
-        .map_err(io::Error::other)?;
-        reader = next;
-        let batch = match batch {
-            Ok(batch) => batch,
-            Err(error) => {
-                let message = json!({"message": error.to_string()});
-                let data = format!("event: read-error\ndata: {message}\n\n");
-                return timed(output.write_all(data.as_bytes())).await;
+        if !latest.terminal() || previous.as_ref() != Some(&latest) {
+            let (next, caught_up) = send_batch(&mut output, reader).await?;
+            reader = next;
+            if !caught_up {
+                time::sleep(Duration::from_millis(1)).await;
+                continue;
             }
-        };
-        let caught_up = batch.len() < BATCH_SIZE;
-        for record in batch {
-            let event = serde_json::to_string(&record.event).map_err(io::Error::other)?;
-            let data = format!("event: run\ndata: {event}\n\n");
-            timed(output.write_all(data.as_bytes())).await?;
         }
-        if caught_up && initial {
+        if initial {
             timed(output.write_all(b"event: ready\ndata: {}\n\n")).await?;
             initial = false;
         }
-        if caught_up {
-            time::sleep(Duration::from_millis(250)).await;
-        } else {
-            tokio::task::yield_now().await;
+        if previous.as_ref() != Some(&latest) {
+            let message = json!({"status": latest.status});
+            let data = format!("event: status\ndata: {message}\n\n");
+            timed(output.write_all(data.as_bytes())).await?;
+            active.send_if_modified(|old| {
+                let changed = *old != latest.active();
+                *old = latest.active();
+                changed
+            });
         }
+        let delay = if latest.terminal() {
+            Duration::from_secs(2)
+        } else {
+            Duration::from_millis(250)
+        };
+        previous = Some(latest);
+        time::sleep(delay).await;
+        latest = state(dir.clone()).await?;
         if last_sent.elapsed() >= Duration::from_secs(2) {
             timed(output.write_all(b": keepalive\n\n")).await?;
             last_sent = time::Instant::now();
         }
     }
+}
+
+async fn send_batch(
+    output: &mut (impl AsyncWrite + Unpin),
+    mut reader: EventReader,
+) -> io::Result<(EventReader, bool)> {
+    let (reader, batch) = tokio::task::spawn_blocking(move || {
+        let batch = reader.poll_observed_batch(BATCH_SIZE);
+        (reader, batch)
+    })
+    .await
+    .map_err(io::Error::other)?;
+    let batch = match batch {
+        Ok(batch) => batch,
+        Err(error) => {
+            let message = json!({"message": error.to_string()});
+            let data = format!("event: read-error\ndata: {message}\n\n");
+            timed(output.write_all(data.as_bytes())).await?;
+            return Err(io::Error::other(error));
+        }
+    };
+    let caught_up = batch.len() < BATCH_SIZE;
+    for record in batch {
+        let event = serde_json::to_string(&record.event).map_err(io::Error::other)?;
+        let data = format!("event: run\ndata: {event}\n\n");
+        timed(output.write_all(data.as_bytes())).await?;
+    }
+    Ok((reader, caught_up))
 }
 
 #[cfg(test)]

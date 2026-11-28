@@ -323,6 +323,8 @@ pub fn plan_configured_panel(
         && let Some(wt) = &env.wt
     {
         let size = panel.split_size.to_string();
+        // WT_SESSION identifies a pane session, not an addressable window.
+        // Window 0 is the most recently used Windows Terminal window.
         let mut command = CommandSpec::new(
             wt.clone(),
             cwd,
@@ -347,10 +349,7 @@ pub fn plan_configured_panel(
         let Some(escaped) = command
             .args
             .iter()
-            .map(|arg| {
-                arg.to_str()
-                    .map(|arg| OsString::from(arg.replace(';', "\\;")))
-            })
+            .map(|arg| wt_argument(arg))
             .collect::<Option<Vec<_>>>()
         else {
             return fallback("Windows Terminal arguments must be Unicode");
@@ -374,6 +373,12 @@ pub fn plan_configured_panel(
         return PanelPlan::NewWindow(command);
     }
     fallback(&unavailable_terminal_reason(env, preferred))
+}
+
+fn wt_argument(value: &OsStr) -> Option<OsString> {
+    // WT removes one backslash immediately before each literal semicolon.
+    // Insert a fresh one even when the input already has a path separator.
+    value.to_str().map(|value| value.replace(';', "\\;").into())
 }
 
 fn unavailable_terminal_reason(env: &TerminalEnv, preferred: PanelPreference) -> String {

@@ -21,3 +21,4 @@ zip = { version = "9.4.1", default-features = false, features = ["deflate"] }
 
 [target.'cfg(windows)'.dependencies]
 windows-acl = "0.3"
+winsafe = { version = "0.0.29", features = ["advapi", "kernel"] }

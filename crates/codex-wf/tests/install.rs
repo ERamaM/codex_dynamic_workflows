@@ -454,6 +454,57 @@ async fn install_recovers_ownership_when_manifest_commit_was_interrupted() {
 }
 
 #[tokio::test]
+async fn install_forwards_wezterm_kitty_zellij_and_vscode_env_vars() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let doc: toml_edit::DocumentMut = std::fs::read_to_string(paths.codex_home.join("config.toml"))
+        .unwrap()
+        .parse()
+        .unwrap();
+    let forwarded = doc["mcp_servers"]["codex-wf"]["env_vars"]
+        .as_array()
+        .unwrap();
+    for name in [
+        "WEZTERM_PANE",
+        "KITTY_WINDOW_ID",
+        "KITTY_LISTEN_ON",
+        "ZELLIJ",
+        "TERM_PROGRAM",
+        "VSCODE_PID",
+    ] {
+        assert!(
+            forwarded.iter().any(|entry| entry.as_str() == Some(name)),
+            "missing {name}"
+        );
+    }
+    std::fs::write(
+        paths.state_root.join("config.toml"),
+        "[panel]\npreferred = 'manual'\n",
+    )
+    .unwrap();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(
+        report.checks.iter().any(
+            |check| check.name == "terminal" && check.message.contains("configured for manual")
+        )
+    );
+}
+
+#[tokio::test]
+async fn uninstall_recovers_interrupted_first_install() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    let pending = paths.state_root.join("install.pending.json");
+    std::fs::rename(paths.state_root.join("install.json"), &pending).unwrap();
+    assert!(uninstall(&paths).unwrap().changed);
+    assert!(!pending.exists());
+    assert!(!paths.installed_binary().exists());
+    assert!(!paths.codex_home.join("skills/workflow/SKILL.md").exists());
+}
+
+#[tokio::test]
 async fn doctor_reports_invalid_config_toml() {
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());

@@ -70,7 +70,13 @@ mod platform {
         }
         pub(crate) async fn accept(&mut self) -> io::Result<Stream> {
             self.next.connect().await?;
-            let next = create_instance(OsStr::new(&self.endpoint), &self.dacl, false)?;
+            let next = match create_instance(OsStr::new(&self.endpoint), &self.dacl, false) {
+                Ok(next) => next,
+                Err(error) => {
+                    self.next.disconnect()?;
+                    return Err(error);
+                }
+            };
             Ok(Box::new(std::mem::replace(&mut self.next, next)))
         }
     }

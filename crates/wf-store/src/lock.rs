@@ -12,7 +12,7 @@ impl RunLock {
     /// # Errors
     /// Returns `AlreadyRunning` if another runner owns this execution.
     pub fn acquire(dir: &RunDir) -> Result<Self, StoreError> {
-        refuse_cleanup(dir)?;
+        Self::refuse_cleanup(dir)?;
         let path = dir.path().join("runner.lock");
         crate::refuse_links(&path)?;
         let file = OpenOptions::new()
@@ -32,12 +32,25 @@ impl RunLock {
             file,
             dir: dir.clone(),
         };
-        refuse_cleanup(dir)?;
+        Self::refuse_cleanup(dir)?;
         Ok(lock)
     }
 
     pub(crate) fn run_dir(&self) -> &RunDir {
         &self.dir
+    }
+
+    /// # Errors
+    /// Reports a cleanup claim or an inaccessible marker path.
+    pub fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {
+        let marker = dir.path().join(".cleaning");
+        match std::fs::symlink_metadata(&marker) {
+            Ok(_) => Err(StoreError::InvalidPath(
+                "run claimed for manual cleanup".into(),
+            )),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(io_error(&marker, e)),
+        }
     }
 
     /// # Errors
@@ -65,17 +78,6 @@ impl Drop for RunLock {
         // On Unix a concurrently forked process can still have this file
         // description until exec. Unlock explicitly before closing our handle.
         let _ = self.file.unlock();
-    }
-}
-
-fn refuse_cleanup(dir: &RunDir) -> Result<(), StoreError> {
-    let marker = dir.path().join(".cleaning");
-    match std::fs::symlink_metadata(&marker) {
-        Ok(_) => Err(StoreError::InvalidPath(
-            "run claimed for manual cleanup".into(),
-        )),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(io_error(&marker, e)),
     }
 }
 

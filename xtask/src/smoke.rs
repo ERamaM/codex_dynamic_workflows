@@ -107,9 +107,7 @@ impl Smoke {
         loop {
             let active = runner_holds_lock(&lock)?;
             runner_seen |= active;
-            let state: Value =
-                serde_json::from_slice(&fs::read(&state_path).map_err(|error| error.to_string())?)
-                    .map_err(|error| error.to_string())?;
+            let state: Value = read_state(&state_path)?;
             let status = state["status"].as_str().unwrap_or("unknown");
             if !active
                 && result.is_file()
@@ -120,6 +118,11 @@ impl Smoke {
             if !active && (runner_seen || matches!(status, "failed" | "stopped" | "interrupted")) {
                 return Err(format!(
                     "{label}: runner exited in state {status} without a terminal result; see private stderr"
+                ));
+            }
+            if !active && status == "prepared" && startup_exited(&state_path)? {
+                return Err(format!(
+                    "{label}: runner exited before acquiring its lock; see runner.log"
                 ));
             }
             if start.elapsed() > Duration::from_secs(180) {
@@ -153,15 +156,97 @@ impl Smoke {
     }
 }
 fn runner_holds_lock(path: &Path) -> Result<bool, String> {
-    let lock = match fs::OpenOptions::new().read(true).write(true).open(path) {
+    let lock = match fs::File::open(path) {
         Ok(lock) => lock,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
         Err(error) => return Err(error.to_string()),
     };
-    match lock.try_lock() {
+    match lock.try_lock_shared() {
         Ok(()) => Ok(false),
         Err(fs::TryLockError::WouldBlock) => Ok(true),
         Err(fs::TryLockError::Error(error)) => Err(error.to_string()),
+    }
+}
+
+fn read_state(path: &Path) -> Result<Value, String> {
+    let deadline = Instant::now() + Duration::from_millis(500);
+    loop {
+        match fs::read(path) {
+            Ok(bytes) => return serde_json::from_slice(&bytes).map_err(|error| error.to_string()),
+            Err(error)
+                if cfg!(windows)
+                    && matches!(error.raw_os_error(), Some(5 | 32))
+                    && Instant::now() < deadline =>
+            {
+                std::thread::sleep(Duration::from_millis(25));
+            }
+            Err(error) => return Err(error.to_string()),
+        }
+    }
+}
+
+fn startup_exited(state_path: &Path) -> Result<bool, String> {
+    let startup = state_path.with_file_name("starting.json");
+    let marker = match read_state(&startup) {
+        Ok(marker) => marker,
+        Err(error) if !startup.exists() => {
+            // The launcher can discard the marker between reading state and this probe.
+            // Check again before concluding a prepared run has no child.
+            let _ = error;
+            return Ok(read_state(state_path)?["status"] == "prepared" && !startup.exists());
+        }
+        Err(error) => return Err(error),
+    };
+    let pid = marker["pid"]
+        .as_u64()
+        .and_then(|pid| u32::try_from(pid).ok())
+        .filter(|pid| *pid != 0);
+    match pid {
+        Some(pid) => environment::process_alive(pid).map(|alive| !alive),
+        None => Ok(false),
+    }
+}
+
+#[cfg(test)]
+mod runner_probe_tests {
+    use super::*;
+
+    #[test]
+    fn smoke_lock_probe_uses_shared_lock_and_fails_fast_on_pre_lock_crash()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let root = tempfile::tempdir()?;
+        let path = root.path().join("runner.lock");
+        let holder = fs::OpenOptions::new()
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(&path)?;
+        holder.try_lock_shared()?;
+        assert!(!runner_holds_lock(&path)?);
+        holder.unlock()?;
+        holder.try_lock()?;
+        assert!(runner_holds_lock(&path)?);
+        let state = root.path().join("state.json");
+        fs::write(&state, br#"{"status":"prepared"}"#)?;
+        let marker = state.with_file_name("starting.json");
+        fs::write(
+            &marker,
+            serde_json::to_vec(&json!({"pid":std::process::id()}))?,
+        )?;
+        assert!(!startup_exited(&state)?);
+        let work = if cfg!(windows) {
+            Command::new(environment::system_shell()?)
+                .args(["/d", "/c", "exit", "0"])
+                .spawn()
+        } else {
+            Command::new("true").spawn()
+        };
+        let mut child = work?;
+        let pid = child.id();
+        child.wait()?;
+        fs::write(marker, serde_json::to_vec(&json!({"pid":pid}))?)?;
+        assert!(startup_exited(&state)?);
+        Ok(())
     }
 }
 fn record(results: &mut BTreeMap<String, Value>, name: &str, result: Result<Value, String>) {

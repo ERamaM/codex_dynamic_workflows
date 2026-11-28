@@ -145,7 +145,7 @@ async fn resume_changes_original_only_after_a_validated_start() {
 }
 
 #[tokio::test]
-async fn resume_cleans_staging_dir_and_preserves_source_path() {
+async fn resume_cleans_staging_restores_failed_attempt_and_clears_inline_source_path() {
     let root = tempfile::tempdir().unwrap();
     let source = "export const meta={name:'original',description:'resume'}; return 1;";
     let source_path = root.path().join("original.js");
@@ -174,10 +174,14 @@ async fn resume_cleans_staging_dir_and_preserves_source_path() {
     );
     assert_eq!(codex_wf::runner::status(&dir).unwrap().status, "completed");
     assert_eq!(std::fs::read_to_string(dir.script_path()).unwrap(), source);
+    assert_eq!(
+        codex_wf::runner::RunConfig::load(&dir).unwrap().source_path,
+        Some(source_path)
+    );
     let prepared = inspect_workflow(root.path(), request()).unwrap();
     prepared.launch(|_| Ok(123)).unwrap();
     let original_after = codex_wf::runner::RunConfig::load(&dir).unwrap();
-    assert_eq!(original_after.source_path, Some(source_path));
+    assert_eq!(original_after.source_path, None);
     assert_eq!(codex_wf::commands::list_runs(root.path()).unwrap(), [dir]);
 }
 

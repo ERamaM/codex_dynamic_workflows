@@ -4,6 +4,8 @@ use wf_core::AgentOutcome;
 use wf_store::RunDir;
 use wf_tui::{AgentState, RunModel};
 
+const INLINE_LIMIT: u64 = 64 * 1024;
+
 /// Read the current envelope, keeping large results on disk and unknown usage explicit.
 /// # Errors
 /// Reports corrupt state/events or a missing durable large result.
@@ -44,25 +46,24 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
             _ => {}
         }
     }
-    let mut result = if active {
-        Value::Null
-    } else {
-        model
-            .result
-            .map_or_else(|| durable_if_current(dir, &state.status), Ok)?
-    };
-    let mut result_path = None;
-    if serde_json::to_vec(&result)
-        .map_err(|e| e.to_string())?
-        .len()
-        > 64 * 1024
-    {
-        if !dir.result_path().is_file() {
-            return Err("large result is not durable yet; retry workflow_result".into());
+    let (result, result_path) = if active {
+        (Value::Null, None)
+    } else if let Some(result) = model.result {
+        if serde_json::to_vec(&result)
+            .map_err(|e| e.to_string())?
+            .len() as u64
+            > INLINE_LIMIT
+        {
+            if !dir.result_path().is_file() {
+                return Err("large result is not durable yet; retry workflow_result".into());
+            }
+            (Value::Null, Some(dir.result_path()))
+        } else {
+            (result, None)
         }
-        result_path = Some(dir.result_path());
-        result = Value::Null;
-    }
+    } else {
+        durable_if_current(dir, &state.status)?
+    };
     let mut limits = model.limits;
     if unknown > 0 {
         limits.push(format!(
@@ -86,14 +87,27 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     }))
 }
 
-fn durable_if_current(dir: &RunDir, status: &str) -> Result<Value, String> {
-    if !dir.result_path().is_file() || status == "interrupted" {
-        return Ok(Value::Null);
+fn durable_if_current(
+    dir: &RunDir,
+    status: &str,
+) -> Result<(Value, Option<std::path::PathBuf>), String> {
+    let path = dir.result_path();
+    if !path.is_file() || status == "interrupted" {
+        return Ok((Value::Null, None));
+    }
+    let size = std::fs::metadata(&path)
+        .map_err(|error| error.to_string())?
+        .len();
+    if size > INLINE_LIMIT {
+        return Ok((Value::Null, Some(path)));
     }
     let durable: wf_engine::RunOutput = runner::read_json(&dir.result_path())?;
-    Ok(if runner::terminal_status(&durable.status) == status {
-        durable.result
-    } else {
-        Value::Null
-    })
+    Ok((
+        if runner::terminal_status(&durable.status) == status {
+            durable.result
+        } else {
+            Value::Null
+        },
+        None,
+    ))
 }

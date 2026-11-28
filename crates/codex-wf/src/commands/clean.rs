@@ -141,6 +141,7 @@ pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, St
             drain_tombstones(&trash, &mut report)?;
             if let Some(runs) = &runs {
                 drain_tombstones(runs, &mut report)?;
+                recover_claims(root, runs, &trash, options, &mut report)?;
             }
             Some(trash)
         } else {
@@ -258,9 +259,12 @@ fn remove_run(
         return Err(error.to_string());
     }
     drop(lease);
-    if let Err(error) = fs::rename(&target, &tombstone) {
-        fs::remove_file(&marker)
-            .map_err(|error| format!("cleanup claim retained at {}: {error}", marker.display()))?;
+    if let Err(error) = move_claim(&target, runs, &tombstone, trash) {
+        if direct_child(&target, runs).is_ok() {
+            fs::remove_file(&marker).map_err(|error| {
+                format!("cleanup claim retained at {}: {error}", marker.display())
+            })?;
+        }
         return Err(format!(
             "cannot claim cleanup target {}: {error}",
             target.display()
@@ -268,4 +272,49 @@ fn remove_run(
     }
     remove_tombstone(&tombstone, trash)?;
     Ok(target)
+}
+
+fn move_claim(target: &Path, runs: &Path, tombstone: &Path, trash: &Path) -> Result<(), String> {
+    let target = direct_child(target, runs)?;
+    wf_store::refuse_links(trash).map_err(|error| error.to_string())?;
+    fs::rename(&target, tombstone).map_err(|error| error.to_string())
+}
+
+fn recover_claims(
+    root: &Path,
+    runs: &Path,
+    trash: &Path,
+    options: &CleanOptions,
+    report: &mut CleanReport,
+) -> Result<(), String> {
+    for dir in commands::list_runs(root)? {
+        let path = dir.path();
+        let marker = path.join(".cleaning");
+        match fs::symlink_metadata(&marker) {
+            Ok(metadata) if metadata.is_file() && !wf_core::is_symlink_metadata(&metadata) => {}
+            Ok(_) => continue,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+        let recover = || {
+            let target = direct_child(path, runs)?;
+            if RunLock::is_held(&dir).map_err(|error| error.to_string())? {
+                return Err("runner still holds the cleanup target".into());
+            }
+            guard_tree(&target)?;
+            eligible(&dir, options)?;
+            let tombstone = trash.join(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
+            move_claim(&target, runs, &tombstone, trash)?;
+            remove_tombstone(&tombstone, trash)?;
+            Ok(target)
+        };
+        match recover() {
+            Ok(target) => report.removed.push(target),
+            Err(reason) => report.skipped.push(CleanSkip {
+                path: path.into(),
+                reason,
+            }),
+        }
+    }
+    Ok(())
 }

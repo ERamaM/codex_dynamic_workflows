@@ -373,6 +373,7 @@ pub fn launch_with_program(dir: &RunDir, program: &Path) -> Result<u32, String> 
             break;
         }
         if started.elapsed() > Duration::from_secs(5) {
+            write_json(&startup, &serde_json::json!({"pid": pid}))?;
             break;
         }
         std::thread::sleep(Duration::from_millis(10));
