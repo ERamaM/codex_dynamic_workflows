@@ -19,7 +19,12 @@ use wf_core::ApprovalHandler;
 type Reply = oneshot::Sender<Result<Value, String>>;
 type Routes<K, V> = Arc<Mutex<HashMap<K, V>>>;
 type Pending = Routes<u64, Reply>;
-type Threads = Routes<String, mpsc::Sender<Value>>;
+type Threads = Routes<String, ThreadRoute>;
+
+struct ThreadRoute {
+    send: mpsc::Sender<Value>,
+    dropped_deltas: Arc<AtomicU64>,
+}
 
 #[derive(Clone)]
 pub(super) struct Client {
@@ -46,10 +51,20 @@ impl<K: std::hash::Hash + Eq, V> Drop for Remove<K, V> {
 }
 pub(super) struct Subscription {
     pub messages: mpsc::Receiver<Value>,
-    _remove: Remove<String, mpsc::Sender<Value>>,
+    dropped_deltas: Arc<AtomicU64>,
+    _remove: Remove<String, ThreadRoute>,
+}
+
+impl Subscription {
+    pub(super) fn take_dropped_deltas(&self) -> u64 {
+        self.dropped_deltas.swap(0, Ordering::Relaxed)
+    }
 }
 
 const DEADLINE: Duration = Duration::from_secs(10);
+const MESSAGE_LIMIT: usize = 8 * 1024 * 1024;
+const THREAD_BUFFER: usize = 2048;
+const CONTROL_RESERVE: usize = 16;
 
 impl Client {
     #[cfg(test)]
@@ -68,9 +83,12 @@ impl Client {
     where
         S: AsyncRead + AsyncWrite + Unpin + Send + 'static,
     {
-        let socket = tokio::time::timeout(DEADLINE, crate::session_rpc::connect(io))
-            .await
-            .map_err(|_| "app-server WebSocket handshake timed out")??;
+        let socket = tokio::time::timeout(
+            DEADLINE,
+            crate::session_rpc::connect_with_limit(io, MESSAGE_LIMIT),
+        )
+        .await
+        .map_err(|_| "app-server WebSocket handshake timed out")??;
         let (outgoing, incoming) = mpsc::channel(64);
         let client = Self {
             outgoing,
@@ -166,7 +184,7 @@ impl Client {
     }
 
     pub(super) fn subscribe(&self, thread: &str) -> Result<Subscription, String> {
-        let (send, messages) = mpsc::channel(128);
+        let (send, messages) = mpsc::channel(THREAD_BUFFER);
         let key = thread.to_owned();
         let mut threads = self
             .threads
@@ -175,9 +193,17 @@ impl Client {
         if self.stop.is_cancelled() || threads.contains_key(&key) {
             return Err("app-server thread already subscribed or connection closed".into());
         }
-        threads.insert(key.clone(), send);
+        let dropped_deltas = Arc::new(AtomicU64::new(0));
+        threads.insert(
+            key.clone(),
+            ThreadRoute {
+                send,
+                dropped_deltas: dropped_deltas.clone(),
+            },
+        );
         Ok(Subscription {
             messages,
+            dropped_deltas,
             _remove: Remove {
                 routes: self.threads.clone(),
                 key,
@@ -201,7 +227,10 @@ async fn drive<S>(
             request = outgoing.recv() => request,
             frame = socket.next() => match frame {
                 Some(Ok(Message::Text(text))) => {
-                    let Ok(frame) = serde_json::from_str::<Value>(&text) else { break };
+                    let Ok(frame) = serde_json::from_str::<Value>(&text) else {
+                        eprintln!("app-server ignored a malformed JSON frame");
+                        continue;
+                    };
                     if let Some(reply) = route(frame, &pending, &threads) {
                         Some(reply)
                     } else {
@@ -247,12 +276,20 @@ fn route(frame: Value, pending: &Pending, threads: &Threads) -> Option<Value> {
         if known
             && let Some(thread) = frame["params"]["threadId"].as_str().map(str::to_owned)
             && let Ok(mut routes) = threads.lock()
-            && let Some(send) = routes.get(&thread)
+            && let Some(route) = routes.get(&thread)
         {
-            if send.try_send(frame).is_ok() {
+            // Coalescible display updates must leave room for approvals and terminal events.
+            if rejected.is_none()
+                && method.ends_with("/delta")
+                && route.send.capacity() <= CONTROL_RESERVE
+            {
+                route.dropped_deltas.fetch_add(1, Ordering::Relaxed);
                 return None;
             }
-            // A slow consumer fails locally; never stall other threads on this socket.
+            if route.send.try_send(frame).is_ok() {
+                return None;
+            }
+            // An exhausted control reserve fails only this subscriber.
             routes.remove(&thread);
         }
         return rejected;

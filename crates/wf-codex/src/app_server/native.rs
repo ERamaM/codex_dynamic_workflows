@@ -38,10 +38,7 @@ impl Processes {
     ) -> Result<(Self, session_rpc::ProxyIo), String> {
         app_server_compatible(&exec.manage(BackendRequest::Version).await?)?;
         // The system temp directory keeps the AF_UNIX path independent of long run IDs.
-        let socket_dir = tempfile::Builder::new()
-            .prefix("codex-wf-")
-            .tempdir()
-            .map_err(|error| error.to_string())?;
+        let socket_dir = socket_dir()?;
         let socket = socket_dir.path().join("s");
         let log = tempfile::Builder::new()
             .prefix("app-server-")
@@ -95,6 +92,38 @@ impl Processes {
     }
 }
 
+fn socket_dir_in(base: &std::path::Path) -> Result<tempfile::TempDir, String> {
+    let directory = tempfile::Builder::new()
+        .prefix("codex-wf-")
+        .tempdir_in(base)
+        .map_err(|error| error.to_string())?;
+    if directory
+        .path()
+        .join("s")
+        .as_os_str()
+        .as_encoded_bytes()
+        .len()
+        >= 100
+    {
+        return Err("app-server socket path must be shorter than 100 bytes".into());
+    }
+    crate::private_socket_dir(directory.path())?;
+    Ok(directory)
+}
+
+fn socket_dir() -> Result<tempfile::TempDir, String> {
+    let primary = socket_dir_in(&std::env::temp_dir());
+    #[cfg(unix)]
+    {
+        primary.or_else(|reason| {
+            socket_dir_in(std::path::Path::new("/tmp"))
+                .map_err(|fallback| format!("{reason}; fallback socket directory: {fallback}"))
+        })
+    }
+    #[cfg(not(unix))]
+    primary
+}
+
 async fn await_socket(
     server: &mut process::ProcessTree,
     socket: &std::path::Path,
@@ -112,4 +141,41 @@ async fn await_socket(
     })
     .await;
     result.map_err(|_| "private app-server socket did not become ready".to_string())?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn app_server_socket_enforces_sun_path_and_private_permissions() {
+        let base = tempfile::tempdir().unwrap();
+        let too_long = base.path().join("x".repeat(120));
+        std::fs::create_dir(&too_long).unwrap();
+        assert!(socket_dir_in(&too_long).is_err());
+        let socket = socket_dir_in(&std::env::temp_dir()).unwrap();
+        assert!(socket.path().join("s").as_os_str().as_encoded_bytes().len() < 100);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            assert_eq!(
+                socket.path().metadata().unwrap().permissions().mode() & 0o777,
+                0o700
+            );
+        }
+        #[cfg(windows)]
+        {
+            use windows_acl::acl::{ACL, AceType};
+            let acl = ACL::from_file_path(socket.path().to_str().unwrap(), false).unwrap();
+            let owner = crate::private_socket::process_user_sid().unwrap();
+            let entries = acl.all().unwrap();
+            assert!(!entries.is_empty());
+            assert!(
+                entries
+                    .iter()
+                    .all(|entry| entry.string_sid == owner
+                        && entry.entry_type == AceType::AccessAllow)
+            );
+        }
+    }
 }

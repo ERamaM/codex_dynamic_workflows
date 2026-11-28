@@ -34,6 +34,8 @@ test-process = []
 [target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = ["Win32_System_Threading"] }
 uds_windows = "1.2"
+windows-acl = "0.3"
+winsafe = { version = "0.0.29", features = ["advapi", "kernel"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

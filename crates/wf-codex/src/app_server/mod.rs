@@ -6,6 +6,7 @@ mod session;
 mod trace;
 
 use client::{Client, Subscription};
+use futures_util::{StreamExt, stream::FuturesUnordered};
 use serde_json::{Value, json};
 use std::{path::Path, sync::Arc, time::Duration};
 use tokio::{sync::mpsc, time::Instant};
@@ -100,7 +101,19 @@ impl AgentBackend for AppServerBackend {
                 return Err("agent session startup cancelled".into());
             }
             let (cwd, worktree) = self.exec.worktree_for(&spec).await?;
-            let thread = open_thread(&self.client, &cwd, &spec).await?;
+            let opened = tokio::select! {
+                result = open_thread(&self.client, &cwd, &spec) => result,
+                () = cancel.cancelled() => Err("agent session startup cancelled".into()),
+            };
+            let thread = match opened {
+                Ok(thread) => thread,
+                Err(error) => {
+                    if let Some(tree) = worktree {
+                        let _ = tokio::task::spawn_blocking(move || drop(tree)).await;
+                    }
+                    return Err(error);
+                }
+            };
             Ok(
                 Box::new(session::Session::new(self.client.clone(), thread, worktree))
                     as Box<dyn wf_core::AgentSession>,
@@ -165,7 +178,10 @@ async fn run_agent(
     if cancel.is_cancelled() {
         return Ok(AgentOutcome::Stopped);
     }
-    let thread = open_thread(client, cwd, &spec).await?;
+    let thread = tokio::select! {
+        result = open_thread(client, cwd, &spec) => result?,
+        () = cancel.cancelled() => return Ok(AgentOutcome::Stopped),
+    };
     let _ = events.send(thread.started()).await;
     let input = AgentTurn {
         prompt: spec.prompt,
@@ -183,7 +199,9 @@ async fn run_agent(
         &mut TokenUsage::default(),
     )
     .await;
-    unsubscribe(client, &thread.id).await?;
+    if let Err(message) = unsubscribe(client, &thread.id).await {
+        let _ = events.send(AgentEvent::Diagnostic { message }).await;
+    }
     result
 }
 
@@ -215,10 +233,34 @@ async fn unsubscribe(client: &Client, id: &str) -> Result<(), String> {
     .map_err(|error| format!("app-server thread cleanup failed: {error}"))
 }
 
+fn valid_thread_sandbox(sandbox: &Value, mode: SandboxMode, cwd: &Path) -> bool {
+    if !sandbox["networkAccess"].is_null() && sandbox["networkAccess"] != false {
+        return false;
+    }
+    match sandbox["type"].as_str() {
+        Some("readOnly") => true,
+        Some("workspaceWrite") if mode == SandboxMode::WorkspaceWrite => {
+            sandbox["writableRoots"].as_array().is_some_and(|roots| {
+                roots.is_empty()
+                    || cwd.canonicalize().is_ok_and(|cwd| {
+                        roots.iter().all(|root| {
+                            root.as_str()
+                                .map(Path::new)
+                                .filter(|path| path.is_absolute())
+                                .and_then(|path| path.canonicalize().ok())
+                                .is_some_and(|path| path.starts_with(&cwd))
+                        })
+                    })
+            })
+        }
+        _ => false,
+    }
+}
+
 async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<OpenThread, String> {
-    let (sandbox, wire_sandbox) = match spec.sandbox {
-        SandboxMode::ReadOnly => ("read-only", "readOnly"),
-        SandboxMode::WorkspaceWrite => ("workspace-write", "workspaceWrite"),
+    let sandbox = match spec.sandbox {
+        SandboxMode::ReadOnly => "read-only",
+        SandboxMode::WorkspaceWrite => "workspace-write",
     };
     let mut config = json!({
         "mcp_servers.codex-wf": {"command":"codex-wf","args":["mcp"],"enabled":false},
@@ -247,17 +289,20 @@ async fn open_thread(client: &Client, cwd: &Path, spec: &AgentSpec) -> Result<Op
         .as_str()
         .filter(|id| !id.is_empty())
         .ok_or("app-server thread/start returned no thread ID")?;
-    if opened["sandbox"]["type"].as_str() != Some(wire_sandbox)
-        && !(spec.sandbox == SandboxMode::WorkspaceWrite && opened["sandbox"]["type"] == "readOnly")
+    let rejection = if !valid_thread_sandbox(&opened["sandbox"], spec.sandbox, cwd) {
+        Some("app-server reported an invalid or broader sandbox")
+    } else if !approvals::same_policy(&opened["approvalPolicy"], &policy)
+        || (client.interactive() && opened["approvalsReviewer"] != "user")
     {
-        unsubscribe(client, id).await?;
-        return Err("app-server reported an invalid or broader sandbox".into());
-    }
-    if client.interactive()
-        && (opened["approvalPolicy"] != policy || opened["approvalsReviewer"] != "user")
-    {
-        unsubscribe(client, id).await?;
-        return Err("app-server changed the required approval policy or reviewer".into());
+        Some("app-server changed the required approval policy or reviewer")
+    } else {
+        None
+    };
+    if let Some(reason) = rejection {
+        if let Err(cleanup) = unsubscribe(client, id).await {
+            eprintln!("{cleanup}");
+        }
+        return Err(reason.into());
     }
     Ok(OpenThread {
         id: id.into(),
@@ -293,18 +338,28 @@ async fn run_turn(
         _ => None,
     };
     let subscription = client.subscribe(&thread.id)?;
-    let response = client
-        .call(
-            "turn/start",
-            json!({
-                "threadId":thread.id,
-                "input":[{"type":"text","text":input.prompt,"text_elements":[]}],
-                "outputSchema":input.schema,
-                "model":input.model,
-                "effort":input.effort,
-            }),
-        )
-        .await?;
+    let start = client.call(
+        "turn/start",
+        json!({
+            "threadId":thread.id,
+            "input":[{"type":"text","text":input.prompt,"text_elements":[]}],
+            "outputSchema":input.schema,
+            "model":input.model,
+            "effort":input.effort,
+        }),
+    );
+    tokio::pin!(start);
+    let response = tokio::select! {
+        biased;
+        result = &mut start => result?,
+        () = cancel.cancelled() => {
+            // A reply already on its way lets the observer interrupt by turn ID.
+            let Ok(result) = tokio::time::timeout(Duration::from_millis(150), &mut start).await else {
+                return Ok(AgentOutcome::Stopped);
+            };
+            result?
+        }
+    };
     let id = response["turn"]["id"]
         .as_str()
         .ok_or("app-server turn/start returned no ID")?;
@@ -326,6 +381,8 @@ struct Observation {
     text: Option<String>,
     usage: Option<TokenUsage>,
 }
+
+type ReviewQueue<'a> = FuturesUnordered<BackendFuture<'a, Result<(), String>>>;
 
 impl Turn<'_> {
     async fn observe(
@@ -361,6 +418,41 @@ impl Turn<'_> {
         baseline: TokenUsage,
         trace: &mut Option<trace::Trace>,
     ) -> Result<AgentOutcome, String> {
+        let review_cancel = self.cancel.child_token();
+        let mut reviews = ReviewQueue::new();
+        let result = self
+            .receive_frames(
+                subscription,
+                observed,
+                baseline,
+                trace,
+                &review_cancel,
+                &mut reviews,
+            )
+            .await;
+        if !reviews.is_empty() {
+            review_cancel.cancel();
+            let _ = tokio::time::timeout(Duration::from_millis(400), async {
+                while reviews.next().await.is_some() {}
+            })
+            .await;
+            let _ = self
+                .events
+                .send(AgentEvent::ApprovalWait { pending: false })
+                .await;
+        }
+        result
+    }
+
+    async fn receive_frames<'a>(
+        &'a self,
+        subscription: &mut Subscription,
+        observed: &mut Observation,
+        baseline: TokenUsage,
+        trace: &mut Option<trace::Trace>,
+        review_cancel: &'a CancellationToken,
+        reviews: &mut ReviewQueue<'a>,
+    ) -> Result<AgentOutcome, String> {
         let mut grace = None;
         loop {
             let frame = tokio::select! {
@@ -383,8 +475,21 @@ impl Turn<'_> {
                     observed.deltas.flush(self.events).await;
                     continue;
                 }
+                Some(result) = reviews.next(), if !reviews.is_empty() => {
+                    if reviews.is_empty() {
+                        let _ = self.events.send(AgentEvent::ApprovalWait { pending: false }).await;
+                    }
+                    result?;
+                    continue;
+                }
                 frame = subscription.messages.recv() => frame.ok_or("app-server thread stream closed or overloaded")?,
             };
+            let dropped = subscription.take_dropped_deltas();
+            if dropped != 0 {
+                let _ = self.events.send(AgentEvent::Diagnostic {
+                    message: format!("app-server skipped {dropped} display deltas to preserve control delivery"),
+                }).await;
+            }
             let params = &frame["params"];
             let turn = &params["turn"];
             let id = params["turnId"].as_str().or_else(|| turn["id"].as_str());
@@ -394,9 +499,20 @@ impl Turn<'_> {
                 trace.write(&frame).await?;
             }
             if frame.get("id").is_some() {
-                if id == Some(self.id) {
-                    approvals::review(self.client, &frame, self.agent, self.events, self.cancel)
-                        .await?;
+                if id == Some(self.id) && !self.cancel.is_cancelled() && reviews.len() < 16 {
+                    if reviews.is_empty() {
+                        let _ = self
+                            .events
+                            .send(AgentEvent::ApprovalWait { pending: true })
+                            .await;
+                    }
+                    reviews.push(Box::pin(approvals::review(
+                        self.client,
+                        frame,
+                        self.agent,
+                        self.events,
+                        review_cancel,
+                    )));
                 } else {
                     self.client.respond(&frame, false).await?;
                 }
@@ -441,6 +557,48 @@ async fn wait_until(deadline: Option<Instant>) {
     }
 }
 
+fn upstream_error(error: &Value) -> Value {
+    let info = &error["codexErrorInfo"];
+    let tagged = info
+        .as_object()
+        .and_then(|fields| (fields.len() == 1).then(|| fields.iter().next()).flatten());
+    let name = info
+        .as_str()
+        .or_else(|| tagged.map(|(name, _)| name.as_str()));
+    let code = match name {
+        Some(
+            "usageLimitExceeded"
+            | "sessionBudgetExceeded"
+            | "apiKeySpendLimitExceeded"
+            | "projectSpendLimitExceeded"
+            | "organizationSpendLimitExceeded",
+        ) => Some("quota_exhausted"),
+        Some("rateLimitExceeded") => Some("rate_limit_exceeded"),
+        Some("sandboxError" | "tooManyDenials") => Some("sandbox_denied"),
+        Some("serverOverloaded" | "internalServerError" | "flexUnavailable") => {
+            Some("server_error")
+        }
+        Some("timeout" | "requestTimeout") => Some("timeout"),
+        _ => None,
+    };
+    let mut normalized = error.as_object().cloned().unwrap_or_default();
+    if let Some(code) = code {
+        normalized.insert("code".into(), json!(code));
+    }
+    if let Some((_, details)) = tagged {
+        for (target, source) in [
+            ("status", "httpStatusCode"),
+            ("retryAfterMs", "retryAfterMs"),
+            ("retry_after_ms", "retry_after_ms"),
+        ] {
+            if let Some(value) = details.get(source).filter(|value| !value.is_null()) {
+                normalized.entry(target).or_insert_with(|| value.clone());
+            }
+        }
+    }
+    Value::Object(normalized)
+}
+
 fn completed(turn: &Value, text: Option<String>) -> Result<AgentOutcome, String> {
     match turn["status"].as_str() {
         Some("completed") => {
@@ -458,18 +616,12 @@ fn completed(turn: &Value, text: Option<String>) -> Result<AgentOutcome, String>
             let reason = error["message"]
                 .as_str()
                 .unwrap_or("app-server turn failed");
-            let kind = match error["codexErrorInfo"].as_str() {
-                Some("usageLimitExceeded" | "sessionBudgetExceeded") => FailureKind::QuotaExhausted,
-                Some("rateLimitExceeded") => FailureKind::RateLimit {
-                    retry_after_ms: None,
-                },
-                Some("sandboxError" | "tooManyDenials") => FailureKind::SandboxDenied,
-                _ => crate::events::failure_kind(error, reason),
-            };
+            let normalized = upstream_error(error);
+            let kind = crate::events::failure_kind(&normalized, reason);
             Ok(AgentOutcome::Failed {
                 reason: reason.into(),
                 kind,
-                retryable: matches!(kind, FailureKind::RateLimit { .. }),
+                retryable: crate::events::retryable(&normalized, reason, kind),
             })
         }
         _ => Err("app-server emitted an invalid terminal turn status".into()),

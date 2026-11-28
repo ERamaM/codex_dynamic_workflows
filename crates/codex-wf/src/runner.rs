@@ -432,90 +432,102 @@ async fn execute_inner(
     let settings = config.settings.clone().unwrap_or_default();
     settings.validate()?;
     let mut limits = settings.engine_limits();
-    if let Some(concurrency) = config.max_concurrent {
-        limits.max_concurrent = concurrency;
-    }
+    limits.max_concurrent = config.max_concurrent.unwrap_or(limits.max_concurrent);
     let approvals = backend_choice::approval_gate(&settings.approvals, sink.clone());
     let backend = backend
         .activate(settings.backend.mode, sink.as_ref(), approvals.clone())
         .await?;
-    let scheduler = prepare_scheduler(
-        &dir,
-        backend.agent.clone(),
-        &config,
-        limits.clone(),
-        (&script.meta, settings.defaults),
-        &entries,
-        &sink,
-    )
-    .await?;
-    let revision = persist_revision(
-        dir.clone(),
-        entries,
-        source,
-        sink.clone(),
-        config.invalidate_repo,
-    )
-    .await?;
-    let scheduler = Arc::new(scheduler);
-    let (mut listener, endpoint) = control::listen(&dir)?;
-    let state = Arc::new(std::sync::Mutex::new(RunnerState {
-        status: "running".into(),
-        pid: Some(std::process::id()),
-        paused: false,
-        endpoint: Some(endpoint),
-        updated_at: None,
-    }));
-    announce_start(&sink, &dir, &script.meta).await?;
-    state
-        .lock()
-        .map_err(|_| "state lock poisoned")?
-        .save(&dir)?;
-    let receiver = spawn_vm(
-        RunInput {
-            script,
-            args: config.args,
-            budget_total: config.budget,
-            limits,
-        },
-        scheduler.clone(),
-    )?;
-    let workflow = wait_vm(
-        receiver,
-        settings.limits.default_timeout_ms,
-        &scheduler,
-        sink.as_ref(),
-    );
-    tokio::pin!(workflow);
-    let closing = tokio_util::sync::CancellationToken::new();
-    let control = control::serve(
-        async || listener.accept().await,
-        dir.clone(),
-        scheduler.clone(),
-        state.clone(),
-        approvals,
-        closing.clone(),
-    );
-    tokio::pin!(control);
-    let output = tokio::select! {
-        biased;
-        result=&mut workflow=>{
-            closing.cancel();
-            let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut control).await;
-            result
-        },
-        error=&mut control=>{
-            sink.emit_async(RunEvent::Limit { message: format!("control channel unavailable: {}", error.err().unwrap_or_else(||"unexpected end".into())) }).await?;
-            workflow.await
-        },
-    };
-    backend.shutdown(sink.as_ref()).await?;
+    let run = async {
+        let scheduler = prepare_scheduler(
+            &dir,
+            backend.agent.clone(),
+            &config,
+            limits.clone(),
+            (&script.meta, settings.defaults),
+            &entries,
+            &sink,
+        )
+        .await?;
+        let revision = persist_revision(
+            dir.clone(),
+            entries,
+            source,
+            sink.clone(),
+            config.invalidate_repo,
+        )
+        .await?;
+        let scheduler = Arc::new(scheduler);
+        let (mut listener, endpoint) = control::listen(&dir)?;
+        let state = Arc::new(std::sync::Mutex::new(RunnerState {
+            status: "running".into(),
+            pid: Some(std::process::id()),
+            paused: false,
+            endpoint: Some(endpoint),
+            updated_at: None,
+        }));
+        announce_start(&sink, &dir, &script.meta).await?;
+        state
+            .lock()
+            .map_err(|_| "state lock poisoned")?
+            .save(&dir)?;
+        let receiver = spawn_vm(
+            RunInput {
+                script,
+                args: config.args,
+                budget_total: config.budget,
+                limits,
+            },
+            scheduler.clone(),
+        )?;
+        let workflow = wait_vm(
+            receiver,
+            settings.limits.default_timeout_ms,
+            &scheduler,
+            sink.as_ref(),
+        );
+        tokio::pin!(workflow);
+        let closing = tokio_util::sync::CancellationToken::new();
+        let control = control::serve(
+            async || listener.accept().await,
+            dir.clone(),
+            scheduler.clone(),
+            state.clone(),
+            approvals,
+            closing.clone(),
+        );
+        tokio::pin!(control);
+        let output = tokio::select! {
+            biased;
+            result=&mut workflow=>{
+                closing.cancel();
+                let _ = tokio::time::timeout(std::time::Duration::from_millis(250), &mut control).await;
+                result
+            },
+            error=&mut control=>{
+                sink.emit_async(RunEvent::Limit { message: format!("control channel unavailable: {}", error.err().unwrap_or_else(||"unexpected end".into())) }).await?;
+                workflow.await
+            },
+        };
+        Ok::<_, String>((revision, state, output))
+    }
+    .await;
+    let cleanup = backend.shutdown(sink.as_ref()).await;
+    let (revision, state, output) = run?;
+    cleanup?;
     let output = persist_result(dir.clone(), revision, output, sink.clone()).await?;
-    let mut state = state.lock().map_err(|_| "state lock poisoned")?;
-    state.set_terminal(terminal_status(&output.status));
-    state.save(&dir)?;
+    save_terminal_state(&dir, &state, &output.status)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)
+}
+
+fn save_terminal_state(
+    dir: &RunDir,
+    state: &std::sync::Mutex<RunnerState>,
+    status: &RunStatus,
+) -> Result<(), String> {
+    let mut state = state.lock().map_err(|_| "state lock poisoned")?;
+    state.set_terminal(terminal_status(status));
+    state.save(dir)
 }
 
 async fn announce_start(

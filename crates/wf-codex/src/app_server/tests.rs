@@ -6,6 +6,9 @@ use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 
 type Socket = WebSocketStream<DuplexStream>;
 
+#[path = "hardening_tests.rs"]
+mod hardening;
+
 async fn recv(ws: &mut Socket, method: &str) -> Value {
     let value: Value =
         serde_json::from_str(ws.next().await.unwrap().unwrap().to_text().unwrap()).unwrap();
@@ -42,7 +45,7 @@ async fn start(ws: &mut Socket, thread: &str) {
         ws,
         &open,
         json!({
-            "thread":{"id":thread}, "sandbox":{"type":"readOnly"},
+            "thread":{"id":thread}, "sandbox":{"type":"readOnly"},"approvalPolicy":"never",
             "model":"confirmed", "reasoningEffort":"high"
         }),
     )
@@ -115,7 +118,7 @@ async fn app_server_backend_runs_parallel_agents_over_shared_connection() {
                 &mut ws,
                 &request,
                 json!({
-                    "thread":{"id":id},"sandbox":{"type":"readOnly"}, "model":id
+                    "thread":{"id":id},"sandbox":{"type":"readOnly"},"approvalPolicy":"never", "model":id
                 }),
             )
             .await;
@@ -198,7 +201,7 @@ async fn app_server_captures_confirmed_effective_model_and_effort() {
             &mut ws,
             &open,
             json!({
-                "thread":{"id":"a"},"sandbox":{"type":"readOnly"},
+                "thread":{"id":"a"},"sandbox":{"type":"readOnly"},"approvalPolicy":"never",
                 "model":"confirmed","reasoningEffort":"high"
             }),
         )

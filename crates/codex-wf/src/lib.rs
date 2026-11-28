@@ -10,7 +10,5 @@ pub mod notify;
 mod process_env;
 pub mod runner;
 pub mod terminal;
-#[cfg(windows)]
-mod windows_identity;
 
 mod repo;

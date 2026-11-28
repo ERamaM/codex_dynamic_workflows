@@ -80,6 +80,8 @@
 - `app_server_tool_parser_marks_nonzero_exit_failed_and_keeps_mcp_server_and_search_query`.
 - `app_server_real_zero_quota_handshake` (`#[ignore]`, sin cuota: solo `initialize` → `thread/start` → `thread/unsubscribe`).
 
+**Progreso:** implementada. El socket pasa la comprobación de longitud y permisos privados en cada arranque. Los fixtures de protocolo cubren mensajes de 4 MiB, líneas JSON inválidas, 2400 deltas durante una aprobación, política compatible con campos nuevos y rechazo de red, permisos adicionales y escrituras fuera del directorio. El búfer reserva espacio para controles y eventos terminales y registra los deltas que tuvo que omitir. Los fallos de limpieza se registran como diagnósticos. La prueba de handshake nativo queda etiquetada como manual y usa un `CODEX_HOME` temporal.
+
 **Commit:** `fix(codex): harden AppServerBackend socket ACLs, 8MiB/channel stability, approvals and tool parity`
 
 ---

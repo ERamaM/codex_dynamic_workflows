@@ -38,7 +38,7 @@ pub async fn run(
     }
     let (socket_dir, socket) = crate::control_transport::temporary_socket("codex-wf-", "s.sock")
         .map_err(|e| e.to_string())?;
-    private_socket_dir(socket_dir.path())?;
+    wf_codex::private_socket_dir(socket_dir.path())?;
     let id = format!("session-{}", uuid::Uuid::new_v4().simple());
     let host = SessionHost::claim(root, &id, home, &socket)?;
     let result = backend
@@ -60,45 +60,4 @@ pub async fn run(
         Some(0) => Ok(()),
         code => Err(format!("hosted frontend exited {code:?}")),
     }
-}
-fn private_socket_dir(path: &Path) -> Result<(), String> {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o700))
-            .map_err(|e| e.to_string())?;
-    }
-    #[cfg(windows)]
-    {
-        use windows_acl::{
-            acl::{ACL, AceType},
-            helper::string_to_sid,
-        };
-        let path = path.to_str().ok_or("socket directory must be Unicode")?;
-        let owner =
-            crate::windows_identity::process_user_sid().map_err(|error| error.to_string())?;
-        let mut sid = string_to_sid(&owner).map_err(|e| format!("socket owner SID: {e}"))?;
-        let mut acl = ACL::from_file_path(path, false).map_err(|e| format!("socket ACL: {e}"))?;
-        acl.allow(sid.as_mut_ptr().cast(), true, 0x001f_01ff)
-            .map_err(|e| format!("socket owner grant: {e}"))?;
-        for entry in acl.all().map_err(|e| format!("socket ACL: {e}"))? {
-            if entry.string_sid != owner {
-                let mut sid =
-                    string_to_sid(&entry.string_sid).map_err(|e| format!("socket SID: {e}"))?;
-                acl.remove(sid.as_mut_ptr().cast(), None, None)
-                    .map_err(|e| format!("socket ACL removal: {e}"))?;
-            }
-        }
-        let entries = acl
-            .all()
-            .map_err(|e| format!("socket ACL verification: {e}"))?;
-        if entries.is_empty()
-            || entries
-                .iter()
-                .any(|e| e.string_sid != owner || e.entry_type != AceType::AccessAllow)
-        {
-            return Err("socket ACL is not owner-only".into());
-        }
-    }
-    Ok(())
 }

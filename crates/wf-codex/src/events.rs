@@ -173,7 +173,7 @@ pub(crate) fn failure_kind(error: &Value, reason: &str) -> FailureKind {
     }
 }
 
-fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool {
+pub(crate) fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool {
     match kind {
         FailureKind::QuotaExhausted | FailureKind::SandboxDenied | FailureKind::SchemaInvalid => {
             return false;
@@ -183,7 +183,8 @@ fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool {
     }
     if error
         .get("status")
-        .and_then(Value::as_u64)
+        .or_else(|| error.get("status_code"))
+        .and_then(|status| status.as_u64().or_else(|| status.as_str()?.parse().ok()))
         .is_some_and(|status| (500..=599).contains(&status))
     {
         return true;

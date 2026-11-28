@@ -39,7 +39,7 @@ pub(super) fn response(id: &Value, method: &str, allowed: bool) -> Value {
     }
 }
 
-fn request(frame: &Value, agent: &str, interactive: bool) -> ApprovalRequest {
+pub(super) fn request(frame: &Value, agent: &str, interactive: bool) -> ApprovalRequest {
     let method = frame["method"].as_str().unwrap_or_default();
     let params = &frame["params"];
     let kind = params["kind"].as_str().unwrap_or("command");
@@ -48,6 +48,10 @@ fn request(frame: &Value, agent: &str, interactive: bool) -> ApprovalRequest {
     let mut blocked = if method == COMMAND
         && matches!(kind, "command" | "humanCommand")
         && params["networkApprovalContext"].is_null()
+        && (params["additionalPermissions"].is_null()
+            || params["additionalPermissions"]
+                .as_object()
+                .is_some_and(serde_json::Map::is_empty))
         && !command.is_none_or(str::is_empty)
         && !cwd.is_none_or(str::is_empty)
     {
@@ -83,19 +87,16 @@ fn request(frame: &Value, agent: &str, interactive: bool) -> ApprovalRequest {
 
 pub(super) async fn review(
     client: &Client,
-    frame: &Value,
+    frame: Value,
     agent: Option<&str>,
     events: &mpsc::Sender<AgentEvent>,
     cancel: &CancellationToken,
 ) -> Result<(), String> {
     let (Some(handler), Some(agent)) = (&client.approvals, agent) else {
-        return client.respond(frame, false).await;
+        return client.respond(&frame, false).await;
     };
-    let request = request(frame, agent, client.interactive());
+    let request = request(&frame, agent, client.interactive());
     let blocked = request.blocked.is_some();
-    let _ = events
-        .send(AgentEvent::ApprovalWait { pending: true })
-        .await;
     let decision = handler.review(request, cancel.clone()).await;
     let allowed = !blocked
         && !cancel.is_cancelled()
@@ -103,7 +104,7 @@ pub(super) async fn review(
             decision,
             ApprovalDecision::ApproveOnce | ApprovalDecision::ApproveForAgent
         );
-    let reply = client.respond(frame, allowed).await;
+    let reply = client.respond(&frame, allowed).await;
     if let ApprovalDecision::Deny { reason } = decision {
         let _ = events
             .send(AgentEvent::Diagnostic {
@@ -111,8 +112,17 @@ pub(super) async fn review(
             })
             .await;
     }
-    let _ = events
-        .send(AgentEvent::ApprovalWait { pending: false })
-        .await;
     reply
+}
+
+pub(super) fn same_policy(actual: &Value, expected: &Value) -> bool {
+    let Some(required) = expected["granular"].as_object() else {
+        return actual == expected;
+    };
+    let Some(reported) = actual["granular"].as_object() else {
+        return false;
+    };
+    required
+        .iter()
+        .all(|(name, value)| reported.get(name) == Some(value))
 }

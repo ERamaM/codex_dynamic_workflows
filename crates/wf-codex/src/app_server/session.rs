@@ -81,16 +81,17 @@ impl AgentSession for Session {
                 return Ok(None);
             }
             state.closed = true;
-            let closed = unsubscribe(&self.client, &self.thread.id).await;
-            let inspected = if let Some(worktree) = state.worktree.take() {
+            if let Err(error) = unsubscribe(&self.client, &self.thread.id).await {
+                eprintln!("{error}");
+            }
+            if let Some(worktree) = state.worktree.take() {
                 tokio::task::spawn_blocking(move || worktree.finish_attempt(successful))
                     .await
                     .map_err(|error| error.to_string())?
                     .map(Some)
             } else {
                 Ok(None)
-            };
-            closed.and(inspected)
+            }
         })
     }
 }

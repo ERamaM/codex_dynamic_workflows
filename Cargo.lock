@@ -380,7 +380,6 @@ dependencies = [
  "wf-watch",
  "win-handles-sys",
  "windows",
- "windows-acl",
  "winsafe",
 ]
 
@@ -3273,6 +3272,8 @@ dependencies = [
  "uuid",
  "wf-core",
  "windows",
+ "windows-acl",
+ "winsafe",
 ]
 
 [[package]]

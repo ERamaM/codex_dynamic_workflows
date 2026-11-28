@@ -212,12 +212,19 @@ pub(crate) async fn exchange<S: AsyncRead + AsyncWrite + Unpin>(
 pub(crate) async fn connect<S: AsyncRead + AsyncWrite + Unpin>(
     io: S,
 ) -> Result<WebSocketStream<S>, String> {
+    connect_with_limit(io, 1024 * 1024).await
+}
+
+pub(crate) async fn connect_with_limit<S: AsyncRead + AsyncWrite + Unpin>(
+    io: S,
+    max_message: usize,
+) -> Result<WebSocketStream<S>, String> {
     let config = WebSocketConfig::default()
         .read_buffer_size(4096)
         .write_buffer_size(0)
-        .max_write_buffer_size(2 * 1024 * 1024)
-        .max_frame_size(Some(1024 * 1024))
-        .max_message_size(Some(1024 * 1024));
+        .max_write_buffer_size(2 * max_message)
+        .max_frame_size(Some(max_message))
+        .max_message_size(Some(max_message));
     client_async_with_config("ws://localhost/", io, Some(config))
         .await
         .map(|(ws, _)| ws)

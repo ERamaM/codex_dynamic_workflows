@@ -88,7 +88,8 @@ pub(super) fn usage(params: &Value) -> Option<TokenUsage> {
 }
 
 pub(super) fn tool(method: &str, item: &Value) -> Option<AgentEvent> {
-    let name = match item["type"].as_str()? {
+    let kind = item["type"].as_str()?;
+    let raw_name = match kind {
         "commandExecution" => item["command"].as_str().unwrap_or("command execution"),
         "fileChange" => "file change",
         "webSearch" => "web search",
@@ -97,9 +98,24 @@ pub(super) fn tool(method: &str, item: &Value) -> Option<AgentEvent> {
         }
         _ => return None,
     };
+    let name = match kind {
+        "webSearch" => item["query"]
+            .as_str()
+            .filter(|query| !query.is_empty())
+            .map_or_else(|| raw_name.into(), |query| format!("{raw_name}: {query}")),
+        "mcpToolCall" => item["server"]
+            .as_str()
+            .filter(|server| !server.is_empty())
+            .map_or_else(|| raw_name.into(), |server| format!("{server}.{raw_name}")),
+        _ => raw_name.to_owned(),
+    };
     let status = if method == "item/started" {
         ToolStatus::InProgress
-    } else if matches!(item["status"].as_str(), Some("failed" | "declined")) {
+    } else if matches!(
+        item["status"].as_str(),
+        Some("failed" | "declined" | "cancelled")
+    ) || item["exitCode"].as_i64().is_some_and(|code| code != 0)
+    {
         ToolStatus::Failed
     } else {
         ToolStatus::Completed
