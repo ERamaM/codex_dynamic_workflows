@@ -1,7 +1,8 @@
-use super::{RenderState, text_view, wrap_text};
+use super::{RenderState, TextCache, text_view, wrap_text};
 use crate::{RunModel, theme};
 use ratatui::{Frame, layout::Rect, text::Line};
 use serde_json::Value;
+use std::sync::Arc;
 
 pub(crate) fn result_text(model: &RunModel) -> Option<String> {
     serde_json::to_string_pretty(model.result.as_ref()?).ok()
@@ -52,6 +53,26 @@ fn fold(value: &Value) -> String {
     }
 }
 
+pub(crate) fn cached(
+    model: &RunModel,
+    width: u16,
+    expanded: bool,
+    cache: Option<&TextCache>,
+) -> Arc<[Line<'static>]> {
+    cache.map_or_else(
+        || lines(model, width, expanded).into(),
+        |cache| {
+            cache.lines(
+                &model.run_id,
+                model.result_revision,
+                width,
+                (expanded, model.terminal.is_some()),
+                || lines(model, width, expanded),
+            )
+        },
+    )
+}
+
 pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>, model: &RunModel) {
     let title = if state.expanded {
         "Result · Enter to fold"
@@ -63,7 +84,12 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>,
         area,
         state,
         title.into(),
-        &lines(model, area.width.saturating_sub(2), state.expanded),
+        &cached(
+            model,
+            area.width.saturating_sub(2),
+            state.expanded,
+            state.result,
+        ),
         None,
     );
 }

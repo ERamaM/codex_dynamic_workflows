@@ -241,6 +241,8 @@
 - `watch_isolates_corrupt_run_event_log_without_crashing_multi_run_panel`.
 - `extended_keys_clear_notice_support_capslock_and_block_hidden_approval_deny`.
 
+**Progreso:** implementada. Las revisiones del panel reconstruyen los agentes visibles sin arrastrar los fallidos de la anterior y conservan el consumo acumulado. El retry espera en segundo plano y se puede cerrar el panel durante la espera. Logs y resultado reutilizan las líneas envueltas, las aprobaciones usan las teclas visibles y un log ilegible se aísla en su propia fila en el panel multi-run.
+
 **Commit:** `fix(tui,watch): fix retry model state, confirmed model display, copy, trace loop and wrap cache`
 
 ---

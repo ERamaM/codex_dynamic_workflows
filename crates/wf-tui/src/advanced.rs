@@ -1,7 +1,7 @@
 use super::App;
 use crate::{
     AgentState, Dialog, ProgressRow, TracePage, View, theme,
-    views::{self, detail::DetailCache},
+    views::{self, TextCache, detail::DetailCache},
 };
 use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use ratatui::text::Line;
@@ -20,6 +20,8 @@ pub struct RetryRequest {
 pub(super) struct State {
     pub(super) dimensions: (u16, u16),
     pub(super) detail: DetailCache,
+    pub(super) logs: TextCache,
+    pub(super) result: TextCache,
     pub(super) prompt: Option<String>,
     pub(super) search: Search,
     pub(super) trace: Option<TracePage>,
@@ -37,6 +39,8 @@ impl Default for State {
         Self {
             dimensions: (80, 24),
             detail: DetailCache::default(),
+            logs: TextCache::default(),
+            result: TextCache::default(),
             prompt: None,
             search: Search::default(),
             trace: None,
@@ -78,6 +82,35 @@ const EFFORTS: &[&str] = &[
     "default", "none", "minimal", "low", "medium", "high", "xhigh", "max",
 ];
 
+#[cfg(test)]
+#[test]
+fn logs_and_result_views_cache_wrapped_lines_between_idle_ticks() {
+    use wf_core::{RunEvent, RunStatus};
+    let mut run = crate::RunModel::default();
+    run.apply(&RunEvent::Log {
+        message: "a wrapped log".into(),
+    });
+    run.apply(&RunEvent::RunFinished {
+        status: RunStatus::Completed,
+        result: Some(serde_json::json!({"result":[1,2,3]})),
+    });
+    let mut app = App::new(vec![run]);
+    for view in [View::Logs, View::Result] {
+        app.view = view;
+        let before = app.text_rows();
+        app.set_viewport(80, 24);
+        let after = app.text_rows();
+        assert!(
+            matches!((before, after), (Some(before), Some(after)) if Arc::ptr_eq(&before, &after))
+        );
+    }
+    let before = app.text_rows();
+    app.set_viewport(83, 24);
+    assert!(
+        matches!((before, app.text_rows()), (Some(before), Some(after)) if !Arc::ptr_eq(&before, &after))
+    );
+}
+
 impl App {
     pub fn take_retry_request(&mut self) -> Option<RetryRequest> {
         self.advanced.retry_ready.take()
@@ -116,7 +149,10 @@ impl App {
             return KeyResult::Unhandled;
         }
         if key.kind == KeyEventKind::Repeat
-            && matches!(key.code, KeyCode::Char('a' | 'A' | 'd' | 'R' | 'c' | 'C'))
+            && matches!(
+                key.code,
+                KeyCode::Char('a' | 'A' | 'd' | 'D' | 'R' | 'c' | 'C')
+            )
             && !self.advanced.search.editing
             && self.dialog != Dialog::RetryOptions
         {
@@ -146,8 +182,8 @@ impl App {
             return KeyResult::Handled(None);
         }
         match key.code {
-            KeyCode::Char('l' | 'o') => self.open_inspector(key.code),
-            KeyCode::Char('t') if matches!(self.view, View::Detail { .. }) => {
+            KeyCode::Char('l' | 'L' | 'o' | 'O') => self.open_inspector(key.code),
+            KeyCode::Char('t' | 'T') if matches!(self.view, View::Detail { .. }) => {
                 if let View::Detail { agent } = &self.view {
                     self.open(View::Trace {
                         agent: agent.clone(),
@@ -163,13 +199,17 @@ impl App {
             KeyCode::Char('n' | 'N') if !self.advanced.search.folded.is_empty() => {
                 self.find(key.code == KeyCode::Char('N'), true);
             }
-            KeyCode::Char('j' | 'k') => self.move_selection(key.code == KeyCode::Char('j')),
+            KeyCode::Char('j' | 'J' | 'k' | 'K') => {
+                self.move_selection(matches!(key.code, KeyCode::Char('j' | 'J')));
+            }
             KeyCode::PageDown | KeyCode::PageUp | KeyCode::Char('g' | 'G') => {
                 self.move_page(key.code);
             }
             KeyCode::Char('R') => return KeyResult::Handled(self.retry(true)),
             KeyCode::Char('c' | 'C') => self.copy_selected(key.code == KeyCode::Char('C')),
-            KeyCode::Char('a' | 'A' | 'd') => return KeyResult::Handled(self.approval(key.code)),
+            KeyCode::Char('a' | 'A' | 'd' | 'D') => {
+                return KeyResult::Handled(self.approval(key.code));
+            }
             _ => return KeyResult::Unhandled,
         }
         KeyResult::Handled(None)
@@ -180,7 +220,7 @@ impl App {
             return;
         };
         self.run = index;
-        let view = if code == KeyCode::Char('l') {
+        let view = if matches!(code, KeyCode::Char('l' | 'L')) {
             View::Logs
         } else {
             View::Result
@@ -205,35 +245,37 @@ impl App {
         if self.read_only() {
             return None;
         }
+        let (width, height) = self.advanced.dimensions;
+        let header = if height >= 14 { 3 } else { 2 };
+        let body = height.saturating_sub(header + views::footer_height(width, height));
+        if body < 7 {
+            self.notice = Some("Enlarge the panel to see approval actions.".into());
+            return None;
+        }
         let model = self.model()?;
         let approval = if let View::Approval { request } = &self.view {
             model.approvals.get(request)?
         } else {
             model.approvals.values().next()?
         };
-        if key != KeyCode::Char('d') {
+        if !matches!(key, KeyCode::Char('d' | 'D')) {
             if matches!(self.view, View::Approval { .. }) {
                 let last = self.text_rows()?.len().saturating_sub(self.visible_lines());
                 if self.scroll < last {
                     self.notice = Some("Scroll to the end of the command before approving.".into());
                     return None;
                 }
-            } else {
-                let (width, height) = self.advanced.dimensions;
-                let header = if height >= 14 { 3 } else { 2 };
-                let body = height.saturating_sub(header + views::footer_height(width, height));
-                if !views::approval::can_read(width, body, &approval.summary) {
-                    self.open(View::Approval {
-                        request: approval.id.clone(),
-                    });
-                    return None;
-                }
+            } else if !views::approval::can_read(width, body, &approval.summary) {
+                let request = approval.id.clone();
+                self.run = self.selected_run_index()?;
+                self.open(View::Approval { request });
+                return None;
             }
         }
         let decision = match key {
             KeyCode::Char('a') => ApprovalDecision::ApproveOnce,
             KeyCode::Char('A') if approval.allow_for_agent => ApprovalDecision::ApproveForAgent,
-            KeyCode::Char('d') => ApprovalDecision::Deny { reason: None },
+            KeyCode::Char('d' | 'D') => ApprovalDecision::Deny { reason: None },
             _ => return None,
         };
         Some(ControlCommand::RespondApproval {
@@ -358,6 +400,18 @@ impl App {
     fn copy_selected(&mut self, prompt: bool) {
         self.advanced.copy = match self.view {
             View::Result => self.model().and_then(views::result::result_text),
+            View::Logs => self.text_rows().map(|rows| {
+                rows.iter()
+                    .skip(self.scroll)
+                    .take(self.visible_lines())
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join("\n")
+            }),
+            View::Approval { ref request } => self
+                .model()
+                .and_then(|model| model.approvals.get(request))
+                .map(|approval| approval.summary.clone()),
             View::Trace { .. } => self.advanced.trace.as_ref().map(|page| page.text.clone()),
             _ => self.selected_agent().map(|agent| {
                 if let (false, Some(AgentOutcome::Completed { text, value, .. })) =
@@ -373,7 +427,7 @@ impl App {
             }),
         };
         if self.advanced.copy.is_none() {
-            self.notice = Some("Select an agent or open Result to copy its contents.".into());
+            self.notice = Some("Nothing to copy from this view.".into());
         }
     }
 
@@ -398,9 +452,15 @@ impl App {
     }
 
     fn search_prompt(&mut self) {
+        let search = &self.advanced.search;
+        let status = if !search.folded.is_empty() && search.hit.is_none() {
+            " · No matches"
+        } else {
+            ""
+        };
         self.advanced.prompt = Some(format!(
-            "/{}\nEnter done · Esc clear · n/N next/previous",
-            self.advanced.search.query
+            "/{}{status}\nEnter done · Esc clear · n/N next/previous",
+            search.query
         ));
     }
 
@@ -541,8 +601,13 @@ impl App {
             View::Approval { request } => {
                 Some(views::approval::lines(model, request, width).into())
             }
-            View::Logs => Some(views::logs::lines(model, width).into()),
-            View::Result => Some(views::result::lines(model, width, self.expanded).into()),
+            View::Logs => Some(views::logs::cached(model, width, Some(&self.advanced.logs))),
+            View::Result => Some(views::result::cached(
+                model,
+                width,
+                self.expanded,
+                Some(&self.advanced.result),
+            )),
             View::Trace { .. } => self
                 .advanced
                 .trace
@@ -588,7 +653,7 @@ impl App {
         let offset = match key {
             KeyCode::PageDown if self.scroll >= end => {
                 let Some(next) = page.next else { return false };
-                if self.advanced.history.len() >= 4096 {
+                if self.advanced.history.len() >= 64 {
                     self.advanced.history.remove(0);
                 }
                 self.advanced.history.push(page.offset);

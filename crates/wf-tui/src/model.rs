@@ -3,6 +3,24 @@ use wf_core::{AgentEvent, AgentOutcome, AgentSpec, RunEvent, RunStatus, TokenUsa
 
 const HISTORY_LIMIT: usize = 500;
 const TOOL_TAIL_LIMIT: usize = 50;
+const DELTA_LIMIT: usize = 4096;
+const TRUNCATED: &str = " [truncated]";
+
+fn append_delta(text: &mut String, delta: &str) {
+    if delta.len() <= DELTA_LIMIT.saturating_sub(text.len()) {
+        if !text.ends_with(TRUNCATED) {
+            text.push_str(delta);
+        }
+        return;
+    }
+    if text.ends_with(TRUNCATED) {
+        return;
+    }
+    let limit = DELTA_LIMIT - TRUNCATED.len();
+    text.truncate(text.floor_char_boundary(text.len().min(limit)));
+    text.push_str(&delta[..delta.floor_char_boundary(delta.len().min(limit - text.len()))]);
+    text.push_str(TRUNCATED);
+}
 
 fn remember(history: &mut Vec<String>, dropped: &mut usize, message: String) {
     if history.len() >= HISTORY_LIMIT {
@@ -113,48 +131,22 @@ impl AgentModel {
         else {
             return false;
         };
-        for entry in self.activity.iter_mut().rev() {
-            if let AgentEvent::ActivityDelta {
-                kind: previous,
-                item_id: id,
-                delta: text,
-            } = entry
-                && id == item_id
-                && previous == kind
-            {
-                let available = 4096usize.saturating_sub(text.len());
-                text.push_str(&delta[..delta.floor_char_boundary(delta.len().min(available))]);
-                return true;
+        if let Some(index) = self.activity.iter().rposition(|entry|
+            matches!(entry, AgentEvent::ActivityDelta {kind: previous, item_id: id, ..} if id == item_id && previous == kind))
+            && let Some(mut entry @ AgentEvent::ActivityDelta { .. }) = self.activity.remove(index)
+        {
+            if let AgentEvent::ActivityDelta { delta: text, .. } = &mut entry {
+                append_delta(text, delta);
             }
+            self.activity.push_back(entry);
+            return true;
         }
         false
     }
 
     fn observe(&mut self, event: &AgentEvent) {
         self.revision = self.revision.saturating_add(1);
-        let appended = self.append_stream(event);
-        if !appended
-            && matches!(
-                event,
-                AgentEvent::Activity { .. }
-                    | AgentEvent::ActivityDelta { .. }
-                    | AgentEvent::ToolCall { .. }
-            )
-        {
-            if self.activity.len() == 200 {
-                self.activity.pop_front();
-                self.activity_dropped = self.activity_dropped.saturating_add(1);
-            }
-            let mut event = event.clone();
-            if let AgentEvent::ToolCall {
-                detail: Some(detail),
-                ..
-            } = &mut event
-            {
-                detail.output_tail = None;
-            }
-            self.activity.push_back(event);
-        }
+        self.observe_activity(event);
         match event {
             AgentEvent::Tokens { usage } => {
                 self.usage_known = true;
@@ -221,6 +213,47 @@ impl AgentModel {
             | AgentEvent::ActivityDelta { .. } => {}
         }
     }
+    fn observe_activity(&mut self, event: &AgentEvent) {
+        let appended = self.append_stream(event);
+        if !appended
+            && matches!(
+                event,
+                AgentEvent::Activity { .. }
+                    | AgentEvent::ActivityDelta { .. }
+                    | AgentEvent::ToolCall { .. }
+            )
+        {
+            if self.activity.len() == 200 {
+                self.activity.pop_front();
+                self.activity_dropped = self.activity_dropped.saturating_add(1);
+            }
+            let mut event = match event {
+                AgentEvent::ActivityDelta {
+                    kind,
+                    item_id,
+                    delta,
+                } => {
+                    let mut text = String::new();
+                    append_delta(&mut text, delta);
+                    AgentEvent::ActivityDelta {
+                        kind: *kind,
+                        item_id: item_id.clone(),
+                        delta: text,
+                    }
+                }
+                event => event.clone(),
+            };
+            if let AgentEvent::ToolCall {
+                detail: Some(detail),
+                ..
+            } = &mut event
+            {
+                detail.output_tail = None;
+            }
+            self.activity.push_back(event);
+        }
+    }
+
     fn finish(&mut self, outcome: &AgentOutcome) {
         self.pending_usage = None;
         self.state = match outcome {
@@ -275,6 +308,16 @@ pub struct RunModel {
     pub collapsed_children: BTreeSet<String>,
     pub transcript: VecDeque<LogEntry>,
     pub transcript_dropped: usize,
+    #[doc(hidden)]
+    pub transcript_revision: u64,
+    #[doc(hidden)]
+    pub result_revision: u64,
+    #[doc(hidden)]
+    pub previous_agents: BTreeMap<String, AgentModel>,
+    #[doc(hidden)]
+    pub previous_usage: TokenUsage,
+    #[doc(hidden)]
+    pub previous_unknown_usage: usize,
     pub started: bool,
     pub run_id: String,
     pub name: String,
@@ -333,20 +376,13 @@ impl RunModel {
                 name,
                 phases,
             } => {
+                self.reset_attempt();
                 self.started = true;
                 self.run_id.clone_from(run_id);
                 self.name.clone_from(name);
                 for title in phases {
                     self.ensure_phase(title);
                 }
-                self.terminal = None;
-                self.entered_phases.clear();
-                self.current_phase = None;
-                self.result = None;
-                self.paused = false;
-                self.approvals.clear();
-                self.children.clear();
-                self.collapsed_children.clear();
             }
             RunEvent::Phase { title } => {
                 self.ensure_phase(title);
@@ -386,10 +422,7 @@ impl RunModel {
                 agent.finish(outcome);
             }
             RunEvent::AgentReused { id, outcome, .. } => {
-                let agent = self.agent(id);
-                agent.revision = agent.revision.saturating_add(1);
-                agent.finish(outcome);
-                agent.reused = true;
+                self.reuse_agent(id, outcome);
             }
             RunEvent::Retry {
                 id,
@@ -418,14 +451,62 @@ impl RunModel {
             }
             RunEvent::RunFinished { status, result } => {
                 self.terminal = Some(status.clone());
-                self.result.clone_from(result);
+                self.set_result(result.clone());
                 self.paused = false;
                 self.approvals.clear();
             }
             other => self.apply_workflow_event(other),
         }
     }
+
+    fn reuse_agent(&mut self, id: &str, outcome: &AgentOutcome) {
+        if let Some(agent) = self.agents.get(id).filter(|agent| !agent.reused) {
+            // Older event logs can report reuse without a separate RunStarted.
+            self.previous_usage.accumulate(agent.usage);
+            self.previous_unknown_usage += usize::from(!agent.usage_known);
+        } else if let Some(previous) = self.previous_agents.remove(id) {
+            self.ensure_phase(&previous.phase);
+            self.agent_order.push(id.into());
+            self.agents.insert(id.into(), previous);
+        }
+        let agent = self.agent(id);
+        agent.revision = agent.revision.saturating_add(1);
+        agent.finish(outcome);
+        agent.reused = true;
+    }
+
+    fn reset_attempt(&mut self) {
+        self.terminal = None;
+        self.entered_phases.clear();
+        self.current_phase = None;
+        self.paused = false;
+        self.approvals.clear();
+        self.children.clear();
+        self.collapsed_children.clear();
+        self.set_result(None);
+        self.agent_order.clear();
+        self.phases.clear();
+        for (id, mut agent) in std::mem::take(&mut self.agents) {
+            if !agent.reused {
+                self.previous_usage.accumulate(agent.usage);
+                self.previous_unknown_usage += usize::from(!agent.usage_known);
+            }
+            if agent.state == AgentState::Completed {
+                agent.activity.clear();
+                agent.tools.clear();
+                agent.diagnostics.clear();
+                agent.outcome = None;
+                self.previous_agents.insert(id, agent);
+            }
+        }
+    }
+
+    pub fn set_result(&mut self, result: Option<serde_json::Value>) {
+        self.result = result;
+        self.result_revision = self.result_revision.saturating_add(1);
+    }
     fn note(&mut self, warning: bool, message: &str) {
+        self.transcript_revision = self.transcript_revision.saturating_add(1);
         if self.transcript.len() >= 12_000 {
             self.transcript.pop_front();
             self.transcript_dropped = self.transcript_dropped.saturating_add(1);
@@ -483,12 +564,13 @@ impl RunModel {
     }
 
     pub(crate) fn usage(&self) -> TokenUsage {
-        self.agents
-            .values()
-            .fold(TokenUsage::default(), |mut total, agent| {
+        self.agents.values().filter(|agent| !agent.reused).fold(
+            self.previous_usage,
+            |mut total, agent| {
                 total.accumulate(agent.live_usage());
                 total
-            })
+            },
+        )
     }
     #[must_use]
     pub(crate) fn result_incomplete(&self) -> bool {
@@ -519,7 +601,10 @@ impl RunModel {
     pub fn tokens(&self) -> u64 {
         self.agents
             .values()
-            .fold(0_u64, |sum, agent| sum.saturating_add(agent.tokens()))
+            .filter(|agent| !agent.reused)
+            .fold(self.previous_usage.gross_total(), |sum, agent| {
+                sum.saturating_add(agent.tokens())
+            })
     }
     #[must_use]
     pub fn phase_counts(&self, phase: &str) -> PhaseCounts {

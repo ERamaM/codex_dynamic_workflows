@@ -27,6 +27,40 @@ fn key(ch: char) -> KeyEvent {
 }
 
 #[test]
+fn watch_isolates_corrupt_run_event_log_without_crashing_multi_run_panel() {
+    let root = tempfile::tempdir().unwrap();
+    let good = prepare(root.path());
+    let bad = prepare(root.path());
+    let good_id = run_id(&good).unwrap();
+    let bad_id = run_id(&bad).unwrap();
+    std::fs::write(bad.events_path(), "not json\n").unwrap();
+    wf_store::append_event(
+        &good,
+        &RunEvent::Log {
+            message: "available".into(),
+        },
+    )
+    .unwrap();
+    let watch = WatchState::open(root.path(), None).unwrap();
+    let good = watch
+        .app
+        .models
+        .iter()
+        .find(|model| model.run_id == good_id)
+        .unwrap();
+    let bad = watch
+        .app
+        .models
+        .iter()
+        .find(|model| model.run_id == bad_id)
+        .unwrap();
+    assert_eq!(good.logs, ["available"]);
+    assert!(
+        matches!(&bad.terminal, Some(RunStatus::Failed {message}) if message.contains("Event log"))
+    );
+}
+
+#[test]
 fn cli_accepts_watch_with_optional_run_id() {
     let cli = codex_wf::cli::Cli::try_parse_from(["codex-wf", "watch", "run-test"]).unwrap();
     assert!(

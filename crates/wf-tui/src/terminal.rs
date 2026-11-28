@@ -146,19 +146,47 @@ fn windows_clipboard(text: &str) -> io::Result<()> {
         .stdout(Stdio::null())
         .stderr(Stdio::null())
         .spawn()?;
-    let write = (|| {
-        let mut input = child
-            .stdin
-            .take()
-            .ok_or_else(|| io::Error::other("clipboard stdin unavailable"))?;
-        let bytes: Vec<u8> = std::iter::once(0xfeff)
-            .chain(text.encode_utf16())
-            .flat_map(u16::to_le_bytes)
-            .collect();
-        input.write_all(&bytes)
-    })();
-    let status = child.wait()?;
-    write?;
+    let bytes: Vec<u8> = std::iter::once(0xfeff)
+        .chain(text.encode_utf16())
+        .flat_map(u16::to_le_bytes)
+        .collect();
+    let input = child.stdin.take();
+    let write = std::thread::Builder::new()
+        .name("clipboard-input".into())
+        .spawn(move || {
+            input
+                .ok_or_else(|| io::Error::other("clipboard stdin unavailable"))?
+                .write_all(&bytes)
+        });
+    let status = if write.is_ok() {
+        let deadline = std::time::Instant::now() + Duration::from_secs(3);
+        loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break Ok(status),
+                Ok(None) if std::time::Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20));
+                }
+                Ok(None) => {
+                    break Err(io::Error::new(
+                        io::ErrorKind::TimedOut,
+                        "native clipboard timed out",
+                    ));
+                }
+                Err(error) => break Err(error),
+            }
+        }
+    } else {
+        Err(io::Error::other("could not start clipboard input"))
+    };
+    if status.is_err() {
+        let _ = child.kill();
+        let _ = child.wait();
+    }
+    let written = write?
+        .join()
+        .map_err(|_| io::Error::other("clipboard input thread failed"))?;
+    let status = status?;
+    written?;
     if status.success() {
         Ok(())
     } else {

@@ -36,6 +36,58 @@ fn key(code: KeyCode) -> KeyEvent {
 }
 
 #[test]
+fn copy_key_works_in_logs_and_approval_views() {
+    let mut app = app();
+    app.models[0].apply(&RunEvent::Log {
+        message: "visible log".into(),
+    });
+    app.models[0].apply(&RunEvent::Limit {
+        message: "visible limit".into(),
+    });
+    app.view = View::Logs;
+    press(&mut app, 'c');
+    let copied = app.take_copy_request().unwrap();
+    assert!(copied.contains("visible log"));
+    assert!(copied.contains("visible limit"));
+    app.models[0].apply(&approval_request());
+    app.view = View::Approval {
+        request: "approve-test".into(),
+    };
+    press(&mut app, 'c');
+    assert_eq!(
+        app.take_copy_request().as_deref(),
+        Some("write fixture file")
+    );
+}
+
+#[test]
+fn extended_keys_clear_notice_support_capslock_and_block_hidden_approval_deny() {
+    let mut app = app();
+    app.notice = Some("stale".into());
+    press(&mut app, 'J');
+    assert_eq!(app.selected, 1);
+    assert_eq!(app.notice, None);
+    press(&mut app, 'L');
+    assert_eq!(app.view, View::Logs);
+    app.models[0].apply(&approval_request());
+    app.set_alive("run-test", true);
+    app.set_viewport(80, 5);
+    assert_eq!(app.handle_key(key(KeyCode::Char('d'))), None);
+    assert_eq!(app.handle_key(key(KeyCode::Char('D'))), None);
+}
+
+fn approval_request() -> RunEvent {
+    RunEvent::ApprovalRequested {
+        request_id: "approve-test".into(),
+        agent_id: "agent-1".into(),
+        kind: "shell".into(),
+        summary: "write fixture file".into(),
+        expires_in_secs: 15,
+        allow_for_agent: false,
+    }
+}
+
+#[test]
 fn progress_selects_agent_rows() {
     let mut app = app();
     assert_eq!(

@@ -59,12 +59,17 @@ pub(super) fn trace(dir: &RunDir, agent: &str, offset: u64) -> Result<TracePage,
     let mut length = bytes
         .len()
         .min(usize::try_from(PAGE_BYTES).map_err(|error| error.to_string())?);
-    while length > 0
-        && bytes
-            .get(length)
-            .is_some_and(|byte| byte & 0b1100_0000 == 0b1000_0000)
-    {
-        length -= 1;
+    let boundary = length;
+    for _ in 0..3 {
+        if length > 1 && matches!(bytes.get(length), Some(0x80..=0xbf)) {
+            length -= 1;
+        } else {
+            break;
+        }
+    }
+    if matches!(bytes.get(length), Some(0x80..=0xbf)) {
+        // A malformed stream can have more than three consecutive continuation bytes.
+        length = boundary;
     }
     let text = String::from_utf8_lossy(&bytes[..length]).into_owned();
     let next = (length < bytes.len()).then_some(offset + length as u64);
@@ -77,7 +82,7 @@ pub(super) async fn retry(root: &Path, request: RetryRequest) -> Result<String, 
     if request.live && matches!(state.status.as_str(), "running" | "paused") {
         control::send(&dir, &control::ControlCommand::Stop).await?;
     }
-    tokio::time::timeout(Duration::from_secs(8), async {
+    tokio::time::timeout(Duration::from_secs(15), async {
         while RunLock::is_held(&dir).map_err(|error| error.to_string())? {
             tokio::time::sleep(Duration::from_millis(50)).await;
         }
@@ -103,6 +108,22 @@ pub(super) async fn retry(root: &Path, request: RetryRequest) -> Result<String, 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn trace_pagination_makes_forward_progress_on_invalid_utf8_continuation_bytes() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = RunDir::create(root.path(), "trace-continues").unwrap();
+        let length = usize::try_from(PAGE_BYTES).unwrap();
+        std::fs::write(
+            dir.path().join("agents/agent-1.jsonl"),
+            vec![0x80; length + 5],
+        )
+        .unwrap();
+        let page = trace(&dir, "agent-1", 0).unwrap();
+        assert!(page.next.is_some_and(|offset| offset > 0));
+        let after = trace(&dir, "agent-1", page.next.unwrap()).unwrap();
+        assert_eq!(after.next, None);
+    }
 
     #[test]
     fn trace_pages_preserve_multibyte_text_and_reject_path_traversal() {

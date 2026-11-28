@@ -200,12 +200,21 @@ pub(crate) fn agent_line(agent: &AgentModel, monochrome: bool) -> Line<'static> 
     ])
 }
 fn model_label(agent: &AgentModel) -> String {
-    match (&agent.spec.model, &agent.spec.effort) {
+    match (
+        agent
+            .confirmed_model
+            .as_deref()
+            .or(agent.spec.model.as_deref()),
+        agent
+            .confirmed_effort
+            .as_deref()
+            .or(agent.spec.effort.as_deref()),
+    ) {
         (None, None) => "default".into(),
         (model, effort) => format!(
             "{}/{}",
-            model.as_deref().unwrap_or("default"),
-            effort.as_deref().unwrap_or("default")
+            model.unwrap_or("default"),
+            effort.unwrap_or("default")
         ),
     }
 }

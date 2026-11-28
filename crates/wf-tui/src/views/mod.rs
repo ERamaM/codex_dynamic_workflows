@@ -14,7 +14,49 @@ use ratatui::{
     text::Line,
     widgets::{Block, Borders, Clear, List, ListItem, ListState, Paragraph, Wrap},
 };
-use std::time::Duration;
+use std::{cell::RefCell, sync::Arc, time::Duration};
+
+#[derive(Debug, Default)]
+pub(crate) struct TextCache(RefCell<Option<TextCacheEntry>>);
+
+#[derive(Debug)]
+struct TextCacheEntry {
+    run: String,
+    revision: u64,
+    width: u16,
+    variant: (bool, bool),
+    lines: Arc<[Line<'static>]>,
+}
+
+impl TextCache {
+    fn lines(
+        &self,
+        run: &str,
+        revision: u64,
+        width: u16,
+        variant: (bool, bool),
+        render: impl FnOnce() -> Vec<Line<'static>>,
+    ) -> Arc<[Line<'static>]> {
+        let mut cached = self.0.borrow_mut();
+        if let Some(entry) = cached.as_ref()
+            && entry.run == run
+            && entry.revision == revision
+            && entry.width == width
+            && entry.variant == variant
+        {
+            return Arc::clone(&entry.lines);
+        }
+        let lines = Arc::from(render());
+        *cached = Some(TextCacheEntry {
+            run: run.into(),
+            revision,
+            width,
+            variant,
+            lines: Arc::clone(&lines),
+        });
+        lines
+    }
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProgressRow {
@@ -201,6 +243,8 @@ pub struct RenderState<'a> {
     pub now_ms: Option<u64>,
     pub trace: Option<&'a TracePage>,
     pub(crate) detail: Option<&'a DetailCache>,
+    pub(crate) logs: Option<&'a TextCache>,
+    pub(crate) result: Option<&'a TextCache>,
     pub(crate) input: Option<&'a str>,
     pub(crate) search: Option<&'a str>,
 }
@@ -224,6 +268,8 @@ impl<'a> RenderState<'a> {
             now_ms: None,
             trace: None,
             detail: None,
+            logs: None,
+            result: None,
             input: None,
             search: None,
         }
@@ -356,10 +402,11 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
         ""
     };
     let usage = model.usage();
-    let unknown = if model
-        .agents
-        .values()
-        .any(|agent| !agent.usage_known && agent.pending_usage.is_none())
+    let unknown = if model.previous_unknown_usage > 0
+        || model
+            .agents
+            .values()
+            .any(|agent| !agent.reused && !agent.usage_known && agent.pending_usage.is_none())
     {
         " + ?"
     } else {
@@ -443,11 +490,6 @@ fn footer(state: &RenderState<'_>, view: &View, width: u16, compact: bool) -> St
             .find(|m| Some(m.run_id.as_str()) == state.confirm_target)
             .map_or("this run", |m| m.name.as_str());
         let name = theme::line(name);
-        if compact {
-            let suffix = "? y/n";
-            let name = theme::clipped(&name, usize::from(width).saturating_sub(5 + suffix.len()));
-            return format!("Stop {name}{suffix}");
-        }
         let name = theme::clipped(&name, usize::from(width).saturating_sub(6));
         return format!("Stop {name}?\ny confirm · n/Esc cancel · q close panel");
     }

@@ -7,6 +7,7 @@ pub(super) struct WatchEntry {
     reader: EventReader,
     index: usize,
     pub(super) created: Option<SystemTime>,
+    pub(super) finished: Option<SystemTime>,
 }
 impl WatchState {
     pub(super) fn discover_watches(&mut self, models: &mut Vec<RunModel>) -> Result<(), String> {
@@ -35,6 +36,7 @@ impl WatchState {
                 paths,
                 index: self.app.models.len() + models.len() - 1,
                 created: None,
+                finished: None,
             });
         }
         Ok(())
@@ -46,6 +48,9 @@ impl WatchState {
                 .models
                 .get_mut(entry.index)
                 .ok_or("watcher panel model missing")?;
+            if !discover && model.terminal.is_some() {
+                continue;
+            }
             if !entry
                 .paths
                 .state()
@@ -56,10 +61,18 @@ impl WatchState {
                 self.app.set_alive(entry.paths.id(), false);
                 continue;
             }
-            if !discover && model.terminal.is_some() {
-                continue;
-            }
-            for event in entry.reader.poll().map_err(|e| e.to_string())? {
+            let events = match entry.reader.poll() {
+                Ok(events) => events,
+                Err(error) if self.only.is_none() => {
+                    model.terminal = Some(RunStatus::Failed {
+                        message: format!("Event log: {error}"),
+                    });
+                    self.app.set_alive(entry.paths.id(), false);
+                    continue;
+                }
+                Err(error) => return Err(error.to_string()),
+            };
+            for event in events {
                 if matches!(&event,RunEvent::RunStarted{run_id,..} if run_id!=entry.paths.id()) {
                     return Err("watcher log id mismatch".into());
                 }
@@ -90,6 +103,11 @@ impl WatchState {
                 } else {
                     RunStatus::Stopped
                 });
+            }
+            if !alive && model.terminal.is_some() && entry.finished.is_none() {
+                entry.finished = std::fs::metadata(entry.paths.events())
+                    .ok()
+                    .and_then(|meta| meta.modified().ok());
             }
             self.app.set_alive(entry.paths.id(), alive);
         }

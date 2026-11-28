@@ -4,6 +4,70 @@ use wf_core::{AgentEvent, AgentKey, AgentOutcome, AgentSpec, RunEvent, RunStatus
 use wf_tui::{AgentState, EventReader, RunModel};
 
 #[test]
+fn resume_run_started_clears_stale_failed_agents_from_previous_attempt() {
+    let mut model = RunModel::default();
+    for event in fixture() {
+        model.apply(&event);
+    }
+    model.apply(&RunEvent::AgentFinished {
+        id: "agent-2".into(),
+        outcome: AgentOutcome::Failed {
+            reason: "old failure".into(),
+            kind: wf_core::FailureKind::Generic,
+            retryable: false,
+        },
+    });
+    model.apply(&RunEvent::RunStarted {
+        run_id: "run-test".into(),
+        name: "audit".into(),
+        phases: vec!["Scan".into()],
+    });
+    assert_eq!(model.agents.len(), 0);
+    model.apply(&RunEvent::AgentReused {
+        id: "agent-1".into(),
+        key: AgentKey("key".into()),
+        outcome: AgentOutcome::Completed {
+            text: "ok".into(),
+            value: None,
+            worktree: None,
+        },
+    });
+    assert_eq!(model.agents["agent-1"].label(), "agent-1");
+    assert_eq!(
+        model.agents["agent-1"].spec.prompt,
+        fixture()
+            .into_iter()
+            .find_map(|event| {
+                if let RunEvent::AgentStarted { spec, .. } = event {
+                    Some(spec.prompt)
+                } else {
+                    None
+                }
+            })
+            .unwrap()
+    );
+    assert_eq!(model.phase_counts("Scan").failed, 0);
+}
+
+#[test]
+fn first_activity_delta_is_bounded_on_a_character_boundary() {
+    let mut model = RunModel::default();
+    model.apply(&RunEvent::AgentUpdate {
+        id: "agent-1".into(),
+        event: AgentEvent::ActivityDelta {
+            kind: wf_core::ActivityKind::Message,
+            item_id: "first".into(),
+            delta: "\u{754c}".repeat(2000),
+        },
+    });
+    let AgentEvent::ActivityDelta { delta, .. } = &model.agents["agent-1"].activity[0] else {
+        unreachable!()
+    };
+    assert!(delta.len() <= 4096);
+    assert!(delta.ends_with("[truncated]"));
+}
+
+#[test]
 fn old_agent_started_event_still_replays() {
     let mut model = RunModel::default();
     for line in include_str!("fixtures/legacy-real-events.jsonl").lines() {

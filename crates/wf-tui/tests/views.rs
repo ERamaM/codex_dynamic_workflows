@@ -146,6 +146,45 @@ fn four_views_at_60_and_120_columns() {
 }
 
 #[test]
+fn detail_and_agent_line_show_confirmed_model_without_unconfirmed_label() {
+    let mut models = fixture();
+    let agent = models[0].agents.get_mut("agent-1").unwrap();
+    agent.spec.model = None;
+    agent.spec.effort = None;
+    agent.defaults = Some(wf_core::ModelDefaults {
+        model: Some("configured-model".into()),
+        effort: Some("low".into()),
+    });
+    agent.confirmed_model = Some("confirmed-model".into());
+    agent.confirmed_effort = Some("high".into());
+    let separate = draw(
+        &models,
+        &View::Detail {
+            agent: "agent-1".into(),
+        },
+        120,
+        35,
+        false,
+    );
+    assert!(
+        separate.contains("Model: confirmed-model (confirmed)"),
+        "{separate}"
+    );
+    assert!(separate.contains("Effort: high (confirmed)"));
+    assert!(!separate.contains("unconfirmed"));
+    let list = draw(
+        &models,
+        &View::Agents {
+            phase: "Scan".into(),
+        },
+        120,
+        20,
+        false,
+    );
+    assert!(list.contains("confirmed-model/high"), "{list}");
+}
+
+#[test]
 fn agent_line_shows_requested_model_and_effort() {
     let mut models = fixture();
     let agent = models[0].agents.get_mut("agent-2").unwrap();

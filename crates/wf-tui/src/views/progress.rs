@@ -37,10 +37,14 @@ fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
     let completed = counts
         .finished
         .saturating_sub(counts.failed + counts.stopped);
-    let tally = format!(
+    let mut tally = format!(
         "{completed}/{total} · ✓ {completed}  ● {}  ✗ {}",
         counts.running, counts.failed
     );
+    if counts.stopped > 0 {
+        use std::fmt::Write as _;
+        let _ = write!(tally, "  ○ {}", counts.stopped);
+    }
     ListItem::new(Line::raw(format!(
         "{symbol} {} {tally}",
         theme::line(phase)

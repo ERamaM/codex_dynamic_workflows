@@ -292,6 +292,9 @@ impl App {
         self.open(next);
     }
     fn open(&mut self, next: View) {
+        if self.history.len() == 64 {
+            self.history.remove(0);
+        }
         self.history.push((
             self.view.clone(),
             self.selected,
@@ -348,13 +351,18 @@ impl App {
     /// Translate input without terminal, filesystem, process or network access.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
         self.command_target = None;
+        let previous_notice = self.notice.take();
         if let advanced::KeyResult::Handled(command) = self.extended_key(key) {
+            self.reconcile_selection();
             if command.is_some() {
                 self.command_target = self.selected_run_id().map(str::to_owned);
             }
             return command;
         }
-        let action = input::action(key)?;
+        let Some(action) = input::action(key) else {
+            self.notice = previous_notice;
+            return None;
+        };
         self.reconcile_selection();
         self.notice = None;
         if action == Action::Quit {
@@ -472,6 +480,8 @@ impl App {
         state.confirm_target = self.confirm_target.as_deref();
         state.notice = self.notice.as_deref();
         state.detail = Some(&self.advanced.detail);
+        state.logs = Some(&self.advanced.logs);
+        state.result = Some(&self.advanced.result);
         state.input = self.advanced.prompt.as_deref();
         state.search = (!self.advanced.search.folded.is_empty())
             .then_some(self.advanced.search.folded.as_str());

@@ -19,8 +19,8 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     let mut counts = json!({"running":0,"queued":0,"completed":0,"failed":0,"stopped":0});
     let mut failures = vec![];
     let mut worktrees = vec![];
-    let mut usage = wf_core::TokenUsage::default();
-    let mut unknown = 0_usize;
+    let mut usage = model.previous_usage;
+    let mut unknown = model.previous_unknown_usage;
     for agent in model.agents.values() {
         let key = match agent.state {
             AgentState::Running => "running",
@@ -30,9 +30,11 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
             AgentState::Stopped => "stopped",
         };
         counts[key] = json!(counts[key].as_u64().unwrap_or(0).saturating_add(1));
-        usage.accumulate(agent.usage);
-        if !agent.usage_known {
-            unknown += 1;
+        if !agent.reused {
+            usage.accumulate(agent.usage);
+            if !agent.usage_known {
+                unknown += 1;
+            }
         }
         match &agent.outcome {
             Some(AgentOutcome::Failed { reason, .. }) => {

@@ -14,14 +14,6 @@ fn preview(text: &str, expanded: bool) -> String {
     }
 }
 fn confirmed_telemetry(agent: &AgentModel, lines: &mut Vec<Line<'static>>) {
-    if let Some(model) = &agent.confirmed_model {
-        lines.push(Line::raw(theme::line(&format!("Confirmed model: {model}"))));
-    }
-    if let Some(effort) = &agent.confirmed_effort {
-        lines.push(Line::raw(theme::line(&format!(
-            "Confirmed effort: {effort}"
-        ))));
-    }
     if agent.usage_known || agent.pending_usage.is_some() {
         let mut usage = agent.usage;
         usage.accumulate(agent.pending_usage.unwrap_or_default());
@@ -39,22 +31,13 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     let mut lines = vec![
         theme::agent_line(agent, monochrome),
         Line::raw(format!("Attempt {}", agent.attempt)),
-        Line::raw(theme::line(&agent.spec.model.as_ref().map_or_else(
-            || {
-                inherited(
-                    "Model",
-                    agent.defaults.as_ref().and_then(|d| d.model.as_deref()),
-                )
-            },
-            |model| {
-                format!(
-                    "Requested model: {model} · effort {}",
-                    agent.spec.effort.as_deref().unwrap_or("default")
-                )
-            },
-        ))),
+        Line::raw(theme::line(&selected_model(agent))),
     ];
-    if agent.spec.model.is_none() {
+    if let Some(effort) = &agent.confirmed_effort {
+        lines.push(Line::raw(theme::line(&format!(
+            "Effort: {effort} (confirmed)"
+        ))));
+    } else if agent.spec.model.is_none() || agent.confirmed_model.is_some() {
         lines.push(Line::raw(theme::line(
             &agent.spec.effort.as_ref().map_or_else(
                 || {
@@ -125,6 +108,26 @@ fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'st
     }
     lines
 }
+
+fn selected_model(agent: &AgentModel) -> String {
+    if let Some(model) = &agent.confirmed_model {
+        format!("Model: {model} (confirmed)")
+    } else if let Some(model) = &agent.spec.model {
+        if agent.confirmed_effort.is_some() {
+            format!("Requested model: {model}")
+        } else {
+            format!(
+                "Requested model: {model} · effort {}",
+                agent.spec.effort.as_deref().unwrap_or("default")
+            )
+        }
+    } else {
+        inherited(
+            "Model",
+            agent.defaults.as_ref().and_then(|d| d.model.as_deref()),
+        )
+    }
+}
 fn tool_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
     let mut lines = vec![];
     let count = agent.tools.len();
@@ -169,17 +172,17 @@ fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
         }));
     }
     for entry in agent.activity.iter().rev().take(shown).rev() {
-        let mut label = theme::activity_text(entry);
+        let mut label = preview(&theme::activity_text(entry), expanded);
         if matches!(entry, wf_core::AgentEvent::ActivityDelta { .. })
             && agent.state == crate::AgentState::Running
+            && agent
+                .activity
+                .back()
+                .is_some_and(|latest| std::ptr::eq(latest, entry))
         {
             label.push_str("  · streaming…");
         }
-        lines.extend(
-            preview(&label, expanded)
-                .lines()
-                .map(|s| Line::raw(s.to_owned())),
-        );
+        lines.extend(label.lines().map(|s| Line::raw(s.to_owned())));
     }
     lines.push(Line::raw(theme::line(&format!(
         "Full trace [t]: agents/{}.jsonl",

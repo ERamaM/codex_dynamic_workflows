@@ -1,6 +1,7 @@
-use super::{RenderState, text_view, wrap_text};
+use super::{RenderState, TextCache, text_view, wrap_text};
 use crate::{RunModel, theme};
 use ratatui::{Frame, layout::Rect, text::Line};
+use std::sync::Arc;
 
 pub(crate) fn lines(model: &RunModel, width: u16) -> Vec<Line<'static>> {
     if model.transcript.is_empty() {
@@ -21,13 +22,32 @@ pub(crate) fn lines(model: &RunModel, width: u16) -> Vec<Line<'static>> {
     lines
 }
 
+pub(crate) fn cached(
+    model: &RunModel,
+    width: u16,
+    cache: Option<&TextCache>,
+) -> Arc<[Line<'static>]> {
+    cache.map_or_else(
+        || lines(model, width).into(),
+        |cache| {
+            cache.lines(
+                &model.run_id,
+                model.transcript_revision,
+                width,
+                (false, false),
+                || lines(model, width),
+            )
+        },
+    )
+}
+
 pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>, model: &RunModel) {
     text_view(
         frame,
         area,
         state,
         "Logs and limits".into(),
-        &lines(model, area.width.saturating_sub(2)),
+        &cached(model, area.width.saturating_sub(2), state.logs),
         None,
     );
 }

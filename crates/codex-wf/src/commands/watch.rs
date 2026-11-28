@@ -17,6 +17,9 @@ struct Entry {
     reader: EventReader,
     index: usize,
     created: Option<SystemTime>,
+    finished: Option<SystemTime>,
+    result_checked: bool,
+    read_failed: bool,
 }
 #[derive(Debug)]
 pub struct WatchState {
@@ -88,6 +91,9 @@ impl WatchState {
                 dir,
                 index: self.app.models.len() + models.len(),
                 created: None,
+                finished: None,
+                result_checked: false,
+                read_failed: false,
             });
             models.push(model);
         }
@@ -112,72 +118,23 @@ impl WatchState {
                 .models
                 .get_mut(entry.index)
                 .ok_or("panel model missing")?;
-            if !entry
-                .dir
-                .state_path()
-                .try_exists()
-                .map_err(|error| error.to_string())?
-            {
-                self.app.notice = Some(format!("Run {} was removed", entry.id));
-                self.app.set_alive(&entry.id, false);
-                continue;
-            }
             if !discover && model.terminal.is_some() {
                 continue;
             }
-            for observed in entry.reader.poll_observed().map_err(|e| e.to_string())? {
-                let event = observed.event;
-                if let RunEvent::RunStarted { run_id, .. } = &event
-                    && *run_id != entry.id
-                {
-                    return Err("event log run id does not match selected directory".into());
-                }
-                model.apply_observed(&event, observed.observed_ms);
-            }
-            if entry.created.is_none() {
-                entry.created = std::fs::metadata(entry.dir.events_path())
-                    .ok()
-                    .and_then(|m| m.created().ok());
-            }
-            let state = match runner::status(&entry.dir) {
-                Ok(state) => state,
-                Err(_)
-                    if entry
-                        .dir
-                        .state_path()
-                        .try_exists()
-                        .is_ok_and(|exists| !exists) =>
-                {
+            let alive = match poll_entry(entry, model) {
+                Ok(Some(alive)) => alive,
+                Ok(None) => {
                     self.app.notice = Some(format!("Run {} was removed", entry.id));
-                    self.app.set_alive(&entry.id, false);
-                    continue;
+                    false
+                }
+                Err(error) if self.only.is_none() => {
+                    entry.read_failed = true;
+                    model.terminal = Some(RunStatus::Failed { message: error });
+                    false
                 }
                 Err(error) => return Err(error),
             };
-            let alive = matches!(state.status.as_str(), "running" | "paused");
-            model.paused = state.paused;
-            if alive {
-                model.started = true;
-            } else if model.terminal.is_none() {
-                model.terminal = match state.status.as_str() {
-                    "completed" => Some(RunStatus::Completed),
-                    "stopped" => Some(RunStatus::Stopped),
-                    "interrupted" => Some(RunStatus::Interrupted),
-                    "failed" => Some(RunStatus::Failed {
-                        message: "The runner reported a failure; the final event is missing."
-                            .into(),
-                    }),
-                    _ => None,
-                };
-            }
-            if model.result.is_none()
-                && model.terminal.is_some()
-                && entry.dir.result_path().is_file()
-            {
-                model.result = actions::result(&entry.dir)?;
-            }
-            let controls_ready = alive && model.terminal.is_none();
-            self.app.set_alive(&entry.id, controls_ready);
+            self.app.set_alive(&entry.id, alive);
         }
         self.poll_watches(discover)?;
         self.app.reconcile_selection();
@@ -236,21 +193,98 @@ impl WatchState {
     #[must_use]
     pub fn elapsed(&self) -> Option<Duration> {
         let id = self.app.selected_run_id()?;
-        let (events, created) = if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
-            (entry.dir.events_path(), entry.created?)
+        let (created, finished) = if let Some(entry) = self.entries.iter().find(|e| e.id == id) {
+            (entry.created?, entry.finished)
         } else {
             let entry = self.watches.iter().find(|entry| entry.paths.id() == id)?;
-            (entry.paths.events(), entry.created?)
+            (entry.created?, entry.finished)
         };
         let end = if self.app.read_only() {
-            // The final event file timestamp stops archived durations from growing.
-            std::fs::metadata(events).ok()?.modified().ok()?
+            finished?
         } else {
             SystemTime::now()
         };
         end.duration_since(created).ok()
     }
 }
+fn poll_entry(entry: &mut Entry, model: &mut RunModel) -> Result<Option<bool>, String> {
+    if !entry
+        .dir
+        .state_path()
+        .try_exists()
+        .map_err(|error| error.to_string())?
+    {
+        return Ok(None);
+    }
+    if std::mem::take(&mut entry.read_failed) {
+        model.terminal = None;
+    }
+    let events = entry
+        .reader
+        .poll_observed()
+        .map_err(|error| format!("Event log: {error}"))?;
+    for observed in events {
+        if let RunEvent::RunStarted { run_id, .. } = &observed.event {
+            if *run_id != entry.id {
+                return Err("event log run id does not match selected directory".into());
+            }
+            entry.result_checked = false;
+            entry.finished = None;
+        }
+        model.apply_observed(&observed.event, observed.observed_ms);
+    }
+    if entry.created.is_none() {
+        entry.created = std::fs::metadata(entry.dir.events_path())
+            .ok()
+            .and_then(|metadata| metadata.created().ok());
+    }
+    let state = match runner::status(&entry.dir) {
+        Ok(state) => state,
+        Err(_)
+            if entry
+                .dir
+                .state_path()
+                .try_exists()
+                .is_ok_and(|exists| !exists) =>
+        {
+            return Ok(None);
+        }
+        Err(error) => return Err(error),
+    };
+    let alive = matches!(state.status.as_str(), "running" | "paused");
+    model.paused = state.paused;
+    if alive {
+        model.started = true;
+    } else if model.terminal.is_none() {
+        model.terminal = match state.status.as_str() {
+            "completed" => Some(RunStatus::Completed),
+            "stopped" => Some(RunStatus::Stopped),
+            "interrupted" => Some(RunStatus::Interrupted),
+            "failed" => Some(RunStatus::Failed {
+                message: "The runner reported a failure; the final event is missing.".into(),
+            }),
+            _ => None,
+        };
+    }
+    if model.terminal.is_some() && !alive {
+        entry.finished = entry.finished.or(state.updated_at).or_else(|| {
+            std::fs::metadata(entry.dir.events_path())
+                .ok()?
+                .modified()
+                .ok()
+        });
+        if !entry.result_checked
+            && model.result.is_none()
+            && state.status != "interrupted"
+            && entry.dir.result_path().is_file()
+        {
+            entry.result_checked = true;
+            model.set_result(actions::result(&entry.dir)?);
+        }
+    }
+    Ok(Some(alive && model.terminal.is_none()))
+}
+
 /// Follow persistent state and send explicitly requested control messages.
 /// # Errors
 /// Reports terminal and state failures; dropping the panel never stops the runner.
@@ -271,6 +305,7 @@ async fn watch_loop(
     session: &mut Session,
     target: &tokio::sync::watch::Sender<Option<RunDir>>,
 ) -> Result<(), String> {
+    let mut retry = RetryTask::default();
     while !watch.app.quit {
         watch.poll()?;
         let selected = watch.interactive_target();
@@ -320,14 +355,48 @@ async fn watch_loop(
                     .map_or_else(|error| error.to_string(), Into::into),
             );
         }
-        if let Some(retry) = watch.app.take_retry_request() {
-            watch.app.notice = Some(actions::retry(&watch.root, retry).await.map_or_else(
+        retry.poll(watch).await;
+    }
+    Ok(())
+}
+
+#[derive(Default)]
+struct RetryTask(Option<tokio::task::JoinHandle<Result<String, String>>>);
+
+impl RetryTask {
+    async fn poll(&mut self, watch: &mut WatchState) {
+        if self
+            .0
+            .as_ref()
+            .is_some_and(tokio::task::JoinHandle::is_finished)
+            && let Some(task) = self.0.take()
+        {
+            let outcome = task.await.unwrap_or_else(|error| Err(error.to_string()));
+            watch.app.notice = Some(outcome.map_or_else(
                 |error| format!("Could not resume: {error}"),
                 |id| format!("Resuming {id}"),
             ));
         }
+        if let Some(request) = watch.app.take_retry_request() {
+            if self.0.is_some() {
+                watch.app.notice = Some("A retry is already waiting for the runner.".into());
+            } else if !watch.app.quit {
+                watch.app.notice = Some(format!("Waiting to resume {}...", request.run_id));
+                let root = watch.root.clone();
+                self.0 = Some(tokio::spawn(
+                    async move { actions::retry(&root, request).await },
+                ));
+            }
+        }
     }
-    Ok(())
+}
+
+impl Drop for RetryTask {
+    fn drop(&mut self) {
+        if let Some(task) = &self.0 {
+            task.abort();
+        }
+    }
 }
 
 async fn keep_interactive(mut target: tokio::sync::watch::Receiver<Option<RunDir>>) {
