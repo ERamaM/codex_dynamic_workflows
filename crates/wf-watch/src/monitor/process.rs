@@ -1,5 +1,5 @@
-use process_wrap::tokio::{CommandWrap, KillOnDrop};
-use std::{pin::Pin, process::Stdio};
+use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
+use std::{io, process::Stdio};
 use tokio::{
     io::{AsyncRead, AsyncReadExt},
     sync::mpsc,
@@ -63,24 +63,42 @@ pub(super) async fn run(
         result=async {tokio::try_join!(pipe(stdout,events.clone(),false),pipe(stderr,events,true),async {child.wait().await.map_err(|e|e.to_string())})}=>Some(result),
     };
     match result {
-        None => {
-            if child
-                .try_wait()
-                .map_err(|error| error.to_string())?
-                .is_none()
-                && let Err(error) = Pin::from(child.kill()).await
-                && !child.try_wait().is_ok_and(|status| status.is_some())
-            {
-                return Err(error.to_string());
-            }
-            Ok(None)
-        }
+        None => terminate_and_reap(&mut *child)
+            .await
+            .map(|()| None)
+            .map_err(|error| error.to_string()),
         Some(Ok(((), (), status))) => Ok(status.code()),
         Some(Err(error)) => {
-            if child.try_wait().is_ok_and(|status| status.is_none()) {
-                let _ = Pin::from(child.kill()).await;
-            }
+            let _ = terminate_and_reap(&mut *child).await;
             Err(error)
         }
+    }
+}
+
+async fn terminate_and_reap(child: &mut dyn ChildWrapper) -> io::Result<()> {
+    if child.try_wait()?.is_some() {
+        return Ok(());
+    }
+    #[cfg(unix)]
+    {
+        let signalled = ignore_missing(child.signal(libc::SIGTERM));
+        if signalled.is_ok()
+            && let Ok(waited) =
+                tokio::time::timeout(std::time::Duration::from_millis(150), child.wait()).await
+        {
+            return waited.map(|_| ());
+        }
+    }
+    let killed = ignore_missing(child.start_kill());
+    let waited = child.wait().await;
+    killed.and(waited.map(|_| ()))
+}
+
+fn ignore_missing(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        #[cfg(unix)]
+        Err(error) if error.raw_os_error() == Some(libc::ESRCH) => Ok(()),
+        result => result,
     }
 }

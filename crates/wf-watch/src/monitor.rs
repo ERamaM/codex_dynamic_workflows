@@ -87,7 +87,7 @@ impl MonitorSpec {
                     "-NoProfile".into(),
                     "-NonInteractive".into(),
                     "-Command".into(),
-                    format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n{}\n$wfCommandSucceeded = $?; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}; if (!$wfCommandSucceeded) {{ exit 1 }}", self.command).into(),
+                    format!("[Console]::OutputEncoding = [System.Text.UTF8Encoding]::new($false);\n$global:LASTEXITCODE = $null;\n{}\n$wfCommandSucceeded = $?; if (!$wfCommandSucceeded -and ($null -eq $LASTEXITCODE -or $LASTEXITCODE -eq 0)) {{ exit 1 }}; if ($null -ne $LASTEXITCODE) {{ exit $LASTEXITCODE }}", self.command).into(),
                 ],
             )
         } else {
@@ -206,7 +206,8 @@ async fn execute(
     )
     .await;
     stop.cancel();
-    if !state.exited && state.end.is_none() {
+    drop(receiver);
+    if !state.exited {
         let _ = tokio::time::timeout(Duration::from_secs(5), &mut operation).await;
     }
     if let Err(error) = state.sync_stderr().await

@@ -62,6 +62,14 @@ impl CodexQueueDelivery {
             DeliveryError::Failed(error)
         }
     }
+    fn endpoint_error(&self, session: &SessionRef, error: &std::io::Error) -> DeliveryError {
+        if error.kind() == std::io::ErrorKind::NotFound
+            && let Err(lifetime) = self.alive(session)
+        {
+            return lifetime;
+        }
+        DeliveryError::Failed(error.to_string())
+    }
     async fn deliver(&self, session: &SessionRef, message: &str) -> Result<(), DeliveryError> {
         self.alive(session)?;
         if message.len() > 64 * 1024 {
@@ -78,7 +86,8 @@ impl CodexQueueDelivery {
         {
             return Err(DeliveryError::Failed("invalid calling thread id".into()));
         }
-        let endpoint = SessionHost::endpoint(&self.root, session).map_err(DeliveryError::Failed)?;
+        let endpoint = SessionHost::read_endpoint(&self.root, session)
+            .map_err(|error| self.endpoint_error(session, &error))?;
         let lease = SessionHost::lease(&self.root, session).map_err(DeliveryError::Failed)?;
         let reply = self
             .backend
@@ -102,6 +111,7 @@ impl CodexQueueDelivery {
         }
     }
 }
+
 impl Delivery for CodexQueueDelivery {
     fn is_alive(&self, session: &SessionRef) -> Result<bool, DeliveryError> {
         SessionHost::is_alive(&self.root, session).map_err(DeliveryError::Failed)
@@ -112,5 +122,28 @@ impl Delivery for CodexQueueDelivery {
         message: &'a str,
     ) -> Pin<Box<dyn Future<Output = Result<(), DeliveryError>> + Send + 'a>> {
         Box::pin(self.deliver(session, message))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn delivery_maps_missing_endpoint_to_session_closed_when_host_dead() {
+        struct Fixture;
+        impl HostAdminBackend for Fixture {}
+        let root = tempfile::tempdir().unwrap();
+        let delivery = CodexQueueDelivery::new(root.path().into(), Arc::new(Fixture));
+        let session = SessionRef {
+            host_id: "closed-fixture".into(),
+            thread_id: "fixture".into(),
+        };
+        let error = SessionHost::read_endpoint(root.path(), &session).unwrap_err();
+        assert_eq!(error.kind(), std::io::ErrorKind::NotFound);
+        assert_eq!(
+            delivery.endpoint_error(&session, &error),
+            DeliveryError::SessionClosed
+        );
     }
 }

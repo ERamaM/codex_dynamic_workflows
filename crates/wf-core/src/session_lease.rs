@@ -24,15 +24,8 @@ impl SessionLease {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
             Err(error) => return Err(error.to_string()),
         };
-        if !metadata.is_file() {
-            return Err("host lease must be a regular file".into());
-        }
-        #[cfg(windows)]
-        {
-            use std::os::windows::fs::MetadataExt;
-            if metadata.file_attributes() & 0x400 != 0 {
-                return Err("host lease must not be a reparse point".into());
-            }
+        if !metadata.is_file() || crate::is_symlink_metadata(&metadata) {
+            return Err("host lease must be an unlinked regular file".into());
         }
         let file = match File::open(&self.0) {
             Ok(file) => file,

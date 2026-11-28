@@ -29,13 +29,7 @@ pub struct CleanSkip {
 
 fn linked(path: &Path) -> Result<bool, String> {
     let meta = fs::symlink_metadata(path).map_err(|e| format!("{}: {e}", path.display()))?;
-    let link = meta.file_type().is_symlink();
-    #[cfg(windows)]
-    let link = {
-        use std::os::windows::fs::MetadataExt;
-        link || meta.file_attributes() & 0x400 != 0
-    };
-    Ok(link)
+    Ok(wf_core::is_symlink_metadata(&meta))
 }
 fn guard_tree(root: &Path) -> Result<(), String> {
     let mut pending = vec![root.to_path_buf()];
@@ -128,19 +122,21 @@ fn eligible(dir: &RunDir, options: &CleanOptions) -> Result<(), String> {
 /// Reports invalid roots, inaccessible runs or failed deletion (with retained path).
 pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, String> {
     let mut report = CleanReport::default();
-    if !root.try_exists().map_err(|e| e.to_string())? {
-        return Ok(report);
+    let metadata = match fs::symlink_metadata(root) {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(report),
+        Err(error) => return Err(error.to_string()),
+    };
+    if !metadata.is_dir() || wf_core::is_symlink_metadata(&metadata) {
+        return Err("cleanup root must be an unlinked directory".into());
     }
-    for ancestor in root.ancestors() {
-        if linked(ancestor)? {
-            return Err("cleanup root cannot contain links".into());
-        }
-    }
+    let canonical = wf_store::canonicalize_display(root).map_err(|error| error.to_string())?;
+    let root = canonical.as_path();
     let runs = existing_dir(&root.join("runs"))?;
     let trash = if options.apply {
         let trash = root.join("trash");
         if runs.is_some() || trash.try_exists().map_err(|error| error.to_string())? {
-            super::install::safe_dir(&trash)?;
+            super::install::safe_dir(root, &trash)?;
             let trash = trash.canonicalize().map_err(|error| error.to_string())?;
             drain_tombstones(&trash, &mut report)?;
             if let Some(runs) = &runs {

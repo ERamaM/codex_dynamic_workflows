@@ -33,3 +33,9 @@ pub use types::{
 mod tests;
 
 pub mod config;
+
+/// Identifies symlinks and junctions without rejecting other Windows reparse tags.
+#[must_use]
+pub fn is_symlink_metadata(metadata: &std::fs::Metadata) -> bool {
+    metadata.file_type().is_symlink()
+}

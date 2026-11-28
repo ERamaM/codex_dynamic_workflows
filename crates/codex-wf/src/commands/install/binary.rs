@@ -19,7 +19,7 @@ pub(super) fn ensure_inactive(root: &Path) -> Result<(), String> {
     }
     let sessions = root.join("sessions");
     if sessions.try_exists().map_err(|e| e.to_string())? {
-        safe_dir(&sessions)?;
+        safe_dir(root, &sessions)?;
         for entry in fs::read_dir(sessions).map_err(|e| e.to_string())? {
             let entry = entry.map_err(|e| e.to_string())?;
             let id = entry
@@ -45,7 +45,7 @@ pub(super) fn verify_target(
     known: &[&Manifest],
 ) -> Result<bool, String> {
     let target = paths.installed_binary();
-    if let Some(bytes) = read_file(&target)? {
+    if let Some(bytes) = read_file(&paths.state_root, &target)? {
         if bytes == source {
             return Ok(false);
         }
@@ -71,8 +71,8 @@ pub(super) fn copy(
         return Ok(false);
     }
     let target = paths.installed_binary();
-    safe_dir(&paths.state_root.join("bin"))?;
-    replace(&target, source)
+    safe_dir(&paths.state_root, &paths.state_root.join("bin"))?;
+    replace(&paths.state_root, &target, source)
         .map_err(|e| format!("cannot replace binary; close active processes and retry: {e}"))?;
     #[cfg(unix)]
     {
@@ -84,13 +84,13 @@ pub(super) fn copy(
 }
 
 #[cfg(not(windows))]
-fn replace(target: &Path, source: &[u8]) -> Result<(), String> {
-    atomic(target, source)
+fn replace(root: &Path, target: &Path, source: &[u8]) -> Result<(), String> {
+    atomic(root, target, source)
 }
 
 #[cfg(windows)]
-fn replace(target: &Path, source: &[u8]) -> Result<(), String> {
-    let Err(error) = atomic(target, source) else {
+fn replace(root: &Path, target: &Path, source: &[u8]) -> Result<(), String> {
+    let Err(error) = atomic(root, target, source) else {
         return Ok(());
     };
     if !target.is_file() {
@@ -102,7 +102,7 @@ fn replace(target: &Path, source: &[u8]) -> Result<(), String> {
     ));
     fs::rename(target, &previous)
         .map_err(|rename| format!("{error}; cannot stage existing binary: {rename}"))?;
-    if let Err(error) = atomic(target, source) {
+    if let Err(error) = atomic(root, target, source) {
         fs::rename(&previous, target).map_err(|restore| {
             format!("{error}; cannot restore {}: {restore}", previous.display())
         })?;
@@ -124,7 +124,7 @@ pub(super) fn remove(
         return Ok((false, None));
     }
     let target = paths.installed_binary();
-    let Some(bytes) = read_file(&target)? else {
+    let Some(bytes) = read_file(&paths.state_root, &target)? else {
         return Ok((false, None));
     };
     if manifest

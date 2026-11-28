@@ -162,7 +162,7 @@ pub fn refuse_links(path: &Path) -> Result<(), StoreError> {
     for ancestor in path.ancestors() {
         match fs::symlink_metadata(ancestor) {
             Ok(metadata) => {
-                if metadata.file_type().is_symlink() {
+                if wf_core::is_symlink_metadata(&metadata) {
                     return Err(StoreError::InvalidPath(format!(
                         "workflow path cannot contain links: {}",
                         ancestor.display()

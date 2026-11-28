@@ -180,13 +180,17 @@ fn snapshot(path: &Path, metadata: &LinkedMetadata) -> Result<Option<String>, St
     // Ignored outputs may be valuable deliverables too; include their content in reuse.
     let untracked = git(path, git_dir, &["ls-files", "--others", "-z"])?;
     for name in untracked.split(|b| *b == 0).filter(|s| !s.is_empty()) {
-        hash.update(name.len().to_le_bytes());
+        hash.update(
+            u64::try_from(name.len())
+                .map_err(|e| e.to_string())?
+                .to_le_bytes(),
+        );
         hash.update(name);
         // Invalid UTF-8 filenames are conservatively non-reusable, never silently renamed.
         let name = std::str::from_utf8(name).map_err(|e| e.to_string())?;
         let file = path.join(name);
         let metadata = fs::symlink_metadata(&file).map_err(|e| e.to_string())?;
-        if metadata.file_type().is_symlink() {
+        if wf_core::is_symlink_metadata(&metadata) {
             hash.update(
                 fs::read_link(&file)
                     .map_err(|e| e.to_string())?
@@ -239,12 +243,7 @@ impl LinkedMetadata {
     fn read(worktree: &Path) -> Result<Self, String> {
         let gitfile = worktree.join(".git");
         let metadata = fs::symlink_metadata(&gitfile).map_err(|error| error.to_string())?;
-        let regular = metadata.is_file() && !metadata.file_type().is_symlink();
-        #[cfg(windows)]
-        let regular = {
-            use std::os::windows::fs::MetadataExt;
-            regular && metadata.file_attributes() & 0x400 == 0
-        };
+        let regular = metadata.is_file() && !wf_core::is_symlink_metadata(&metadata);
         if !regular || metadata.len() > 64 * 1024 {
             return Err("expected a regular linked Git metadata file".into());
         }

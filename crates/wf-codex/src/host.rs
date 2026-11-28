@@ -142,9 +142,10 @@ async fn client(
     let mut client = frontend(cfg, request)?;
     let result = tokio::select! {code=client.child.wait()=>{client.active=false;code.map(|status|status.code()).map_err(|e|e.to_string())},code=server.child.wait()=>Err(format!("dedicated supervisor stopped: {code:?}"))};
     if client.active {
-        client.child.start_kill().map_err(|e| e.to_string())?;
-        client.child.wait().await.map_err(|e| e.to_string())?;
-        client.active = false;
+        client
+            .terminate_and_reap(Duration::from_millis(150))
+            .await
+            .map_err(|e| e.to_string())?;
     }
     result
 }
@@ -170,11 +171,18 @@ pub(crate) async fn run(cfg: &CodexBackend, request: HostRequest) -> Result<Opti
     match OpenOptions::new().write(true).create_new(true).open(stop) {
         Ok(_) => {}
         Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(format!("cannot request supervisor shutdown: {e}")),
+        Err(e) => {
+            let mut reason = format!("cannot request supervisor shutdown: {e}");
+            if let Err(cleanup) = server.terminate_and_reap(Duration::from_millis(150)).await {
+                use std::fmt::Write as _;
+                let _ = write!(reason, "; supervisor cleanup: {cleanup}");
+            }
+            return Err(reason);
+        }
     }
     let Ok(status) = tokio::time::timeout(Duration::from_secs(5), server.child.wait()).await else {
         server
-            .terminate_and_reap(Duration::ZERO)
+            .terminate_and_reap(Duration::from_millis(150))
             .await
             .map_err(|error| {
                 format!("supervisor shutdown exceeded 5 seconds and cleanup failed: {error}")

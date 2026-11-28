@@ -102,22 +102,43 @@ pub(crate) async fn execute(
         stderr.abort();
         Vec::new()
     };
-    let result = result
-        .and_then(|result| cleanup.map(|()| result).map_err(|error| error.to_string()))
-        .map_err(|error| {
-            if errors.is_empty() {
-                error
-            } else {
-                format!(
-                    "{error}; session proxy stderr: {}",
-                    String::from_utf8_lossy(&errors)
-                )
-            }
-        });
+    let result = with_proxy_cleanup(result, cleanup).map_err(|error| {
+        if errors.is_empty() {
+            error
+        } else {
+            format!(
+                "{error}; session proxy stderr: {}",
+                String::from_utf8_lossy(&errors)
+            )
+        }
+    });
     match result {
         Err(error) if combined && !queue_started => Ok(SessionResponse::ReadUnavailable(error)),
         result => result,
     }
+}
+
+fn with_proxy_cleanup(
+    result: Result<SessionResponse, String>,
+    cleanup: std::io::Result<()>,
+) -> Result<SessionResponse, String> {
+    if matches!(result, Ok(SessionResponse::Delivered)) {
+        if let Err(error) = cleanup {
+            eprintln!("session proxy cleanup after delivery: {error}");
+        }
+        return result;
+    }
+    result.and_then(|result| cleanup.map(|()| result).map_err(|error| error.to_string()))
+}
+
+#[cfg(test)]
+#[test]
+fn session_rpc_preserves_delivered_outcome_when_proxy_cleanup_errors() {
+    let result = with_proxy_cleanup(
+        Ok(SessionResponse::Delivered),
+        Err(std::io::Error::other("fixture cleanup failure")),
+    );
+    assert_eq!(result.unwrap(), SessionResponse::Delivered);
 }
 pub(crate) fn spawn_proxy(
     backend: &CodexBackend,

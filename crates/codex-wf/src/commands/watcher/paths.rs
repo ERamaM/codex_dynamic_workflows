@@ -37,13 +37,7 @@ impl WatchPaths {
                 Err(e) if e.kind() == std::io::ErrorKind::NotFound => continue,
                 Err(e) => return Err(e.to_string()),
             };
-            let link = meta.file_type().is_symlink();
-            #[cfg(windows)]
-            let link = {
-                use std::os::windows::fs::MetadataExt;
-                link || meta.file_attributes() & 0x400 != 0
-            };
-            if link {
+            if wf_core::is_symlink_metadata(&meta) {
                 return Err("watcher paths cannot contain links".into());
             }
         }

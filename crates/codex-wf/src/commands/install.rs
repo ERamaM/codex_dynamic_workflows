@@ -96,20 +96,9 @@ pub(super) struct Manifest {
     #[serde(default)]
     pub version: Option<String>,
 }
-pub(super) fn linked(meta: &fs::Metadata) -> bool {
-    let result = meta.file_type().is_symlink();
-    #[cfg(windows)]
-    {
-        use std::os::windows::fs::MetadataExt;
-        result || meta.file_attributes() & 0x400 != 0
-    }
-    #[cfg(not(windows))]
-    {
-        result
-    }
-}
-pub(super) fn safe_dir(path: &Path) -> Result<(), String> {
-    reject_links(path)?;
+pub(super) use wf_core::is_symlink_metadata as linked;
+pub(super) fn safe_dir(root: &Path, path: &Path) -> Result<(), String> {
+    reject_links(root, path)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_dir() && !linked(&meta) => Ok(()),
         Ok(_) => Err(format!(
@@ -118,7 +107,11 @@ pub(super) fn safe_dir(path: &Path) -> Result<(), String> {
         )),
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => {
             if let Some(parent) = path.parent() {
-                safe_dir(parent)?;
+                if path == root {
+                    fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+                } else {
+                    safe_dir(root, parent)?;
+                }
             }
             let builder = fs::DirBuilder::new();
             #[cfg(unix)]
@@ -147,8 +140,8 @@ pub(super) fn safe_dir(path: &Path) -> Result<(), String> {
         Err(e) => Err(e.to_string()),
     }
 }
-pub(super) fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
-    reject_links(path)?;
+pub(super) fn read_file(root: &Path, path: &Path) -> Result<Option<Vec<u8>>, String> {
+    reject_links(root, path)?;
     match fs::symlink_metadata(path) {
         Ok(meta) if meta.is_file() && !linked(&meta) => {
             fs::read(path).map(Some).map_err(|e| e.to_string())
@@ -161,8 +154,21 @@ pub(super) fn read_file(path: &Path) -> Result<Option<Vec<u8>>, String> {
         Err(e) => Err(e.to_string()),
     }
 }
-fn reject_links(path: &Path) -> Result<(), String> {
-    for ancestor in path.ancestors() {
+fn reject_links(root: &Path, path: &Path) -> Result<(), String> {
+    let suffix = path
+        .strip_prefix(root)
+        .map_err(|_| "installation path escaped its root")?;
+    if !root.is_absolute()
+        || suffix
+            .components()
+            .any(|part| !matches!(part, std::path::Component::Normal(_)))
+    {
+        return Err("installation path must be absolute and contained in its root".into());
+    }
+    for ancestor in path
+        .ancestors()
+        .take_while(|candidate| candidate.starts_with(root))
+    {
         match fs::symlink_metadata(ancestor) {
             Ok(meta) if linked(&meta) => {
                 return Err(format!(
@@ -176,10 +182,10 @@ fn reject_links(path: &Path) -> Result<(), String> {
     }
     Ok(())
 }
-pub(super) fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
+pub(super) fn atomic(root: &Path, path: &Path, bytes: &[u8]) -> Result<(), String> {
     let parent = path.parent().ok_or("file has no parent")?;
-    safe_dir(parent)?;
-    read_file(path)?;
+    safe_dir(root, parent)?;
+    read_file(root, path)?;
     let mut temp = tempfile::NamedTempFile::new_in(parent).map_err(|e| e.to_string())?;
     temp.write_all(bytes).map_err(|e| e.to_string())?;
     temp.as_file().sync_all().map_err(|e| e.to_string())?;
@@ -187,9 +193,9 @@ pub(super) fn atomic(path: &Path, bytes: &[u8]) -> Result<(), String> {
     Ok(())
 }
 pub(super) fn lock(paths: &InstallPaths) -> Result<fs::File, String> {
-    safe_dir(&paths.state_root)?;
+    safe_dir(&paths.state_root, &paths.state_root)?;
     let path = paths.state_root.join("install.lock");
-    read_file(&path)?;
+    read_file(&paths.state_root, &path)?;
     let file = fs::OpenOptions::new()
         .read(true)
         .write(true)
@@ -202,7 +208,7 @@ pub(super) fn lock(paths: &InstallPaths) -> Result<fs::File, String> {
     Ok(file)
 }
 fn read_manifest(paths: &InstallPaths, name: &str) -> Result<Option<Manifest>, String> {
-    read_file(&paths.state_root.join(name))?
+    read_file(&paths.state_root, &paths.state_root.join(name))?
         .map(|bytes| serde_json::from_slice(&bytes).map_err(|e| e.to_string()))
         .transpose()
 }
@@ -256,7 +262,7 @@ pub(super) fn owned_server(paths: &InstallPaths, manifest: &Manifest, item: &Ite
             })
 }
 pub(super) fn config(paths: &InstallPaths) -> Result<(Option<Vec<u8>>, DocumentMut), String> {
-    let bytes = read_file(&paths.codex_home.join("config.toml"))?;
+    let bytes = read_file(&paths.codex_home, &paths.codex_home.join("config.toml"))?;
     let text =
         std::str::from_utf8(bytes.as_deref().unwrap_or_default()).map_err(|e| e.to_string())?;
     Ok((
@@ -274,7 +280,7 @@ pub(super) fn backup(
                 .state_root
                 .join("backups")
                 .join(format!("config-{}.toml", uuid::Uuid::new_v4()));
-            atomic(&path, bytes)?;
+            atomic(&paths.state_root, &path, bytes)?;
             Ok(path)
         })
         .transpose()
@@ -310,7 +316,7 @@ pub async fn install(
         return Err("installation executable is missing".into());
     }
     let _lock = lock(paths)?;
-    safe_dir(&paths.codex_home)?;
+    safe_dir(&paths.codex_home, &paths.codex_home)?;
     let old = manifest(paths)?;
     let pending = pending_manifest(paths)?;
     binary::ensure_inactive(&paths.state_root)?;
@@ -349,10 +355,10 @@ pub async fn install(
         ..InstallReport::default()
     };
     // Detect a separate Codex/editor write while the disposable CLI was running.
-    if read_file(&paths.codex_home.join("config.toml"))? != before {
+    if read_file(&paths.codex_home, &paths.codex_home.join("config.toml"))? != before {
         return Err("config.toml changed during installation; preserving the newer file".into());
     }
-    let source = read_file(&paths.executable)?.ok_or("source binary missing")?;
+    let source = read_file(&paths.executable, &paths.executable)?.ok_or("source binary missing")?;
     let binary_hash = digest(&source);
     let manifest = Manifest {
         home: paths.codex_home.clone(),
@@ -366,19 +372,31 @@ pub async fn install(
     let pending_path = paths.state_root.join("install.pending.json");
     let encoded = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
     binary::verify_target(paths, &source, &known)?;
-    atomic(&pending_path, &encoded)?;
+    atomic(&paths.state_root, &pending_path, &encoded)?;
     let binary_changed = binary::copy(paths, &source, &known)?;
     report.changed |= binary_changed;
     report.binary = Some(paths.installed_binary());
     if changed {
         report.backup = backup(paths, before.as_deref())?;
-        atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
+        atomic(
+            &paths.codex_home,
+            &paths.codex_home.join("config.toml"),
+            after.as_bytes(),
+        )?;
     }
     for (relative, content) in writes {
-        atomic(&paths.codex_home.join(relative), content.as_bytes())?;
+        atomic(
+            &paths.codex_home,
+            &paths.codex_home.join(relative),
+            content.as_bytes(),
+        )?;
         report.changed = true;
     }
-    atomic(&paths.state_root.join("install.json"), &encoded)?;
+    atomic(
+        &paths.state_root,
+        &paths.state_root.join("install.json"),
+        &encoded,
+    )?;
     fs::remove_file(pending_path).map_err(|error| error.to_string())?;
     Ok(report)
 }
@@ -495,7 +513,7 @@ fn plan_assets(paths: &InstallPaths, known: &[&Manifest]) -> Result<AssetPlan, S
     let mut writes = Vec::new();
     for &(relative, contents) in SKILLS {
         let target = paths.codex_home.join(relative);
-        let current = read_file(&target)?;
+        let current = read_file(&paths.codex_home, &target)?;
         let desired = Some(contents.as_bytes());
         let owned = current.as_ref().is_some_and(|bytes| {
             let hash = digest(bytes);

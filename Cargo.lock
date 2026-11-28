@@ -3351,6 +3351,7 @@ name = "wf-watch"
 version = "0.1.0"
 dependencies = [
  "jiff",
+ "libc",
  "process-wrap",
  "serde",
  "serde_json",
@@ -3734,6 +3735,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "tempfile",
+ "wf-core",
  "windows-acl",
  "zip",
 ]

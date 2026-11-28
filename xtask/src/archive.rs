@@ -52,13 +52,7 @@ pub(super) fn safe_output(path: &Path) -> Result<(), String> {
     for part in path.ancestors() {
         match fs::symlink_metadata(part) {
             Ok(meta) => {
-                let linked = meta.file_type().is_symlink();
-                #[cfg(windows)]
-                let linked = {
-                    use std::os::windows::fs::MetadataExt;
-                    linked || meta.file_attributes() & 0x400 != 0
-                };
-                if linked {
+                if wf_core::is_symlink_metadata(&meta) {
                     return Err("package output cannot contain links/reparse points".into());
                 }
             }

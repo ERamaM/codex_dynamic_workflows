@@ -187,14 +187,8 @@ fn windows_reserved(name: &str) -> bool {
             })
 }
 
-#[cfg(windows)]
 fn linked(metadata: &cap_std::fs::Metadata) -> bool {
-    use cap_fs_ext::OsMetadataExt as _;
-    const REPARSE_POINT: u32 = 0x400;
-    metadata.file_attributes() & REPARSE_POINT != 0
-}
-#[cfg(not(windows))]
-fn linked(metadata: &cap_std::fs::Metadata) -> bool {
+    // The capability handle is retained, using its equivalent of std::fs::FileType.
     metadata.file_type().is_symlink()
 }
 

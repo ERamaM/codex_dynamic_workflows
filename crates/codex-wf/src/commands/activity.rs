@@ -13,9 +13,9 @@ impl ActivityLease {
     /// # Errors
     /// Refuses linked storage, concurrent installation or inaccessible kernel locks.
     pub fn claim(root: &Path) -> Result<Self, String> {
-        safe_dir(root)?;
+        safe_dir(root, root)?;
         let gate = root.join("install.lock");
-        read_file(&gate)?;
+        read_file(root, &gate)?;
         let gate = OpenOptions::new()
             .read(true)
             .write(true)
@@ -26,7 +26,7 @@ impl ActivityLease {
         gate.try_lock_shared()
             .map_err(|e| format!("installation is in progress: {e}"))?;
         let directory = root.join("processes");
-        safe_dir(&directory)?;
+        safe_dir(root, &directory)?;
         let path = directory.join(format!("{}.lock", uuid::Uuid::new_v4().simple()));
         let temp =
             tempfile::NamedTempFile::new_in(&directory).map_err(|error| error.to_string())?;
@@ -48,7 +48,7 @@ impl ActivityLease {
         if !directory.try_exists().map_err(|e| e.to_string())? {
             return Ok(false);
         }
-        safe_dir(&directory)?;
+        safe_dir(root, &directory)?;
         let mut active = false;
         for entry in fs::read_dir(directory).map_err(|e| e.to_string())? {
             let path = entry.map_err(|e| e.to_string())?.path();

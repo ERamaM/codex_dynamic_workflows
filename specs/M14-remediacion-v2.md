@@ -118,6 +118,8 @@
 - `session_rpc_preserves_delivered_outcome_when_proxy_cleanup_errors`.
 - `delivery_maps_missing_endpoint_to_session_closed_when_host_dead`.
 
+**Progreso:** implementada. La validación usa el tipo de enlace del sistema y ya no interpreta todo punto de reanálisis de Windows como enlace. Instalación y limpieza comprueban los enlaces desde la raíz de su operación. Los procesos de monitor y del supervisor intentan terminar con gracia y esperan la salida. La entrega conserva la confirmación aunque falle la limpieza del proxy y vuelve a comprobar el lease cuando desaparece el endpoint.
+
 **Commit:** `fix(platform,watch): remove raw 0x400 reparse checks and fix monitor reaping and PowerShell exit status`
 
 ---

@@ -64,6 +64,72 @@ fn spec(root: &std::path::Path, windows: &str, linux: &str) -> MonitorSpec {
 }
 
 #[tokio::test(start_paused = true)]
+async fn monitor_reaps_child_when_cancelled_during_timeout_cleanup() {
+    use wf_core::{CommandEvent, CommandRequest, HostAdminBackend};
+    #[derive(Default)]
+    struct Source {
+        stopping: tokio::sync::Notify,
+        reaped: AtomicBool,
+    }
+    impl HostAdminBackend for Source {
+        fn command(
+            &self,
+            _: CommandRequest,
+            _: tokio::sync::mpsc::Sender<CommandEvent>,
+            cancel: CancellationToken,
+        ) -> wf_core::BackendFuture<'_, Result<Option<i32>, String>> {
+            Box::pin(async move {
+                cancel.cancelled().await;
+                self.stopping.notify_one();
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                self.reaped.store(true, Ordering::SeqCst);
+                Ok(None)
+            })
+        }
+    }
+
+    let root = tempfile::tempdir().unwrap();
+    let source = Arc::new(Source::default());
+    let cancel = CancellationToken::new();
+    let mut request = spec(root.path(), "unused", "unused");
+    request.environment = MonitorEnvironment::SandboxReadOnly;
+    request.timeout = Duration::from_secs(1);
+    let interrupt = async {
+        source.stopping.notified().await;
+        cancel.cancel();
+    };
+    let (end, ()) = tokio::join!(
+        run_monitor_with_backend(
+            request,
+            Arc::new(Inbox::default()),
+            source.clone(),
+            cancel.clone()
+        ),
+        interrupt,
+    );
+    assert_eq!(end, MonitorEnd::Cancelled);
+    assert!(source.reaped.load(Ordering::SeqCst));
+}
+
+#[cfg(windows)]
+#[tokio::test]
+async fn powershell_monitor_wrapper_fails_when_cmdlet_fails_after_native_exit_zero() {
+    let root = tempfile::tempdir().unwrap();
+    let end = run_monitor(
+        spec(root.path(), r"& (Join-Path $env:SystemRoot 'System32\cmd.exe') /d /c 'exit 0'; Get-Item -LiteralPath '.\missing' -ErrorAction SilentlyContinue", ""),
+        Arc::new(Inbox::default()),
+        CancellationToken::new(),
+    ).await;
+    assert_eq!(
+        end,
+        MonitorEnd::Exited {
+            code: Some(1),
+            events: 0
+        }
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn monitor_preserves_terminal_notice_when_batch_full_and_bounds_busy_exit() {
     use wf_core::{CommandEvent, CommandRequest, HostAdminBackend};
     struct Source;

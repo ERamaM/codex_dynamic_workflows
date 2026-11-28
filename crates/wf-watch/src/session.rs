@@ -108,13 +108,25 @@ impl SessionHost {
     /// # Errors
     /// Rejects malformed endpoints, paths or identifiers.
     pub fn endpoint(root: &Path, session: &SessionRef) -> Result<HostEndpoint, String> {
-        let path = directory(root, &session.host_id)?.join("endpoint.json");
-        refuse_links(&path)?;
-        let endpoint: HostEndpoint =
-            serde_json::from_slice(&fs::read(path).map_err(|e| e.to_string())?)
-                .map_err(|e| e.to_string())?;
+        Self::read_endpoint(root, session).map_err(|error| error.to_string())
+    }
+
+    pub(crate) fn read_endpoint(
+        root: &Path,
+        session: &SessionRef,
+    ) -> std::io::Result<HostEndpoint> {
+        use std::io::{Error, ErrorKind};
+        let path = directory(root, &session.host_id)
+            .map_err(Error::other)?
+            .join("endpoint.json");
+        refuse_links(&path).map_err(Error::other)?;
+        let endpoint: HostEndpoint = serde_json::from_slice(&fs::read(path)?)
+            .map_err(|error| Error::new(ErrorKind::InvalidData, error))?;
         if !endpoint.home.is_absolute() || !endpoint.socket.is_absolute() {
-            return Err("invalid hosted endpoint paths".into());
+            return Err(Error::new(
+                ErrorKind::InvalidData,
+                "invalid hosted endpoint paths",
+            ));
         }
         Ok(endpoint)
     }

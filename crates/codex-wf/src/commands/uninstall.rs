@@ -35,7 +35,11 @@ pub fn uninstall_with_purge(paths: &InstallPaths, purge: bool) -> Result<Install
             if !manifest.config_existed && after.trim().is_empty() {
                 fs::remove_file(paths.codex_home.join("config.toml")).map_err(|e| e.to_string())?;
             } else {
-                install::atomic(&paths.codex_home.join("config.toml"), after.as_bytes())?;
+                install::atomic(
+                    &paths.codex_home,
+                    &paths.codex_home.join("config.toml"),
+                    after.as_bytes(),
+                )?;
             }
             report.changed = true;
         } else {
@@ -93,7 +97,7 @@ fn remove_assets(
             return Err("manifest contains a non-owned asset path".into());
         }
         let path = paths.codex_home.join(relative);
-        if let Some(bytes) = install::read_file(&path)? {
+        if let Some(bytes) = install::read_file(&paths.codex_home, &path)? {
             if super::digest(&bytes) == *hash {
                 fs::remove_file(&path).map_err(|e| e.to_string())?;
                 report.changed = true;
