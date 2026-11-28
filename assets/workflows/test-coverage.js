@@ -38,12 +38,13 @@ async function invoke(stage, label, prompt, settings) {
   return null;
 }
 
-function localPath(value) {
+function localPath(value, forGlob = false) {
   const path = value.replace(/\\/g,'/').replace(/^(\.\/)+/,'').replace(/\/+$/,'');
   if (/^[\\/]/.test(value) || /[:\x00*?[\]{}]/.test(path) || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) {
     throw Error('Expected a repository-relative path');
   }
   if (!path && !/^\.(\/|\x5c)?$/.test(value)) throw Error('Path is empty');
+  if (forGlob && path.includes(',')) throw Error('Comma is not supported in discovery paths');
   return path || '.';
 }
 function within(file, path) {
@@ -87,7 +88,7 @@ try {
 if (repositoryPrefix !== undefined) {
   for (const input of new Set(args.paths)) {
     try {
-      const path = localPath(input);
+      const path = localPath(input,true);
       if (!groups.has(path)) {
         const files = (await discover(path,96)).filter(file => within(file,path));
         if (files.length > 0) groups.set(path,files);
@@ -108,7 +109,7 @@ const observations = await parallel(batch.map(([path,files]) => () => invoke('Co
 
 const seen = new Set();
 const gaps = [];
-const jobs = [];
+const proposed = [];
 for (let index=0; index<batch.length; index++) {
   const response = observations[index];
   if (response === null) continue;
@@ -116,20 +117,36 @@ for (let index=0; index<batch.length; index++) {
   const selected = [];
   for (const finding of response.value.gaps) {
     try {
+      const file = localPath(finding.file);
       const testPath = localPath(finding.testPath);
-      if (!files.includes(finding.file) || testPath === '.') throw Error('Source or test path is outside its expected scope');
-      const key = JSON.stringify([finding.file,finding.line,finding.behavior,testPath]);
+      if (!files.includes(file) || testPath === '.') throw Error('Source or test path is outside its expected scope');
+      const key = JSON.stringify([file,finding.line,finding.behavior,testPath]);
       if (seen.has(key)) continue;
       seen.add(key);
-      const gap = {...finding,testPath,agentId:response.agentId};
+      const gap = {...finding,file,testPath,agentId:response.agentId};
       selected.push(gap);
       gaps.push(gap);
     } catch (error) {
       failed('Coverage',path,'scope',String(error),response.agentId);
     }
   }
-  if (selected.length > 0) jobs.push({path,gaps:selected,testFiles:[...new Set(selected.map(gap => gap.testPath))]});
+  if (selected.length > 0) proposed.push({path,gaps:selected,testFiles:[...new Set(selected.map(gap => gap.testPath))]});
 }
+
+const assignments = new Map();
+for (const job of proposed) {
+  for (const file of job.testFiles) {
+    if (!assignments.has(file)) assignments.set(file,[]);
+    assignments.get(file).push(job.path);
+  }
+}
+const conflicts = new Set();
+for (const [file,paths] of assignments) {
+  if (paths.length < 2) continue;
+  conflicts.add(file);
+  failed('Coverage',file,'overlap','Test file assigned to multiple jobs: ' + paths.join(', '));
+}
+const jobs = proposed.filter(job => job.testFiles.every(file => !conflicts.has(file)));
 
 phase('Generate');
 const generated = await parallel(jobs.map(job => () => invoke('Generate',

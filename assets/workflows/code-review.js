@@ -40,12 +40,13 @@ if (excluded.some(path => path.startsWith('/') || path.includes(':') || path.spl
 const isBelow = (file,path) => path === '' || path === '.' || file === path || file.startsWith(path + '/');
 const included = file => !excluded.some(path => isBelow(file,path));
 
+const severities = ['critical','high','medium','low','info'];
 const findingSchema = {
   type:'object', additionalProperties:false,
-  required:['file','line','severity','category','summary','failureScenario'],
+  required:['file','line','symbol','severity','category','summary','failureScenario'],
   properties:{
     file:{type:'string'}, line:{type:'integer',minimum:1}, symbol:{type:['string','null']},
-    severity:{type:'string'}, category:{type:'string'}, summary:{type:'string'}, failureScenario:{type:'string'},
+    severity:{type:'string',enum:severities}, category:{type:'string'}, summary:{type:'string'}, failureScenario:{type:'string'},
   },
 };
 const schemas = {
@@ -168,7 +169,8 @@ function groupedFindings() {
     const first = group[0];
     const distinct = key => [...new Set(group.map(item => item[key]))];
     if (group.length === 1) return first;
-    return {...first, severity:distinct('severity').sort(compare)[0], summary:distinct('summary').join('\n'),
+    const severity = severities.find(value => group.some(item => item.severity === value));
+    return {...first, severity, summary:distinct('summary').join('\n'),
       failureScenario:distinct('failureScenario').join('\n'), categories:distinct('category'),
       evidenceLines:[...new Set(group.map(item => item.line))].sort((a,b) => a - b)};
   });
@@ -198,7 +200,7 @@ async function verify(finding, scope) {
   const notRefuted = verifications.length - refuted;
   const votes = {notRefuted,refuted,failed:n - verifications.length};
   let verdict = 'PLAUSIBLE';
-  if (verifications.length === 0) verdict = 'UNVERIFIED';
+  if (notRefuted === 0 && votes.failed > 0) verdict = 'UNVERIFIED';
   else if (notRefuted > n/2 && n >= 3) verdict = 'CONFIRMED';
   else if (refuted > n/2 && !(level === 'max' && notRefuted >= 1)) return null;
   return {...finding,verdict,votes,reasons:verifications.map(response => response.reason),verifications};
@@ -237,7 +239,7 @@ for (let round=1; round<=rounds; round++) {
   if (lowBudget()) {budgetStop(); break;}
   coverage.rounds++;
   phase('Review');
-  const before = findings.length;
+  const before = evidence.size;
   const responses = await parallel(config.perspectives.map(perspective => () => call(
     'review', 'review ' + perspective + ' round ' + round, {
       target,scope,perspective,round,focus:options.focus ?? null,
@@ -260,7 +262,7 @@ for (let round=1; round<=rounds; round++) {
     findings = groupedFindings();
   }
   if (level === 'max') {
-    dry = findings.length <= before ? dry + 1 : 0;
+    dry = evidence.size === before ? dry + 1 : 0;
     if (dry >= 2) {coverage.stoppedBy='two-dry-rounds';break;}
     if (round === rounds) {
       coverage.stoppedBy='round-limit';
@@ -275,10 +277,15 @@ if (level === 'low' && findings.length > 5) {
 }
 if (findings.length > 0) {
   phase('Verification');
-  for (const finding of findings) {
-    const verified = blocked() ? unverified(finding) : await verify(finding,scope);
-    if (verified !== null) kept.push(verified);
-  }
+  const verified = await parallel(findings.map(finding => async () => {
+    try {
+      return blocked() ? unverified(finding) : await verify(finding,scope);
+    } catch (error) {
+      failure('verify',finding.file,'failed',String(error));
+      return unverified(finding);
+    }
+  }));
+  kept.push(...verified.filter(finding => finding !== null));
 }
 phase('Report');
 const status = incomplete ? 'incomplete' : kept.length > 0 ? 'findings' : 'clean';

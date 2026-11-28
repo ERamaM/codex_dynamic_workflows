@@ -39,12 +39,13 @@ async function invoke(stage, label, prompt, settings) {
   return null;
 }
 
-function localPath(value) {
+function localPath(value, forGlob = false) {
   const path = value.replace(/\\/g,'/').replace(/^(\.\/)+/,'').replace(/\/+$/,'');
   if (/^[\\/]/.test(value) || /[:\x00*?[\]{}]/.test(path) || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) {
     throw Error('Expected a repository-relative path');
   }
   if (!path && !/^\.(\/|\x5c)?$/.test(value)) throw Error('Path is empty');
+  if (forGlob && path.includes(',')) throw Error('Comma is not supported in discovery paths');
   return path || '.';
 }
 function within(file, path) {
@@ -86,7 +87,7 @@ phase('Discovery');
 const allFiles = new Set();
 for (const input of new Set(args.paths)) {
   try {
-    const path = localPath(input);
+    const path = localPath(input,true);
     for (const file of await discover(path,128)) if (within(file,path)) allFiles.add(file);
   } catch (error) {
     failed('Discovery',input,'repository',String(error));
@@ -124,10 +125,12 @@ for (let index=0; index<audits.length; index++) {
   const batch = selected[index];
   const accepted = [];
   for (const finding of response.value.findings) {
-    if (!batch.files.includes(finding.file)) {
-      failed('Audit',batch.name,'scope','Finding outside its batch: ' + finding.file,response.agentId);
-    } else {
-      accepted.push({...finding,agentId:response.agentId});
+    try {
+      const file = localPath(finding.file);
+      if (!batch.files.includes(file)) throw Error('Finding outside its batch: ' + file);
+      accepted.push({...finding,file,agentId:response.agentId});
+    } catch (error) {
+      failed('Audit',batch.name,'scope',String(error),response.agentId);
     }
   }
   if (accepted.length > 0) candidates.push({batch,findings:accepted});

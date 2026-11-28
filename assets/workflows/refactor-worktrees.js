@@ -71,10 +71,21 @@ const integrationSchema = {
 phase('Scope');
 const groups = [];
 const names = new Set();
-for (const group of args.groups) {
+let repositoryPrefix;
+try {
+  const status = await repo.gitStatus();
+  repositoryPrefix = status.prefix ? localPath(status.prefix) : '.';
+} catch (error) {
+  failed('Scope','Git working tree','repository',String(error));
+}
+for (const group of repositoryPrefix === undefined ? [] : args.groups) {
   try {
     if (!group.name.trim() || names.has(group.name)) throw Error('Group names must be nonempty and unique');
-    const paths = [...new Set(group.paths.map(localPath))];
+    const paths = [...new Set(group.paths.map(input => {
+      const path = localPath(input);
+      if (repositoryPrefix === '.') return path;
+      return path === '.' ? repositoryPrefix : repositoryPrefix + '/' + path;
+    }))];
     groups.push({name:group.name,paths});
     names.add(group.name);
   } catch (error) {
@@ -141,10 +152,12 @@ if (patches.length > 0) {
   if (response) {
     integration = {agentId:response.agentId,summary:response.value.summary};
     for (const conflict of response.value.conflicts) {
-      if (!owners.has(conflict.file)) {
-        failed('Integration',conflict.file,'scope','Conflict refers to a file outside the patches',response.agentId);
-      } else {
-        conflicts.push({...conflict,groups:owners.get(conflict.file)});
+      try {
+        const file = localPath(conflict.file);
+        if (!owners.has(file)) throw Error('Conflict refers to a file outside the patches');
+        conflicts.push({...conflict,file,groups:owners.get(file)});
+      } catch (error) {
+        failed('Integration',conflict.file,'scope',String(error),response.agentId);
       }
     }
   }

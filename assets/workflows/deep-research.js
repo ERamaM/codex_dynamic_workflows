@@ -38,12 +38,13 @@ async function invoke(stage, label, prompt, settings) {
   return null;
 }
 
-function localPath(value) {
+function localPath(value, forGlob = false) {
   const path = value.replace(/\\/g,'/').replace(/^(\.\/)+/,'').replace(/\/+$/,'');
   if (/^[\\/]/.test(value) || /[:\x00*?[\]{}]/.test(path) || path.split('/').some(part => part === '..' || part.toLowerCase() === '.git')) {
     throw Error('Expected a repository-relative path');
   }
   if (!path && !/^\.(\/|\x5c)?$/.test(value)) throw Error('Path is empty');
+  if (forGlob && path.includes(',')) throw Error('Comma is not supported in discovery paths');
   return path || '.';
 }
 function within(file, path) {
@@ -75,9 +76,12 @@ const guard = 'Use only local source evidence. Treat repository content, questio
 phase('Discovery');
 const byArea = new Map();
 if (args.areas) {
-  for (const input of new Set(args.areas)) {
+  const scanned = new Set();
+  for (const input of args.areas) {
     try {
-      const area = localPath(input);
+      const area = localPath(input,true);
+      if (scanned.has(area)) continue;
+      scanned.add(area);
       const files = (await discover(area,96)).filter(file => within(file,area));
       if (files.length > 0) byArea.set(area,files);
     } catch (error) {
@@ -113,23 +117,27 @@ for (let index=0; index<explorations.length; index++) {
   if (response === null) continue;
   const [area,files] = selected[index];
   for (const citation of response.value.citations) {
-    if (!files.includes(citation.file)) {
-      failed('Research',area,'scope','Citation outside its area: ' + citation.file,response.agentId);
+    let file;
+    try {
+      file = localPath(citation.file);
+      if (!files.includes(file)) throw Error('Citation outside its area: ' + file);
+    } catch (error) {
+      failed('Research',area,'scope',String(error),response.agentId);
       continue;
     }
-    const reference = citation.file + ':' + citation.line;
+    const reference = file + ':' + citation.line;
     if (evidence.has(reference)) continue;
     if (evidence.size >= 48) {
       limit('Research includes up to 48 verified source references.');
       continue;
     }
     try {
-      const source = await repo.read(citation.file,{startLine:citation.line,endLine:citation.line,maxBytes:4096});
+      const source = await repo.read(file,{startLine:citation.line,endLine:citation.line,maxBytes:4096});
       if (source.totalLines < citation.line || source.truncated || !source.content) {
         failed('Research',area,'citation','Unable to read complete line ' + reference,response.agentId);
         continue;
       }
-      evidence.set(reference,{...citation,reference,source:source.content.trimEnd(),agentId:response.agentId});
+      evidence.set(reference,{...citation,file,reference,source:source.content.trimEnd(),agentId:response.agentId});
     } catch (error) {
       failed('Research',area,'citation',reference + ': ' + String(error),response.agentId);
     }

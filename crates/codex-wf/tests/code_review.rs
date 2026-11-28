@@ -22,6 +22,7 @@ struct Config {
     failure_kind: wf_core::FailureKind,
     usage: u64,
     scope_error: Option<String>,
+    verify_together: bool,
 }
 impl Default for Config {
     fn default() -> Self {
@@ -34,17 +35,19 @@ impl Default for Config {
             failure_kind: wf_core::FailureKind::Generic,
             usage: 1,
             scope_error: None,
+            verify_together: false,
         }
     }
 }
 fn finding(id: u64) -> Value {
-    json!({"file":format!("src/file{id}.rs"),"line":3,"severity":"P1","category":"correctness","summary":format!("Bug {id}"),"failureScenario":"A zero input reaches an unchecked division and fails."})
+    json!({"file":format!("src/file{id}.rs"),"line":3,"symbol":null,"severity":"high","category":"correctness","summary":format!("Bug {id}"),"failureScenario":"A zero input reaches an unchecked division and fails."})
 }
 struct Backend {
     config: Config,
     votes: Mutex<VecDeque<Option<bool>>>,
     requests: Mutex<Vec<AgentSpec>>,
     repo_calls: Arc<Mutex<Vec<&'static str>>>,
+    verify_barrier: tokio::sync::Barrier,
 }
 struct FixtureRepo {
     empty: bool,
@@ -98,6 +101,21 @@ impl AgentBackend for Backend {
         Box::pin(async move {
             let prompt: Value = serde_json::from_str(&spec.prompt).unwrap();
             let task = prompt["task"].as_str().unwrap();
+            if task == "verify"
+                && self.config.verify_together
+                && tokio::time::timeout(
+                    std::time::Duration::from_secs(1),
+                    self.verify_barrier.wait(),
+                )
+                .await
+                .is_err()
+            {
+                return AgentOutcome::Failed {
+                    reason: "No concurrent verification".into(),
+                    retryable: false,
+                    kind: wf_core::FailureKind::Timeout,
+                };
+            }
             self.requests.lock().unwrap().push(spec);
             let response = if self.config.fail.as_deref() == Some(task) {
                 None
@@ -148,6 +166,7 @@ async fn review(
         config,
         requests: Mutex::new(vec![]),
         repo_calls: Arc::new(Mutex::new(vec![])),
+        verify_barrier: tokio::sync::Barrier::new(2),
     });
     let fixture_repo = FixtureRepo {
         empty: backend.config.empty,
@@ -155,17 +174,24 @@ async fn review(
         calls: backend.repo_calls.clone(),
     };
     let scheduler = Arc::new(
-        Scheduler::new(backend.clone(), Limits::default(), budget)
-            .unwrap()
-            .with_repo_provider(Arc::new(fixture_repo))
-            .with_agent_types(
-                Arc::new(wf_store::AgentTypes::new(
-                    temp.path().join("state"),
-                    temp.path().into(),
-                    codex_wf::embedded::AGENT_TYPES,
-                )),
-                wf_core::SandboxMode::ReadOnly,
-            ),
+        Scheduler::new(
+            backend.clone(),
+            Limits {
+                max_concurrent: 6,
+                ..Limits::default()
+            },
+            budget,
+        )
+        .unwrap()
+        .with_repo_provider(Arc::new(fixture_repo))
+        .with_agent_types(
+            Arc::new(wf_store::AgentTypes::new(
+                temp.path().join("state"),
+                temp.path().into(),
+                codex_wf::embedded::AGENT_TYPES,
+            )),
+            wf_core::SandboxMode::ReadOnly,
+        ),
     );
     let out = run_workflow(
         RunInput {
@@ -178,6 +204,69 @@ async fn review(
     )
     .await;
     (out, backend)
+}
+
+#[tokio::test]
+async fn code_review_keeps_highest_severity_on_merge_and_does_not_mark_only_refuted_plausible() {
+    let mut low = finding(1);
+    low["severity"] = json!("low");
+    let mut medium = low.clone();
+    medium["line"] = json!(6);
+    medium["severity"] = json!("medium");
+    let (out, _) = review(
+        json!({"level":"high"}),
+        Config {
+            findings: vec![low, medium],
+            votes: [Some(true), None, None].into(),
+            ..Config::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(out.result["findings"][0]["severity"], "medium");
+    assert_eq!(out.result["findings"][0]["verdict"], "UNVERIFIED");
+}
+
+#[tokio::test]
+async fn code_review_max_transitive_merge_does_not_count_productive_round_as_dry() {
+    let at = |line| {
+        let mut defect = finding(1);
+        defect["line"] = json!(line);
+        defect
+    };
+    let (out, _) = review(
+        json!({"level":"max"}),
+        Config {
+            findings: vec![],
+            rounds: BTreeMap::from([(1, vec![at(3), at(13)]), (3, vec![at(8)])]),
+            ..Config::default()
+        },
+        None,
+    )
+    .await;
+    assert_eq!(out.result["coverage"]["rounds"], 5);
+    assert_eq!(out.result["findings"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn code_review_verifies_multiple_findings_in_parallel() {
+    let (out, _) = review(
+        json!({"level":"medium"}),
+        Config {
+            findings: vec![finding(1), finding(2)],
+            verify_together: true,
+            ..Config::default()
+        },
+        None,
+    )
+    .await;
+    assert!(
+        out.result["findings"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|f| f["verdict"] == "PLAUSIBLE")
+    );
 }
 
 #[tokio::test]
@@ -633,6 +722,7 @@ async fn code_review_runs_as_child_workflow() {
         votes: Mutex::new(VecDeque::new()),
         requests: Mutex::new(vec![]),
         repo_calls: Arc::new(Mutex::new(vec![])),
+        verify_barrier: tokio::sync::Barrier::new(2),
     });
     let out = codex_wf::runner::execute(dir, backend.clone())
         .await
