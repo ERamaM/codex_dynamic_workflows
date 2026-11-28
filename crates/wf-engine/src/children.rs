@@ -26,6 +26,31 @@ pub struct LoadedChild {
     pub digest: String,
     pub source: String,
 }
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WorkflowIdentity {
+    pub origin: String,
+    pub digest: String,
+}
+
+impl WorkflowIdentity {
+    pub(crate) fn path_label(label: &str) -> Option<&std::path::Path> {
+        ["scriptPath: ", "project: ", "personal: "]
+            .into_iter()
+            .find_map(|prefix| label.strip_prefix(prefix))
+            .map(std::path::Path::new)
+    }
+
+    fn matches(&self, loaded: &LoadedChild) -> bool {
+        self.digest == loaded.digest
+            && (self.origin == loaded.source
+                || Self::path_label(&self.origin)
+                    .zip(Self::path_label(&loaded.source))
+                    .is_some_and(|(a, b)| {
+                        wf_store::windows_display_path(a) == wf_store::windows_display_path(b)
+                    }))
+    }
+}
 pub trait WorkflowSource: Send + Sync {
     /// # Errors
     /// Rejects missing, invalid, linked or out-of-scope sources.
@@ -38,6 +63,7 @@ pub(crate) struct ChildRuntime {
     next_id: AtomicUsize,
     waiting_announced: [AtomicBool; 4],
     script_messages: AtomicUsize,
+    script_limits: AtomicUsize,
 }
 impl Default for ChildRuntime {
     fn default() -> Self {
@@ -46,10 +72,27 @@ impl Default for ChildRuntime {
             next_id: AtomicUsize::new(0),
             waiting_announced: std::array::from_fn(|_| AtomicBool::new(false)),
             script_messages: AtomicUsize::new(0),
+            script_limits: AtomicUsize::new(0),
         }
     }
 }
 impl ChildRuntime {
+    pub(crate) fn limit(&self, host: &dyn EngineHost, message: &str) {
+        const MAX: usize = 10_000;
+        let count = self
+            .script_limits
+            .try_update(Ordering::Relaxed, Ordering::Relaxed, |count| {
+                (count <= MAX).then_some(count + 1)
+            });
+        match count {
+            Ok(MAX) => {
+                host.limit("script limit notifications reached 10000; further notices omitted");
+            }
+            Ok(_) => host.limit(message),
+            Err(_) => {}
+        }
+    }
+
     pub(crate) fn message(&self, host: &dyn EngineHost, emit: impl FnOnce()) {
         const MAX: usize = 10_000;
         let count =
@@ -185,8 +228,16 @@ impl EngineHost for ChildHost {
                 .prepare(request)
                 .await
                 .map_err(crate::HostError::Catchable)?;
-            self.parent.clone().open_resolved_session(spec).await
+            self.open_resolved_session(spec).await
         })
+    }
+
+    fn open_resolved_session(
+        self: Arc<Self>,
+        spec: AgentSpec,
+    ) -> wf_core::BackendFuture<'static, Result<Arc<dyn crate::EngineSession>, crate::HostError>>
+    {
+        self.parent.clone().open_resolved_session(spec)
     }
 
     fn start_agent(
@@ -326,15 +377,7 @@ async fn run_child(
         return Err("child exceeds approved parent meta.sandbox".into());
     }
     let name = loaded.parsed.meta.name.clone();
-    if let Some(first) = ancestry.iter().position(|frame| frame.matches(&loaded)) {
-        let chain = ancestry[first..]
-            .iter()
-            .map(|frame| frame.name.as_str())
-            .chain([name.as_str()])
-            .collect::<Vec<_>>()
-            .join(" -> ");
-        return Err(format!("child workflow cycle: {chain}"));
-    }
+    reject_cycle(input.root_identity.as_ref(), &ancestry, &loaded, &name)?;
     let id = children.next_id.fetch_add(1, Ordering::Relaxed) + 1;
     if id > 4096 {
         return Err("child workflow limit of 4096 reached".into());
@@ -397,6 +440,32 @@ async fn run_child(
         &value,
     );
     Ok(value)
+}
+
+fn reject_cycle(
+    root: Option<&crate::WorkflowIdentity>,
+    ancestry: &[ChildFrame],
+    loaded: &LoadedChild,
+    name: &str,
+) -> Result<(), String> {
+    if root.is_some_and(|root| root.matches(loaded)) {
+        let chain = std::iter::once(name)
+            .chain(ancestry.iter().map(|frame| frame.name.as_str()))
+            .chain([name])
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        return Err(format!("child workflow cycle: {chain}"));
+    }
+    if let Some(first) = ancestry.iter().position(|frame| frame.matches(loaded)) {
+        let chain = ancestry[first..]
+            .iter()
+            .map(|frame| frame.name.as_str())
+            .chain([name])
+            .collect::<Vec<_>>()
+            .join(" -> ");
+        return Err(format!("child workflow cycle: {chain}"));
+    }
+    Ok(())
 }
 
 fn child_status(result: &Result<Value, String>, stopped: bool) -> RunStatus {

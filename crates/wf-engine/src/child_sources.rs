@@ -1,5 +1,5 @@
 //! Child source selection and content-addressed, per-reference resume snapshots.
-use crate::{LoadedChild, WorkflowRef, WorkflowSource, parse_script};
+use crate::{LoadedChild, WorkflowIdentity, WorkflowRef, WorkflowSource, parse_script_with_hint};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 use std::{
@@ -147,12 +147,17 @@ impl StoredWorkflows {
         Ok((read(&path)?, source))
     }
     fn load_inner(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
-        let mut records = self
-            .run
-            .as_ref()
-            .map(|run| child_records(run))
-            .transpose()?
-            .unwrap_or_default();
+        let mut records = {
+            let _manifest = self
+                .manifest
+                .lock()
+                .map_err(|_| "child manifest lock poisoned")?;
+            self.run
+                .as_ref()
+                .map(|run| child_records(run))
+                .transpose()?
+                .unwrap_or_default()
+        };
         for record in &mut records {
             if let Some(old) = &record.reference {
                 record.reference = Some(self.normalized(old)?);
@@ -175,13 +180,13 @@ impl StoredWorkflows {
             }
             self.verify(reference, &record.source, &record.digest)?;
             return Ok(LoadedChild {
-                parsed: parse_script(&text).map_err(|e| e.to_string())?,
+                parsed: parse_child(&text, &record.source)?,
                 source: record.source.clone(),
                 digest: record.digest.clone(),
             });
         }
         let (text, source) = self.current(reference)?;
-        let parsed = parse_script(&text).map_err(|e| e.to_string())?;
+        let parsed = parse_child(&text, &source)?;
         let digest = digest(&text);
         self.verify(reference, &source, &digest)?;
         let loaded = LoadedChild {
@@ -315,6 +320,13 @@ fn persist(path: &Path, bytes: &[u8], replace: bool) -> Result<(), String> {
         temp.persist_noclobber(path).map_err(|e| e.to_string())?;
     }
     Ok(())
+}
+
+fn parse_child(text: &str, origin: &str) -> Result<crate::ParsedScript, String> {
+    let is_typescript = WorkflowIdentity::path_label(origin)
+        .and_then(Path::extension)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
+    parse_script_with_hint(text, is_typescript).map_err(|error| error.to_string())
 }
 
 #[cfg(test)]

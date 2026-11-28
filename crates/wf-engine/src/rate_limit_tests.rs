@@ -60,6 +60,35 @@ fn limits(scheduler: &Scheduler) -> Vec<String> {
 }
 
 #[tokio::test(start_paused = true)]
+async fn simultaneous_rate_limits_reduce_concurrency_only_once() {
+    let mut plans = vec![failed("HTTP 429", true); 4];
+    plans.extend([completed(), completed(), completed(), completed()]);
+    let (scheduler, _) = scheduler(plans);
+    let scheduler = Arc::new(scheduler);
+    let mut tasks = tokio::task::JoinSet::new();
+    for index in 0..4 {
+        let scheduler = scheduler.clone();
+        tasks.spawn(async move {
+            scheduler
+                .start_agent(AgentSpec::new(format!("wave {index}")))
+                .await
+        });
+    }
+    while let Some(result) = tasks.join_next().await {
+        assert_eq!(result.unwrap().unwrap(), "ok");
+    }
+    let messages = limits(&scheduler);
+    assert_eq!(
+        messages
+            .iter()
+            .filter(|message| message.contains(" reduced "))
+            .count(),
+        1,
+        "{messages:?}"
+    );
+}
+
+#[tokio::test(start_paused = true)]
 async fn rate_limit_triggers_exponential_backoff_and_reduces_concurrency() {
     let mut plans = vec![failed("HTTP 429: rate limit exceeded", true); 3];
     plans.push(completed());
@@ -171,7 +200,7 @@ async fn limiter_releases_old_slots_and_enforces_the_reduced_limit() {
         limiter.acquire().await.unwrap(),
         limiter.acquire().await.unwrap(),
     ];
-    assert_eq!(limiter.reduce().unwrap(), (4, 2));
+    assert_eq!(limiter.reduce().unwrap(), Some((4, 2)));
     holding.truncate(2);
     let mut next = std::pin::pin!(limiter.acquire());
     assert!(

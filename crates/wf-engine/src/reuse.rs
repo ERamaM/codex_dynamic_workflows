@@ -325,10 +325,11 @@ impl ReusePolicy {
         cached
             .filter(|cached| {
                 !self.writing_started
-                    && self
-                        .uncertain_writes
-                        .get(&cached.started.revision)
-                        .is_none_or(|start| cached.finish_seq < *start)
+                    && self.uncertain_writes.range(cached.started.revision..).all(
+                        |(revision, start)| {
+                            *revision == cached.started.revision && cached.finish_seq < *start
+                        },
+                    )
             })
             .map_or(ReuseDecision::Run, |cached| {
                 ReuseDecision::Reuse(cached.outcome.clone())

@@ -13,6 +13,19 @@ pub struct ScriptRefs {
     pub dynamic: bool,
 }
 
+fn dynamic_agent_options(options: Option<&Argument<'_>>) -> bool {
+    match options {
+        None => false,
+        Some(Argument::ObjectExpression(object)) => object.properties.iter().any(|property| {
+            matches!(
+                property,
+                oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_)
+            )
+        }),
+        Some(_) => true,
+    }
+}
+
 impl<'a> Visit<'a> for ScriptRefs {
     fn visit_identifier_reference(&mut self, identifier: &IdentifierReference<'a>) {
         self.dynamic |= matches!(identifier.name.as_str(), "agent" | "workflow");
@@ -44,6 +57,15 @@ impl<'a> Visit<'a> for ScriptRefs {
             .arguments
             .iter()
             .any(|arg| matches!(arg, Argument::SpreadElement(_)));
+        if let Expression::StaticMemberExpression(member) = &call.callee
+            && matches!(&member.object, Expression::Identifier(id) if id.name == "agent")
+            && matches!(member.property.name.as_str(), "try" | "session")
+        {
+            let options = usize::from(member.property.name == "try");
+            self.dynamic |= dynamic_agent_options(call.arguments.get(options));
+            self.visit_arguments(&call.arguments);
+            return;
+        }
         if let Expression::Identifier(id) = &call.callee {
             if id.name == "workflow" {
                 match call.arguments.first() {
@@ -80,20 +102,8 @@ impl<'a> Visit<'a> for ScriptRefs {
                     }
                     _ => self.dynamic = true,
                 }
-            } else if id.name == "agent"
-                && let Some(options) = call.arguments.get(1)
-            {
-                if let Argument::ObjectExpression(object) = options {
-                    if object
-                        .properties
-                        .iter()
-                        .any(|p| matches!(p, oxc_ast::ast::ObjectPropertyKind::SpreadProperty(_)))
-                    {
-                        self.dynamic = true;
-                    }
-                } else {
-                    self.dynamic = true;
-                }
+            } else if id.name == "agent" {
+                self.dynamic |= dynamic_agent_options(call.arguments.get(1));
             }
             // A direct call is resolved above. Visit argument references separately.
             self.visit_arguments(&call.arguments);
@@ -121,6 +131,17 @@ pub fn scan_refs(source: &str) -> ScriptRefs {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn scan_refs_recognizes_static_agent_try_and_agent_session_without_dynamic_flag() {
+        let refs = super::scan_refs(
+            "await agent.try('review',{agentType:'review'}); const session = await agent.session({agentType:'explore'});",
+        );
+        assert_eq!(refs.agent_types, ["explore", "review"]);
+        assert!(!refs.dynamic);
+        assert!(super::scan_refs("await agent.session(args.options);").dynamic);
+        assert!(super::scan_refs("await agent.try('review',{...args.options});").dynamic);
+    }
+
     #[test]
     fn scan_refs_marks_dynamic_on_aliased_or_spread_calls() {
         assert!(super::scan_refs("const launch = agent; launch('review');").dynamic);

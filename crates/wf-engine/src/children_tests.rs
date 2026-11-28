@@ -25,6 +25,7 @@ impl WorkflowSource for Sources {
 }
 fn input(body: &str, sandbox: SandboxMode) -> RunInput {
     RunInput {
+        root_identity: None,
         script: parse_script(&format!(
             "export const meta={{name:'parent',description:'test',sandbox:{}}};{body}",
             json!(sandbox)
@@ -75,6 +76,47 @@ async fn run(
     );
     let out = run_workflow(input(body, sandbox), scheduler.clone()).await;
     (out, backend, scheduler)
+}
+
+#[tokio::test]
+async fn root_workflow_self_and_indirect_cycles_are_rejected_immediately() {
+    for (body, expected_children) in [
+        ("return await workflow('root');", Vec::<String>::new()),
+        ("return await workflow('middle');", vec!["middle".into()]),
+    ] {
+        let backend = Arc::new(FakeBackend::new(vec![]));
+        let scheduler = Arc::new(
+            Scheduler::new(backend.clone(), Limits::default(), None)
+                .unwrap()
+                .with_workflows(sources(&[
+                    ("root", "throw Error('executed root again');"),
+                    ("middle", "return await workflow('root');"),
+                ])),
+        );
+        let mut workflow = input(body, SandboxMode::ReadOnly);
+        workflow.root_identity = Some(crate::children::WorkflowIdentity {
+            origin: "memory".into(),
+            digest: "root".into(),
+        });
+        let out = run_workflow(workflow, scheduler.clone()).await;
+        assert!(
+            matches!(out.status,RunStatus::Failed {message} if message.contains("child workflow cycle"))
+        );
+        let children: Vec<_> = scheduler
+            .events()
+            .unwrap()
+            .into_iter()
+            .filter_map(|event| {
+                if let RunEvent::ChildStarted { name, .. } = event {
+                    Some(name)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(children, expected_children);
+        assert_eq!(backend.requests().unwrap(), [] as [wf_core::AgentSpec; 0]);
+    }
 }
 
 #[tokio::test]
@@ -497,4 +539,93 @@ async fn race_cancels_scoped_child_workflows_and_waits_for_their_agents() {
             ..
         }
     )));
+}
+#[tokio::test]
+async fn child_return_survives_mutated_json_stringify_and_includes() {
+    let (out,_,_) = run(
+        "return await workflow('child');",
+        &[("child", "JSON.stringify = () => '{}'; Array.prototype.includes = () => false; return {answer:[42]};")],
+        SandboxMode::ReadOnly,
+    ).await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert_eq!(out.result, json!({"answer":[42]}));
+}
+
+#[tokio::test]
+async fn depth_two_child_session_does_not_double_resolve_or_duplicate_phase_prefix() {
+    use crate::{AgentReport, EngineHost, EngineSession, HostError};
+    use std::sync::{
+        Mutex,
+        atomic::{AtomicUsize, Ordering},
+    };
+    use tokio_util::sync::CancellationToken;
+    use wf_core::{AgentSpec, BackendFuture};
+    struct Reply;
+    impl EngineSession for Reply {
+        fn send(
+            &self,
+            prompt: String,
+            _: Option<Value>,
+            _: CancellationToken,
+        ) -> BackendFuture<'_, Result<AgentReport, HostError>> {
+            Box::pin(async move { Ok(AgentReport::legacy(json!(prompt))) })
+        }
+        fn close(&self, _: bool) -> BackendFuture<'_, Result<Value, HostError>> {
+            Box::pin(async { Ok(Value::Null) })
+        }
+    }
+    struct Host {
+        scripts: Arc<Sources>,
+        resolved: AtomicUsize,
+        opened: Mutex<Vec<AgentSpec>>,
+    }
+    impl EngineHost for Host {
+        fn start_agent(&self, _: crate::AgentRequest) -> BackendFuture<'_, Result<Value, String>> {
+            Box::pin(async { Err("fixture permits sessions only".into()) })
+        }
+        fn phase(&self, _: &str) {}
+        fn log(&self, _: &str) {}
+        fn spent(&self) -> u64 {
+            0
+        }
+
+        fn load_workflow(&self, reference: &WorkflowRef) -> Result<LoadedChild, String> {
+            self.scripts.load(reference)
+        }
+        fn resolve_agent(&self, request: crate::AgentRequest) -> Result<AgentSpec, String> {
+            self.resolved.fetch_add(1, Ordering::SeqCst);
+            Ok(request.spec)
+        }
+        fn open_resolved_session(
+            self: Arc<Self>,
+            spec: AgentSpec,
+        ) -> BackendFuture<'static, Result<Arc<dyn EngineSession>, HostError>> {
+            Box::pin(async move {
+                self.opened.lock().unwrap().push(spec);
+                Ok(Arc::new(Reply) as Arc<dyn EngineSession>)
+            })
+        }
+    }
+    let host = Arc::new(Host {
+        scripts: sources(&[
+            ("middle", "return await workflow('inner');"),
+            (
+                "inner",
+                "phase('Check'); const s=await agent.session(); return await s.send('done');",
+            ),
+        ]),
+        resolved: AtomicUsize::new(0),
+        opened: Mutex::new(vec![]),
+    });
+    let out = run_workflow(
+        input("return await workflow('middle');", SandboxMode::ReadOnly),
+        host.clone(),
+    )
+    .await;
+    assert_eq!(out.status, RunStatus::Completed, "{out:?}");
+    assert_eq!(out.result, "done");
+    assert_eq!(host.resolved.load(Ordering::SeqCst), 1);
+    let specs = host.opened.lock().unwrap();
+    assert_eq!(specs[0].phase.as_deref(), Some("▸ inner · Check"));
+    assert_eq!(specs[0].workflow_child.as_deref(), Some("child-2"));
 }

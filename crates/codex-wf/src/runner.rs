@@ -11,9 +11,7 @@ use std::{
     time::SystemTime,
 };
 use wf_core::{AgentBackend, EventSink, RunEvent, RunStatus, SourceIdentity};
-use wf_engine::{
-    ReusePolicy, RunInput, RunOutput, Scheduler, WorktreeVerifier, parse_script, run_workflow,
-};
+use wf_engine::{ReusePolicy, RunInput, RunOutput, Scheduler, WorktreeVerifier, run_workflow};
 use wf_store::{JournalEntry, RunDir, RunLock, RunSink, read_journal};
 
 pub(crate) fn startup_path(dir: &RunDir) -> PathBuf {
@@ -358,7 +356,8 @@ async fn load_prepared_inputs(dir: RunDir, lease: RunLock) -> Result<PreparedInp
         let sink = Arc::new(RunSink::open_locked(lease).map_err(|e| e.to_string())?);
         let config = RunConfig::load(&dir)?;
         let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
-        let script = parse_script(&source).map_err(|e| e.to_string())?;
+        let script = wf_engine::parse_script_with_hint(&source, config.typescript)
+            .map_err(|e| e.to_string())?;
         let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
         Ok(PreparedInputs {
             sink,
@@ -430,9 +429,8 @@ async fn execute_inner(
         entries,
     } = load_prepared_inputs(dir.clone(), lease).await?;
     let settings = config.settings.clone().unwrap_or_default();
-    settings.validate()?;
-    let mut limits = settings.engine_limits();
-    limits.max_concurrent = config.max_concurrent.unwrap_or(limits.max_concurrent);
+    let limits = run_limits(&settings, config.max_concurrent)?;
+    let root_identity = workflow_identity(&config, &source);
     let approvals = backend_choice::approval_gate(&settings.approvals, sink.clone());
     let backend = backend
         .activate(settings.backend.mode, sink.as_ref(), approvals.clone())
@@ -472,6 +470,7 @@ async fn execute_inner(
             .save(&dir)?;
         let receiver = spawn_vm(
             RunInput {
+                root_identity,
                 script,
                 args: config.args,
                 budget_total: config.budget,
@@ -528,6 +527,28 @@ fn save_terminal_state(
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
     state.set_terminal(terminal_status(status));
     state.save(dir)
+}
+
+fn run_limits(
+    settings: &wf_core::config::WorkflowConfig,
+    max_concurrent: Option<usize>,
+) -> Result<wf_core::Limits, String> {
+    settings.validate()?;
+    let mut limits = settings.engine_limits();
+    limits.max_concurrent = max_concurrent.unwrap_or(limits.max_concurrent);
+    Ok(limits)
+}
+
+fn workflow_identity(config: &RunConfig, source: &str) -> Option<wf_engine::WorkflowIdentity> {
+    let origin = config
+        .source_path
+        .as_ref()
+        .map(|path| format!("scriptPath: {}", path.display()))
+        .or_else(|| config.source_origin.clone());
+    origin.map(|origin| wf_engine::WorkflowIdentity {
+        origin,
+        digest: crate::commands::digest(source.as_bytes()),
+    })
 }
 
 async fn announce_start(

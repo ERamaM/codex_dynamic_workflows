@@ -76,6 +76,7 @@ async fn real_m7_journal_reuses_same_successful_agent_in_m8() {
     );
     let out = run_workflow(
         RunInput {
+            root_identity: None,
             script: parse_script(SOURCE).unwrap(),
             args: serde_json::Value::Null,
             budget_total: None,

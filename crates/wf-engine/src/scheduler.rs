@@ -187,7 +187,7 @@ const RATE_LIMIT_DELAYS: [u64; 5] = [2000, 4000, 8000, 16000, 30000];
 
 fn rate_delay(id: &str, index: usize, retry_after_ms: Option<u64>) -> Duration {
     if let Some(ms) = retry_after_ms {
-        return Duration::from_millis(ms.clamp(1, 86_400_000));
+        return Duration::from_millis(ms.clamp(1, 120_000));
     }
     let mut hash = DefaultHasher::new();
     (id, index).hash(&mut hash);
@@ -959,13 +959,14 @@ impl Scheduler {
                 kind: FailureKind::RateLimit { retry_after_ms },
                 retryable,
             } => {
-                let (from, to) = self.permits.reduce()?;
-                let message = if from == to {
-                    format!("AIMD concurrency remains at {to} after rate limit")
-                } else {
-                    format!("AIMD concurrency reduced from {from} to {to} after rate limit")
-                };
-                self.record(RunEvent::Limit { message })?;
+                if let Some((from, to)) = self.permits.reduce()? {
+                    let message = if from == to {
+                        format!("AIMD concurrency remains at {to} after rate limit")
+                    } else {
+                        format!("AIMD concurrency reduced from {from} to {to} after rate limit")
+                    };
+                    self.record(RunEvent::Limit { message })?;
+                }
                 if retryable && retries.rate_limit < RATE_LIMIT_DELAYS.len() {
                     let delay = rate_delay(id, retries.rate_limit, retry_after_ms);
                     retries.rate_limit += 1;
@@ -1073,7 +1074,7 @@ impl Scheduler {
         })?;
         Ok(Some(AgentOutcome::Failed {
             reason: "token budget exhausted".into(),
-            kind: FailureKind::Generic,
+            kind: FailureKind::Budget,
             retryable: false,
         }))
     }
@@ -1108,24 +1109,45 @@ impl Scheduler {
         Ok(())
     }
 
-    async fn worktree_diff(&self, path: &str, max_bytes: usize) -> Result<Value, HostError> {
-        let tree = self
-            .worktrees
+    fn known_worktree(&self, path: &str) -> Result<wf_core::WorktreeInfo, HostError> {
+        self.worktrees
             .lock()
             .map_err(|_| HostError::Fatal("worktree registry lock poisoned".into()))?
             .get(std::path::Path::new(path))
             .cloned()
-            .ok_or_else(|| {
-                HostError::Catchable("worktree is not registered for this run".into())
-            })?;
+            .ok_or_else(|| HostError::Catchable("worktree is not registered for this run".into()))
+    }
+
+    async fn read_repository(&self, request: crate::RepoRequest) -> Result<Value, HostError> {
+        use crate::repo::ReservedRead;
+        // Authorize the actual worktree for this run before returning even a recorded observation.
+        let tree = match &request {
+            crate::RepoRequest::WorktreeDiff { path, max_bytes } => {
+                Some((self.known_worktree(path)?, *max_bytes))
+            }
+            _ => None,
+        };
+        let reservation = self.repo.lock().await.reserve(&request)?;
+        let key = match reservation {
+            ReservedRead::Replay(result) => return result.map_err(HostError::Catchable),
+            ReservedRead::Live(key) => key,
+        };
         let provider = self
             .repo_provider
             .as_deref()
-            .ok_or_else(|| HostError::Catchable("worktree diff provider unavailable".into()))?;
-        provider
-            .worktree_diff(tree, max_bytes)
-            .await
-            .map_err(HostError::Catchable)
+            .ok_or_else(|| HostError::Catchable("repo provider unavailable".into()))?;
+        let result = if let Some((tree, maximum)) = tree {
+            provider.worktree_diff(tree, maximum).await
+        } else {
+            provider.read(request).await
+        };
+        let record = self.repo.lock().await.record(key, result)?;
+        if let Some(sink) = self.sink.as_deref() {
+            sink.record_host_read_async(record.clone())
+                .await
+                .map_err(HostError::Fatal)?;
+        }
+        record.result.map_err(HostError::Catchable)
     }
 
     async fn agent(
@@ -1300,16 +1322,7 @@ impl EngineHost for Scheduler {
     }
 
     fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
-        Box::pin(async move {
-            if let crate::RepoRequest::WorktreeDiff { path, max_bytes } = request {
-                return self.worktree_diff(&path, max_bytes).await;
-            }
-            self.repo
-                .lock()
-                .await
-                .read(self.repo_provider.as_deref(), self.sink.as_deref(), request)
-                .await
-        })
+        Box::pin(self.read_repository(request))
     }
 
     fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {

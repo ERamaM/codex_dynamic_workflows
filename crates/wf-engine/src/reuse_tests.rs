@@ -60,6 +60,31 @@ fn unchanged_script_reuses_everything() {
 }
 
 #[test]
+fn reuse_invalidates_readonly_after_uncertain_write_in_later_revision() {
+    let reader = AgentSpec::new("read affected file");
+    let mut writer = AgentSpec::new("write affected file");
+    writer.sandbox = SandboxMode::WorkspaceWrite;
+    let mut entries = history(&[(reader.clone(), true)], &[0]);
+    entries.push(JournalEntry::ScriptRevision {
+        revision: 2,
+        sha256: "b".repeat(64),
+    });
+    entries.push(JournalEntry::AgentStarted {
+        seq: 3,
+        agent_id: "agent-2".into(),
+        key: agent_key(&writer, 0),
+        sandbox: SandboxMode::WorkspaceWrite,
+        isolated: false,
+        phase: None,
+    });
+    let mut policy = ReusePolicy::from_journal(&entries).unwrap();
+    assert_eq!(
+        policy.decide(&agent_key(&reader, 0), &reader),
+        ReuseDecision::Run
+    );
+}
+
+#[test]
 fn failed_agent_reruns_without_repeating_successful_read_only_agents() {
     let specs = vec![(AgentSpec::new("a"), true), (AgentSpec::new("b"), false)];
     let mut policy = ReusePolicy::from_journal(&history(&specs, &[1, 0])).unwrap();
@@ -243,6 +268,7 @@ async fn fake_workflow_persists_and_resumes_with_all_cache_hits() {
         .with_sink(sink.clone()),
     );
     let input = RunInput {
+        root_identity: None,
         script,
         args: Value::Null,
         budget_total: Some(2),

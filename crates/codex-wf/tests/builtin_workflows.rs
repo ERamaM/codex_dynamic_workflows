@@ -401,7 +401,7 @@ impl wf_engine::RepoProvider for CatalogRepo {
                     assert_eq!(start_line, Some(7));
                     assert_eq!(end_line, Some(7));
                     Ok(
-                        json!({"path":path,"content":"fn parse() { /* fixture */ }\n","bytes":29,"totalLines":20,"truncated":false}),
+                        json!({"path":path,"content":"fn parse() { /* fixture */ }\n","bytes":29,"totalLines":null,"truncated":false}),
                     )
                 }
                 _ => unreachable!("unexpected repo read: {request:?}"),
@@ -558,6 +558,7 @@ async fn run_catalog(
         );
     let output = run_workflow(
         RunInput {
+            root_identity: None,
             script: parsed,
             args,
             budget_total: None,

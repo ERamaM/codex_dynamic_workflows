@@ -117,7 +117,12 @@ pub(crate) fn inspect(
         selectors,
     )?;
     // Parsing precedes state creation, including sandbox ceiling validation.
-    let script = wf_engine::parse_script(&source).map_err(|e| e.to_string())?;
+    let script = parse_selected(
+        &source,
+        source_path.as_deref(),
+        selectors == 0,
+        previous.as_ref(),
+    )?;
     let mut config = RunConfig::new(
         cwd,
         request
@@ -140,6 +145,7 @@ pub(crate) fn inspect(
             .and_then(|config| config.source_path.clone())
     });
     config.source_origin = origin;
+    config.typescript = script.is_typescript();
     if let Some(WorkflowOwner::Hosted(session)) = &owner {
         config.notification_session = Some(session.clone());
     }
@@ -158,16 +164,7 @@ pub(crate) fn inspect(
     let (mut preview, references) =
         commands::preview_data(root, &script.meta, &config, &source, resume.as_ref())?;
     config.prepared_references = references;
-    if let Some(session) = &config.notification_session {
-        writeln!(
-            preview,
-            "Completion notification to hosted session {} / {} (run id/status only).",
-            session.host_id, session.thread_id
-        )
-        .map_err(|e| e.to_string())?;
-    } else {
-        preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
-    }
+    describe_completion(&mut preview, &config)?;
     if let Some(original) = &resume {
         append_resume_preview(&mut preview, original, &config)?;
     }
@@ -181,6 +178,33 @@ pub(crate) fn inspect(
         meta: script.meta,
     })
 }
+fn describe_completion(preview: &mut String, config: &RunConfig) -> Result<(), String> {
+    if let Some(session) = &config.notification_session {
+        writeln!(
+            preview,
+            "Completion notification to hosted session {} / {} (run id/status only).",
+            session.host_id, session.thread_id
+        )
+        .map_err(|e| e.to_string())?;
+    } else {
+        preview.push_str("Completion return: workflow_wait in the calling turn; no automatic idle-session push channel.\n");
+    }
+    Ok(())
+}
+
+fn parse_selected(
+    source: &str,
+    path: Option<&Path>,
+    implicit_resume: bool,
+    previous: Option<&RunConfig>,
+) -> Result<wf_engine::ParsedScript, String> {
+    let typescript = path
+        .and_then(Path::extension)
+        .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"))
+        || (implicit_resume && previous.is_some_and(|run| run.typescript));
+    wf_engine::parse_script_with_hint(source, typescript).map_err(|error| error.to_string())
+}
+
 impl ValidatedWorkflow {
     /// # Errors
     /// Rejects changed static references, changed resume state, or startup failures.

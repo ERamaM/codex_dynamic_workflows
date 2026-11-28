@@ -243,11 +243,26 @@ fn literal(source: &str, expression: &Expression<'_>, depth: usize) -> Result<Va
 /// # Errors
 /// Returns a line-aware error for syntax, imports, executable or invalid metadata.
 pub fn parse_script(source: &str) -> Result<ParsedScript, ScriptError> {
+    parse_script_with_hint(source, false)
+}
+
+/// Parse a workflow, using its explicit TypeScript source format when requested.
+///
+/// # Errors
+/// Returns a line-aware error for invalid syntax or metadata.
+pub fn parse_script_with_hint(
+    source: &str,
+    is_typescript: bool,
+) -> Result<ParsedScript, ScriptError> {
     if source.len() > 64 * 1024 * 1024 {
         return Err(error(source, 0, "script exceeds 64 MiB"));
     }
     let allocator = Allocator::default();
-    let (parsed, typescript) = parse_js_or_ts(&allocator, source);
+    let (parsed, typescript) = if is_typescript {
+        (parse_source(&allocator, source, SourceType::ts()), true)
+    } else {
+        parse_js_or_ts(&allocator, source)
+    };
     if let Some(diagnostic) = parsed.diagnostics.first() {
         let offset = diagnostic
             .labels

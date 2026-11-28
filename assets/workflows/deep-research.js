@@ -133,7 +133,8 @@ for (let index=0; index<explorations.length; index++) {
     }
     try {
       const source = await repo.read(file,{startLine:citation.line,endLine:citation.line,maxBytes:4096});
-      if (source.totalLines < citation.line || source.truncated || !source.content) {
+      if ((source.totalLines !== null && source.totalLines < citation.line) ||
+          source.truncated || !source.content) {
         failed('Research',area,'citation','Unable to read complete line ' + reference,response.agentId);
         continue;
       }

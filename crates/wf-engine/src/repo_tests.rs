@@ -45,6 +45,7 @@ async fn run(dir: &RunDir, content: &'static str, invalidate: bool) -> (Value, u
     }
     let source = "export const meta={name:'repo',description:'fixture'}; return await Promise.all([repo.read('a'),repo.read('a',{maxBytes:262144})]);";
     let input = RunInput {
+        root_identity: None,
         script: parse_script(source).unwrap(),
         args: Value::Null,
         budget_total: None,
@@ -88,6 +89,80 @@ async fn repo_invalidate_flag_re_reads_live_tree_and_propagates_changes() {
 }
 
 #[tokio::test]
+async fn worktree_diff_replays_from_journal_and_parallel_repo_reads_run_concurrently() {
+    struct ConcurrentRepo(tokio::sync::Barrier);
+    impl RepoProvider for ConcurrentRepo {
+        fn read(&self, request: RepoRequest) -> RepoFuture<'_> {
+            Box::pin(async move {
+                let RepoRequest::Read { path, .. } = request else {
+                    return Err("unexpected request".into());
+                };
+                tokio::time::timeout(std::time::Duration::from_millis(500), self.0.wait())
+                    .await
+                    .map_err(|_| "host serialized the repository reads")?;
+                Ok(json!(path))
+            })
+        }
+        fn worktree_diff(&self, worktree: wf_core::WorktreeInfo, _: usize) -> RepoFuture<'_> {
+            Box::pin(async move { Ok(json!({"path":worktree.path,"content":"fixture"})) })
+        }
+    }
+    struct Unchanged;
+    impl crate::WorktreeVerifier for Unchanged {
+        fn unchanged(&self, tree: &wf_core::WorktreeInfo) -> bool {
+            tree.path == std::path::Path::new("fixture-tree")
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "worktree-replay").unwrap();
+    let tree = wf_core::WorktreeInfo {
+        path: "fixture-tree".into(),
+        base_commit: Some("base".into()),
+        branch: "codex-wf/test/tree".into(),
+        changed: true,
+        snapshot: None,
+    };
+    let source = "export const meta={name:'parallel',description:'test',sandbox:'workspace-write'}; const reads = await Promise.all([repo.read('a'),repo.read('b')]); const output=await agent.try('test',{isolation:'worktree'}); return {reads,patch:await worktree.diff(output.worktree)};";
+    let limits = Limits::default();
+    let backend = Arc::new(FakeBackend::new(vec![wf_core::fake::FakePlan {
+        delay: std::time::Duration::ZERO,
+        events: vec![],
+        outcome: wf_core::AgentOutcome::Completed {
+            text: "done".into(),
+            value: None,
+            worktree: Some(tree),
+        },
+    }]));
+    let scheduler = Scheduler::new(backend, limits.clone(), None)
+        .unwrap()
+        .with_sink(Arc::new(RunSink::acquire(&dir).unwrap()))
+        .with_repo_provider(Arc::new(ConcurrentRepo(tokio::sync::Barrier::new(2))));
+    let input = RunInput {
+        root_identity: None,
+        script: parse_script(source).unwrap(),
+        args: Value::Null,
+        budget_total: None,
+        limits,
+    };
+    let out = run_workflow(input.clone(), Arc::new(scheduler)).await;
+    assert_eq!(out.status, RunStatus::Completed, "{out:?}");
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    assert!(entries.iter().any(|entry| matches!(entry,wf_store::JournalEntry::HostRead {read,..} if read.result.as_ref().is_ok_and(|value| value["content"]=="fixture"))));
+    assert_eq!(out.result["reads"], json!(["a", "b"]));
+    let backend = Arc::new(FakeBackend::new(vec![]));
+    let replay = Scheduler::new(backend.clone(), input.limits.clone(), None)
+        .unwrap()
+        .with_reuse(
+            ReusePolicy::from_journal(&entries)
+                .unwrap()
+                .with_verifier(Arc::new(Unchanged)),
+        )
+        .unwrap();
+    assert_eq!(run_workflow(input, Arc::new(replay)).await, out);
+    assert_eq!(backend.requests().unwrap(), [] as [wf_core::AgentSpec; 0]);
+}
+
+#[tokio::test]
 async fn worktree_diff_accepts_only_a_worktree_returned_by_the_run() {
     struct WorktreeFixture;
     impl RepoProvider for WorktreeFixture {
@@ -121,6 +196,7 @@ async fn worktree_diff_accepts_only_a_worktree_returned_by_the_run() {
         .with_repo_provider(Arc::new(WorktreeFixture));
     let source = "export const meta={name:'tree',description:'test',sandbox:'workspace-write'}; let bad; try {await worktree.diff({path:'outside'})} catch(err) {bad=String(err)} const response=await agent.try('test',{isolation:'worktree'}); return {bad, diff:await worktree.diff(response.worktree,{maxBytes:40})};";
     let input = RunInput {
+        root_identity: None,
         script: parse_script(source).unwrap(),
         args: Value::Null,
         budget_total: None,

@@ -1,6 +1,6 @@
 //! RAII slots for in-flight backend attempts, with AIMD pressure control.
 use std::sync::{Arc, Mutex};
-use tokio::sync::Notify;
+use tokio::{sync::Notify, time::Instant};
 
 #[derive(Debug)]
 struct State {
@@ -8,6 +8,7 @@ struct State {
     limit: usize,
     max: usize,
     success_streak: u8,
+    last_reduction: Option<Instant>,
 }
 
 #[derive(Debug)]
@@ -24,6 +25,7 @@ impl AdaptiveLimiter {
                 limit,
                 max: limit,
                 success_streak: 0,
+                last_reduction: None,
             }),
             changed: Notify::new(),
         })
@@ -48,15 +50,23 @@ impl AdaptiveLimiter {
         }
     }
 
-    pub(crate) fn reduce(&self) -> Result<(usize, usize), String> {
+    pub(crate) fn reduce(&self) -> Result<Option<(usize, usize)>, String> {
         let mut state = self
             .state
             .lock()
             .map_err(|_| "adaptive limit lock poisoned")?;
+        let now = Instant::now();
+        state.success_streak = 0;
+        if state
+            .last_reduction
+            .is_some_and(|at| now.duration_since(at) < std::time::Duration::from_secs(1))
+        {
+            return Ok(None);
+        }
+        state.last_reduction = Some(now);
         let before = state.limit;
         state.limit = (before / 2).max(1);
-        state.success_streak = 0;
-        Ok((before, state.limit))
+        Ok(Some((before, state.limit)))
     }
 
     pub(crate) fn complete(&self) -> Result<Option<(usize, usize)>, String> {

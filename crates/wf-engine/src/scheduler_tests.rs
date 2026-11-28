@@ -39,6 +39,7 @@ async fn sink_failure_cannot_be_caught_by_script_or_parallel() {
             .with_sink(Arc::new(Failure));
         let output = run_workflow(
             RunInput {
+                root_identity: None,
                 script: parse_script(&format!(
                     "export const meta={{name:'fault',description:'test'}}; {script}"
                 ))
@@ -518,6 +519,7 @@ async fn run_v2(
     .unwrap();
     let output = run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: Value::Null,
             budget_total: budget,
@@ -774,6 +776,7 @@ async fn unclosed_agent_sessions_are_closed_when_script_finishes_or_fails() {
         );
         let result = run_workflow(
             RunInput {
+                root_identity: None,
                 script: parse_script(&source).unwrap(),
                 args: Value::Null,
                 budget_total: None,
@@ -803,6 +806,7 @@ async fn agent_session_runs_multiturn_and_replays_from_journal_on_resume() {
     let dir = wf_store::RunDir::create(root.path(), "session-replay").unwrap();
     let limits = Limits::default();
     let input = RunInput {
+        root_identity: None,
         script: parse_script(
             "export const meta={name:'session replay',description:'test'};
             const conversation = await agent.session();
@@ -857,6 +861,7 @@ async fn agent_session_runs_multiturn_and_replays_from_journal_on_resume() {
     );
     let output = run_workflow(
         RunInput {
+            root_identity: None,
             args: json!({"extend":true}),
             ..input
         },

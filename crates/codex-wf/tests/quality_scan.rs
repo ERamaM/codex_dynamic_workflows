@@ -33,6 +33,7 @@ async fn run(args: Value, fails: bool) -> (RunOutput, Vec<AgentSpec>) {
     let scheduler = Arc::new(Scheduler::new(backend.clone(), Limits::default(), None).unwrap());
     let output = run_workflow(
         RunInput {
+            root_identity: None,
             script: parse_script(include_str!("../../../examples/quality-scan-luna-v2.js"))
                 .unwrap(),
             args,

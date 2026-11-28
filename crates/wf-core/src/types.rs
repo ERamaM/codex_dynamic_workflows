@@ -289,6 +289,7 @@ pub enum AgentEvent {
 pub enum FailureKind {
     #[default]
     Generic,
+    Budget,
     RateLimit {
         retry_after_ms: Option<u64>,
     },

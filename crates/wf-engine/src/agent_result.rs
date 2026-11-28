@@ -31,6 +31,7 @@ impl FailureReason {
             FailureKind::Timeout => Self::Timeout,
             FailureKind::SandboxDenied => Self::Sandbox,
             FailureKind::SchemaInvalid => Self::Schema,
+            FailureKind::Budget => Self::Budget,
             FailureKind::Generic => Self::from_message(message),
             FailureKind::RateLimit { .. } | FailureKind::QuotaExhausted => Self::Failed,
         }
@@ -41,8 +42,6 @@ impl FailureReason {
             Self::Timeout
         } else if message.contains("schema") || message.contains("JSON validation") {
             Self::Schema
-        } else if message.contains("budget") {
-            Self::Budget
         } else if message.contains("sandbox") {
             Self::Sandbox
         } else {
@@ -131,7 +130,12 @@ impl AgentReport {
     }
 
     pub(crate) fn catchable(message: String) -> Self {
-        let error = Some((FailureReason::from_message(&message), message));
+        let reason = if message == "token budget exhausted" {
+            FailureReason::Budget
+        } else {
+            FailureReason::from_message(&message)
+        };
+        let error = Some((reason, message));
         Self {
             value: Value::Null,
             error,
@@ -164,6 +168,20 @@ impl AgentReport {
             value
         }
     }
+}
+
+#[cfg(test)]
+#[test]
+fn unrelated_backend_failure_mentioning_budget_is_not_a_budget_limit() {
+    let outcome = AgentOutcome::Failed {
+        reason: "invalid budget field in the returned document".into(),
+        kind: FailureKind::Generic,
+        retryable: false,
+    };
+    assert_eq!(
+        AgentReport::from_outcome(&outcome, None, None, false).into_json()["reason"],
+        "failed"
+    );
 }
 
 pub(crate) fn worktree_output(tree: &WorktreeInfo) -> Value {

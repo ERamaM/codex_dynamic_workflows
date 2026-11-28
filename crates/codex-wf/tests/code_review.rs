@@ -195,6 +195,7 @@ async fn review(
     );
     let out = run_workflow(
         RunInput {
+            root_identity: None,
             script: parse_script(SOURCE).unwrap(),
             args,
             budget_total: budget,

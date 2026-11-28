@@ -302,7 +302,9 @@ fn read_text(
     if !metadata.is_file() || linked(&metadata) {
         return Err("repository read requires a regular unlinked file".into());
     }
-    let (bytes, truncated, lines) = selected_bytes(BufReader::new(file), max_bytes, start, end)?;
+    let count_all = metadata.len() <= MAX_SCAN_BYTES as u64;
+    let (bytes, truncated, lines) =
+        selected_bytes(BufReader::new(file), max_bytes, start, end, count_all)?;
     let content = decode(bytes, truncated)?;
     Ok(
         serde_json::json!({"path":path,"bytes":content.len(),"content":content,"truncated":truncated,"totalLines":lines}),
@@ -314,7 +316,8 @@ fn selected_bytes(
     maximum: usize,
     start: usize,
     end: usize,
-) -> Result<(Vec<u8>, bool, usize), String> {
+    count_all: bool,
+) -> Result<(Vec<u8>, bool, Option<usize>), String> {
     let started = Instant::now();
     let mut result = Vec::new();
     let mut line = 1;
@@ -341,10 +344,13 @@ fn selected_bytes(
             if !has_tail {
                 line += 1;
             }
+            if !count_all && (line > end || truncated) {
+                return Ok((result, truncated, None));
+            }
         }
         reader.consume(len);
     }
-    Ok((result, truncated, line - 1 + usize::from(has_tail)))
+    Ok((result, truncated, Some(line - 1 + usize::from(has_tail))))
 }
 
 fn decode(mut bytes: Vec<u8>, truncated: bool) -> Result<String, String> {
@@ -452,6 +458,33 @@ mod tests {
         assert_eq!(diff["bytes"], 4);
         assert_eq!(diff["truncated"], true);
         drop(git);
+    }
+
+    #[test]
+    fn repo_read_head_of_large_file_stops_without_scanning_to_eof() {
+        let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
+        let root = fixture.path();
+        let path = root.join("large.txt");
+        fs::write(&path, "first\nsecond\nthird\n").unwrap();
+        fs::OpenOptions::new()
+            .write(true)
+            .open(&path)
+            .unwrap()
+            .set_len(MAX_SCAN_BYTES as u64 + 1)
+            .unwrap();
+        let result = execute(
+            root,
+            RepoRequest::Read {
+                path: "large.txt".into(),
+                max_bytes: 1024,
+                start_line: Some(1),
+                end_line: Some(2),
+            },
+        )
+        .unwrap();
+        assert_eq!(result["content"], "first\nsecond\n");
+        assert!(result["totalLines"].is_null());
+        assert_eq!(result["truncated"], false);
     }
 
     fn git_fixture(root: &Path) -> (git2::Repository, git2::Oid) {

@@ -175,7 +175,10 @@ pub(crate) fn failure_kind(error: &Value, reason: &str) -> FailureKind {
 
 pub(crate) fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool {
     match kind {
-        FailureKind::QuotaExhausted | FailureKind::SandboxDenied | FailureKind::SchemaInvalid => {
+        FailureKind::Budget
+        | FailureKind::QuotaExhausted
+        | FailureKind::SandboxDenied
+        | FailureKind::SchemaInvalid => {
             return false;
         }
         FailureKind::RateLimit { .. } | FailureKind::Timeout => return true,

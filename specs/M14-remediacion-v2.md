@@ -162,6 +162,8 @@
 - `ts_file_with_single_generic_call_strips_types_cleanly`.
 - `date_proxy_cannot_leak_original_constructor_via_reflect_construct` y `child_return_survives_mutated_json_stringify_and_includes`.
 
+**Progreso:** implementada. La identidad raíz cubre el ciclo directo e indirecto. Un escritor dedicado confirma las operaciones durables sin interrumpir el registro síncrono de mensajes. Las lecturas se ejecutan en paralelo y `worktree.diff` se reanuda desde el journal. Las ventanas en archivos grandes pueden devolver `totalLines: null`. La reutilización se invalida por escrituras inciertas en revisiones posteriores y conserva la protección M7 cuando una lectura se solapa con una escritura de su misma revisión.
+
 **Commit:** `fix(engine,store): fix root cycles, RunSink fsync contention, scan_refs, reuse and repo.*`
 
 ---

@@ -117,3 +117,11 @@ fn parse_script_reuses_syntax_runtime_without_leaking_state_between_scripts() {
     }
     assert!(crate::meta::syntax_runtime_allocations() - count <= 1);
 }
+#[test]
+fn ts_file_with_single_generic_call_strips_types_cleanly() {
+    let source =
+        "export const meta={name:'generic',description:'test'}; return Array<number>(3).length;";
+    let parsed = super::parse_script_with_hint(source, true).unwrap();
+    assert!(parsed.is_typescript());
+    assert!(!parsed.body.contains("<number>"));
+}

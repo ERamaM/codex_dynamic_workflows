@@ -4,7 +4,8 @@ use crate::{
 };
 use std::{
     collections::BTreeMap,
-    sync::{Arc, Mutex},
+    sync::mpsc::{self, SyncSender, TrySendError},
+    thread::{self, JoinHandle},
 };
 use wf_core::{AgentEvent, EventSink, HostRead, PersistFuture, RunEvent, TokenUsage};
 
@@ -17,9 +18,54 @@ struct SinkState {
     tokens: BTreeMap<String, TokenUsage>,
 }
 
+type Persist = Box<dyn FnOnce(&mut SinkState) -> Result<(), String> + Send>;
+
+enum Reply {
+    Sync(mpsc::Sender<Result<(), String>>),
+    Async(tokio::sync::oneshot::Sender<Result<(), String>>),
+}
+
+struct Write {
+    persist: Persist,
+    reply: Option<Reply>,
+}
+
 #[derive(Debug)]
 pub struct RunSink {
-    state: Arc<Mutex<SinkState>>,
+    writer: Option<SyncSender<Write>>,
+    worker: Option<JoinHandle<()>>,
+}
+
+fn write_loop(mut state: SinkState, input: mpsc::Receiver<Write>) {
+    let mut deferred_error = None;
+    for Write { persist, reply } in input {
+        let outcome = match &deferred_error {
+            Some(error) => Err(String::clone(error)),
+            None => persist(&mut state),
+        };
+        match reply {
+            Some(Reply::Sync(reply)) => {
+                let _ = reply.send(outcome);
+            }
+            Some(Reply::Async(reply)) => {
+                let _ = reply.send(outcome);
+            }
+            None => {
+                if let Err(error) = outcome {
+                    deferred_error = Some(error);
+                }
+            }
+        }
+    }
+}
+
+impl Drop for RunSink {
+    fn drop(&mut self) {
+        drop(self.writer.take());
+        if let Some(worker) = self.worker.take() {
+            let _ = worker.join();
+        }
+    }
 }
 
 impl RunSink {
@@ -42,56 +88,103 @@ impl RunSink {
             .max()
             .unwrap_or(0);
         let events = EventLog::open(dir)?;
+        let path = dir.path().to_owned();
+        // The script's bounded log and notice streams fit without waiting on a journal fsync.
+        let (writer, input) = mpsc::sync_channel(20_256);
+        let state = SinkState {
+            journal,
+            events,
+            _lock: lock,
+            seq,
+            tokens: BTreeMap::new(),
+        };
+        let worker = thread::Builder::new()
+            .name("codex-wf-run-writer".into())
+            .spawn(move || write_loop(state, input))
+            .map_err(|source| StoreError::Io { path, source })?;
         Ok(Self {
-            state: Arc::new(Mutex::new(SinkState {
-                journal,
-                events,
-                _lock: lock,
-                seq,
-                tokens: BTreeMap::new(),
-            })),
+            writer: Some(writer),
+            worker: Some(worker),
         })
+    }
+
+    fn sender(&self) -> Result<&SyncSender<Write>, String> {
+        self.writer
+            .as_ref()
+            .ok_or_else(|| "run writer is closed".into())
     }
 
     fn persist(
         &self,
         operation: impl FnOnce(&mut SinkState) -> Result<(), String> + Send + 'static,
     ) -> PersistFuture<'_> {
-        let state = self.state.clone();
         Box::pin(async move {
-            tokio::task::spawn_blocking(move || {
-                let mut state = state.lock().map_err(|_| "run sink lock poisoned")?;
-                operation(&mut state)
-            })
-            .await
-            .map_err(|error| error.to_string())?
+            let sender = self.sender()?;
+            let (reply, acknowledged) = tokio::sync::oneshot::channel();
+            let write = Write {
+                persist: Box::new(operation),
+                reply: Some(Reply::Async(reply)),
+            };
+            match sender.try_send(write) {
+                Ok(()) => {}
+                Err(TrySendError::Full(write)) => {
+                    let sender = sender.clone();
+                    tokio::task::spawn_blocking(move || {
+                        sender.send(write).map_err(|_| "run writer is closed")
+                    })
+                    .await
+                    .map_err(|error| error.to_string())??;
+                }
+                Err(TrySendError::Disconnected(_)) => return Err("run writer is closed".into()),
+            }
+            acknowledged
+                .await
+                .map_err(|_| "run writer dropped its acknowledgement".to_owned())?
         })
+    }
+
+    fn persist_sync(
+        &self,
+        operation: impl FnOnce(&mut SinkState) -> Result<(), String> + Send + 'static,
+    ) -> Result<(), String> {
+        let (reply, acknowledgement) = mpsc::channel();
+        self.sender()?
+            .send(Write {
+                persist: Box::new(operation),
+                reply: Some(Reply::Sync(reply)),
+            })
+            .map_err(|_| "run writer is closed")?;
+        acknowledgement
+            .recv()
+            .map_err(|_| "run writer dropped its acknowledgement")?
     }
 
     /// # Errors
     /// Reports an unsuccessful append before replacing the repository replay history.
     pub fn invalidate_repo(&self) -> Result<(), String> {
-        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
-        let seq = state
-            .seq
-            .checked_add(1)
-            .ok_or("journal sequence exhausted")?;
-        state
-            .journal
-            .append(&JournalEntry::RepoInvalidated { seq })
-            .map_err(|e| e.to_string())?;
-        state.seq = seq;
-        Ok(())
+        self.persist_sync(|state| {
+            let seq = state
+                .seq
+                .checked_add(1)
+                .ok_or("journal sequence exhausted")?;
+            state
+                .journal
+                .append(&JournalEntry::RepoInvalidated { seq })
+                .map_err(|e| e.to_string())?;
+            state.seq = seq;
+            Ok(())
+        })
     }
 
     /// # Errors
     /// Reports a poisoned lock or unsuccessful durable journal append.
     pub fn record_revision(&self, revision: u32, sha256: String) -> Result<(), String> {
-        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
-        state
-            .journal
-            .append(&JournalEntry::ScriptRevision { revision, sha256 })
-            .map_err(|error| error.to_string())
+        self.persist_sync(move |state| {
+            state
+                .journal
+                .append(&JournalEntry::ScriptRevision { revision, sha256 })
+                .map_err(|error| error.to_string())
+        })
     }
 
     fn emit_locked(state: &mut SinkState, event: &RunEvent) -> Result<(), StoreError> {
@@ -203,8 +296,27 @@ fn record_host_read_locked(state: &mut SinkState, read: &HostRead) -> Result<(),
 
 impl EventSink for RunSink {
     fn emit(&self, event: &RunEvent) -> Result<(), String> {
-        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
-        Self::emit_locked(&mut state, event).map_err(|error| error.to_string())
+        let event = event.clone();
+        if matches!(
+            event,
+            RunEvent::Log { .. } | RunEvent::Phase { .. } | RunEvent::Limit { .. }
+        ) {
+            return self
+                .sender()?
+                .try_send(Write {
+                    persist: Box::new(move |state| {
+                        Self::emit_locked(state, &event).map_err(|error| error.to_string())
+                    }),
+                    reply: None,
+                })
+                .map_err(|error| match error {
+                    TrySendError::Full(_) => "run writer queue is full".into(),
+                    TrySendError::Disconnected(_) => "run writer is closed".into(),
+                });
+        }
+        self.persist_sync(move |state| {
+            Self::emit_locked(state, &event).map_err(|error| error.to_string())
+        })
     }
 
     fn emit_async(&self, event: RunEvent) -> PersistFuture<'_> {
@@ -214,11 +326,61 @@ impl EventSink for RunSink {
     }
 
     fn record_host_read(&self, read: &HostRead) -> Result<(), String> {
-        let mut state = self.state.lock().map_err(|_| "run sink lock poisoned")?;
-        record_host_read_locked(&mut state, read)
+        let read = read.clone();
+        self.persist_sync(move |state| record_host_read_locked(state, &read))
     }
 
     fn record_host_read_async(&self, read: HostRead) -> PersistFuture<'_> {
         self.persist(move |state| record_host_read_locked(state, &read))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::sync::Arc;
+
+    #[tokio::test]
+    async fn run_sink_sync_log_does_not_block_on_concurrent_journal_fsync() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = RunDir::create(root.path(), "sink-fsync-fixture").unwrap();
+        let sink = Arc::new(RunSink::acquire(&dir).unwrap());
+        let (held, holding) = tokio::sync::oneshot::channel();
+        let (release, released) = std::sync::mpsc::channel();
+        let journal = tokio::spawn({
+            let sink = sink.clone();
+            async move {
+                sink.persist(move |_| {
+                    held.send(()).unwrap();
+                    released.recv().unwrap();
+                    Ok(())
+                })
+                .await
+            }
+        });
+        holding.await.unwrap();
+        let (logged, received) = std::sync::mpsc::channel();
+        let script = std::thread::spawn({
+            let sink = sink.clone();
+            move || {
+                logged
+                    .send(sink.emit(&RunEvent::Log {
+                        message: "fixture log".into(),
+                    }))
+                    .unwrap();
+            }
+        });
+        let immediate = received.recv_timeout(std::time::Duration::from_millis(500));
+        release.send(()).unwrap();
+        script.join().unwrap();
+        journal.await.unwrap().unwrap();
+        immediate.unwrap().unwrap();
+        drop(sink);
+        assert_eq!(
+            read_events(&dir).unwrap(),
+            [RunEvent::Log {
+                message: "fixture log".into()
+            }]
+        );
     }
 }

@@ -6,11 +6,13 @@ pub use approvals::ApprovalGate;
 mod agent_result;
 pub use agent_result::{AgentReport, HostError};
 mod meta;
-pub use meta::{ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script};
+pub use meta::{
+    ParsedScript, PhaseMeta, ScriptError, WorkflowMeta, parse_script, parse_script_with_hint,
+};
 mod child_sources;
 mod children;
 pub use child_sources::{ChildRecord, StoredWorkflows, child_records};
-pub use children::{LoadedChild, WorkflowRef, WorkflowSource};
+pub use children::{LoadedChild, WorkflowIdentity, WorkflowRef, WorkflowSource};
 #[cfg(test)]
 mod child_sources_tests;
 #[cfg(test)]

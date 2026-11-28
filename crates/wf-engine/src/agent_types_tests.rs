@@ -48,6 +48,7 @@ async fn run(body: &str, ceiling: SandboxMode) -> (crate::RunOutput, Arc<FakeBac
     .unwrap();
     let output = run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: Value::Null,
             budget_total: None,
@@ -148,4 +149,15 @@ async fn script_cannot_set_resolved_type() {
         backend.requests().unwrap(),
         Vec::<wf_core::AgentSpec>::new()
     );
+}
+#[tokio::test]
+async fn repeated_unknown_agent_type_still_hits_the_host_error_limit() {
+    let (out, backend) = run(
+        "for (let index=0;index<300;index++) { try {await agent('unused',{agentType:'missing'})} catch {} } return 'escaped';",
+        SandboxMode::ReadOnly,
+    ).await;
+    assert!(
+        matches!(out.status,RunStatus::Failed{message} if message.contains("256 consecutive host errors"))
+    );
+    assert_eq!(backend.requests().unwrap(), [] as [wf_core::AgentSpec; 0]);
 }

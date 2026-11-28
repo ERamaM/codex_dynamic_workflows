@@ -142,6 +142,7 @@ pub trait EngineHost: Send + Sync {
 
 #[derive(Debug, Clone)]
 pub struct RunInput {
+    pub root_identity: Option<crate::children::WorkflowIdentity>,
     pub script: ParsedScript,
     pub args: Value,
     pub budget_total: Option<u64>,
@@ -561,7 +562,7 @@ fn bind_activity(
     globals.set(
         "__wfLimit",
         Function::new(ctx.clone(), move |message: String| {
-            limit_runtime.message(limit_host.as_ref(), || limit_host.limit(&message));
+            limit_runtime.limit(limit_host.as_ref(), &message);
         })?,
     )?;
     globals.set(

@@ -79,6 +79,7 @@ async fn run_with_stall(body: &str, host: Arc<Host>, script_stall: Duration) -> 
     };
     run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: json!({"x":42}),
             budget_total: Some(20),
@@ -135,6 +136,7 @@ async fn configured_list_limit_rejects_before_starting_agents() {
         .unwrap();
         let out = run_workflow(
             RunInput {
+                root_identity: None,
                 script,
                 args: Value::Null,
                 budget_total: None,
@@ -175,6 +177,7 @@ async fn caught_list_limit_still_appears_in_run_log() {
     let script=parse_script("export const meta={name:'limit',description:'Test'};try{await parallel(Array(4097).fill(()=>1));}catch{}return 'handled';").unwrap();
     let out = run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: Value::Null,
             budget_total: None,
@@ -313,6 +316,7 @@ async fn worktree_result_has_result_and_worktree() {
     let script=parse_script("export const meta={name:'tree',description:'Test',sandbox:'workspace-write'};return await agent('edit',{isolation:'worktree'});").unwrap();
     let out = run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: Value::Null,
             budget_total: None,
@@ -331,6 +335,7 @@ async fn worktree_result_has_result_and_worktree() {
 async fn stops_memory_exhaustion() {
     let script=parse_script("export const meta={name:'memory',description:'Test'};const a=[];while(true){a.push(new Array(100000).fill(42));}").unwrap();
     let input = RunInput {
+        root_identity: None,
         script,
         args: Value::Null,
         budget_total: None,
@@ -428,6 +433,7 @@ async fn meta_args_schema_rejects_invalid_args_before_starting_agents() {
     let script = parse_script("export const meta={name:'schema',description:'test',argsSchema:{type:'object',properties:{count:{type:'integer'}},required:['count']}};return agent('must not start');").unwrap();
     let out = run_workflow(
         RunInput {
+            root_identity: None,
             script,
             args: json!({"count":"invalid"}),
             budget_total: None,
@@ -441,4 +447,26 @@ async fn meta_args_schema_rejects_invalid_args_before_starting_agents() {
     };
     assert!(message.contains("/count"), "{message}");
     assert!(host.calls.lock().unwrap().is_empty());
+}
+#[tokio::test]
+async fn date_proxy_cannot_leak_original_constructor_via_reflect_construct() {
+    let out = run("Reflect.construct = () => { throw Error('modified reflection'); }; return new Date(0).getTime();").await;
+    assert_eq!(out.status, RunStatus::Completed);
+    assert_eq!(out.result, json!(0));
+}
+
+#[tokio::test]
+async fn script_logs_do_not_hide_host_limit_notices() {
+    let host = Arc::new(Host::default());
+    let out = run_with_host("for (let i=0;i<10002;i++) log('fixture'); try {await parallel(Array(4097).fill(()=>null))} catch {} return 1;",host.clone()).await;
+    assert_eq!(out.status, RunStatus::Completed);
+    let logs = host.logs.lock().unwrap();
+    assert!(
+        logs.iter()
+            .any(|message| message.contains("script message limit"))
+    );
+    assert!(
+        logs.iter()
+            .any(|message| message.contains("list exceeds 4096 items"))
+    );
 }

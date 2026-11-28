@@ -4,7 +4,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha2::{Digest, Sha256};
 use std::{collections::BTreeMap, future::Future, pin::Pin};
-use wf_core::{EventSink, HostRead};
+use wf_core::HostRead;
 
 pub type RepoFuture<'a> = Pin<Box<dyn Future<Output = Result<Value, String>> + Send + 'a>>;
 
@@ -135,6 +135,16 @@ fn digest(bytes: &[u8]) -> String {
         .collect()
 }
 
+pub(crate) struct ReadKey {
+    key: String,
+    occurrence: u32,
+}
+
+pub(crate) enum ReservedRead {
+    Replay(Result<Value, String>),
+    Live(ReadKey),
+}
+
 #[derive(Default)]
 pub(crate) struct RepoReads {
     recorded: BTreeMap<(String, u32), HostRead>,
@@ -171,33 +181,36 @@ impl RepoReads {
         Ok(())
     }
 
-    pub(crate) async fn read(
-        &mut self,
-        provider: Option<&dyn RepoProvider>,
-        sink: Option<&dyn EventSink>,
-        request: RepoRequest,
-    ) -> Result<Value, HostError> {
+    pub(crate) fn reserve(&mut self, request: &RepoRequest) -> Result<ReservedRead, HostError> {
         if self.count >= usize::from(MAX_READS) {
             return Err(HostError::Catchable(
                 "repository read budget exhausted".into(),
             ));
         }
         let key =
-            digest(&serde_json::to_vec(&request).map_err(|e| HostError::Fatal(e.to_string()))?);
+            digest(&serde_json::to_vec(request).map_err(|e| HostError::Fatal(e.to_string()))?);
         let occurrence = self.occurrences.entry(key.clone()).or_default();
         *occurrence += 1;
         self.count += 1;
         if let Some(record) = self.recorded.get(&(key.clone(), *occurrence)) {
-            return record.result.clone().map_err(HostError::Catchable);
+            return Ok(ReservedRead::Replay(record.result.clone()));
         }
         if self.recorded.len() >= usize::from(MAX_READS) || self.recorded_bytes >= MAX_TOTAL_BYTES {
             return Err(HostError::Catchable(
                 "repository journal is full; invalidate repository reads to refresh it".into(),
             ));
         }
-        let provider =
-            provider.ok_or_else(|| HostError::Catchable("repo provider unavailable".into()))?;
-        let mut result = provider.read(request).await;
+        Ok(ReservedRead::Live(ReadKey {
+            key,
+            occurrence: *occurrence,
+        }))
+    }
+
+    pub(crate) fn record(
+        &mut self,
+        request: ReadKey,
+        mut result: Result<Value, String>,
+    ) -> Result<HostRead, HostError> {
         let mut payload =
             serde_json::to_vec(&result).map_err(|e| HostError::Fatal(e.to_string()))?;
         if payload.len() > MAX_ENTRY_BYTES {
@@ -211,18 +224,13 @@ impl RepoReads {
         }
         self.recorded_bytes += payload.len();
         let record = HostRead {
-            key,
-            occurrence: *occurrence,
+            key: request.key,
+            occurrence: request.occurrence,
             sha256: digest(&payload),
             result: result.clone(),
         };
-        if let Some(sink) = sink {
-            sink.record_host_read_async(record.clone())
-                .await
-                .map_err(HostError::Fatal)?;
-        }
         self.recorded
-            .insert((record.key.clone(), record.occurrence), record);
-        result.map_err(HostError::Catchable)
+            .insert((record.key.clone(), record.occurrence), record.clone());
+        Ok(record)
     }
 }

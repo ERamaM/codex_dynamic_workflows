@@ -8,13 +8,19 @@ use std::{
     time::{Duration, Instant, SystemTime, UNIX_EPOCH},
 };
 use wf_core::SourceIdentity;
-use wf_engine::parse_script;
+use wf_engine::parse_script_with_hint;
 use wf_store::RunDir;
 
 /// # Errors
 /// Rejects invalid JavaScript or metadata before creating a runnable record.
 pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunDir, String> {
-    let script = parse_script(source).map_err(|e| e.to_string())?;
+    let typescript = config.typescript
+        || config
+            .source_path
+            .as_deref()
+            .and_then(Path::extension)
+            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
+    let script = parse_script_with_hint(source, typescript).map_err(|e| e.to_string())?;
     script.meta.validate_args(&config.args)?;
     if !config.cwd.is_absolute() || !config.cwd.is_dir() {
         return Err("cwd must be an existing absolute directory".into());
@@ -26,12 +32,7 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
         return Err("concurrency must be between 1 and 16".into());
     }
     let mut config = config.clone();
-    config.typescript = script.is_typescript()
-        || config
-            .source_path
-            .as_ref()
-            .and_then(|p| p.extension())
-            .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
+    config.typescript = script.is_typescript();
     config.resolve_settings(root)?;
     let millis = SystemTime::now()
         .duration_since(UNIX_EPOCH)
