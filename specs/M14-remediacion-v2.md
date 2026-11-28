@@ -1,6 +1,6 @@
 # M14: Remediación de auditoría v2
 
-**Estado:** en curso · **Rama:** `main` · **Requiere:** M13 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §4–§5
+**Estado:** verificado · **Rama:** `main` · **Requiere:** M13 · **Diseño:** [`01-diseno-v2.md`](01-diseno-v2.md) §4–§5
 
 **Objetivo:** cerrar con pruebas RED→GREEN el bug crítico de `code-review.js` y todos los hallazgos altos y medios detectados en la revisión adversarial de la implementación M9–M13, dejando v2 consistente, seguro en Windows y WSL, y con documentación y skills alineadas al código real.
 
@@ -274,11 +274,11 @@
 
 ## Aceptación de M14
 
-- [ ] Todos los esquemas de los 5 workflows built-in cumplen OpenAI Strict Structured Outputs (100 % de `properties` en `required`).
-- [ ] `AppServerBackend` protege su socket en Windows/Unix, soporta frames de 8 MiB, no evicta hilos durante aprobaciones/streaming y valida `additionalPermissions`/`networkAccess`.
-- [ ] Cero usos de `file_attributes() & 0x400` en código de producción del workspace.
-- [ ] `install::ENV_VARS` incluye las 6 variables de terminales v2; `codex-wf ui` muestra resultados > 64 KiB y estado `interrupted`.
-- [ ] Ciclos raíz, `RunSink` sin contención de `fsync`, `scan_refs` sobre `agent.try`/`agent.session` y `ReusePolicy` multi-revisión pasan sus regresiones.
-- [ ] TUI v2 limpia agentes fallidos en reintento, muestra modelo confirmado sin `unconfirmed`, soporta `c` en `Logs`/`Approval`, cachea `Logs`/`Result` y no entra en bucle en `trace`.
-- [ ] `skills/workflow/references/api.md`, `docs/guia.md` y `README.md` reflejan al 100 % v2 sin tools v1 eliminadas.
-- [ ] `cargo xtask ci` (Windows y WSL) y `cargo xtask package` pasan en verde, con `specs/verificacion-final.md` actualizado.
+- [x] Todos los esquemas de los 5 workflows built-in cumplen OpenAI Strict Structured Outputs (100 % de `properties` en `required`).
+- [x] `AppServerBackend` protege su socket en Windows/Unix, soporta frames de 8 MiB, no evicta hilos durante aprobaciones/streaming y valida `additionalPermissions`/`networkAccess`.
+- [x] Cero usos de `file_attributes() & 0x400` en código de producción del workspace.
+- [x] `install::ENV_VARS` incluye las 6 variables de terminales v2; `codex-wf ui` muestra resultados > 64 KiB y estado `interrupted`.
+- [x] Ciclos raíz, `RunSink` sin contención de `fsync`, `scan_refs` sobre `agent.try`/`agent.session` y `ReusePolicy` multi-revisión pasan sus regresiones.
+- [x] TUI v2 limpia agentes fallidos en reintento, muestra modelo confirmado sin `unconfirmed`, soporta `c` en `Logs`/`Approval`, cachea `Logs`/`Result` y no entra en bucle en `trace`.
+- [x] `skills/workflow/references/api.md`, `docs/guia.md` y `README.md` reflejan al 100 % v2 sin tools v1 eliminadas.
+- [x] `cargo xtask ci` (Windows y WSL) y `cargo xtask package` pasan en verde, con `specs/verificacion-final.md` actualizado.

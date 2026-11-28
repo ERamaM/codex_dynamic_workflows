@@ -2,9 +2,55 @@
 
 ## Estado activo de v2
 
-Las secciones M9–M13 registran la verificación del código v2. A partir de
+Las secciones M9–M14 registran la verificación del código v2. A partir de
 «Endurecimiento tras la revisión de seguridad» se conserva el historial de
 v0.1.0. El prototipo de M0 queda fuera del workspace activo.
+
+## M14 — Remediación de auditoría v2
+
+- Las siete tareas se integraron en `e455916`, `81d3995`, `5fbac0b`,
+  `54dd66e`, `3673ad8`, `5149937` y `d1e4aeb`. Las regresiones RED→GREEN
+  y las comprobaciones por tarea están en el [plan de M14](M14-remediacion-v2.md).
+  La primera CI de WSL detectó un módulo de pruebas de `xtask` situado antes
+  de código de producción. El cambio de orden quedó en `68f6e20`.
+- `cargo xtask ci` pasó en Windows (589 tests) y Ubuntu/WSL (596 tests)
+  sobre `68f6e20`. Incluyó formato, Clippy, tests, documentación y las cuatro
+  políticas de `cargo-deny`. Los logs se guardaron en
+  `.test-homes/m14-68f6e20-windows-ci.log` y `.test-homes/m14-68f6e20-wsl-ci.log`.
+- Los fixtures inspeccionaron los esquemas de los cinco workflows integrados,
+  las ACL del socket, frames para hilos concurrentes y el drenado durante
+  aprobaciones. La conexión AppServer admite un máximo de 8 MiB. La cola
+  reserva capacidad para eventos críticos y diagnostica los deltas omitidos.
+  La búsqueda de `0x400` en archivos Rust del workspace quedó sin coincidencias.
+- Se conservó la barrera de reutilización de M7 para lecturas solapadas con
+  escrituras inciertas en la misma revisión. Las escrituras inciertas de una
+  revisión posterior también invalidan la reutilización. Una lectura acotada
+  de un archivo grande puede devolver `totalLines: null`.
+- La interfaz web ofrece `result.json` de hasta 2 MiB y reserva conexiones
+  para controles. La TUI conserva el consumo histórico al reconstruir sus
+  filas en una reanudación. `wt.exe` selecciona la ventana más reciente por
+  medio de `-w 0`, según se documenta en la guía.
+- Chrome headless, con el binario del ZIP, mostró un resultado de más de 80 KiB
+  a 1280 y 390 píxeles. La misma pestaña ocultó el token, limpió los agentes
+  de la revisión anterior y mostró `interrupted` tras una caída simulada.
+- `quick_validate.py` pasó para `workflow`, `code-review`, `monitor` y `loop`
+  en WSL con PyYAML. Las pruebas del repositorio verificaron la copia
+  embebida, los ejemplos y los nombres MCP que publica la documentación.
+- `cargo xtask package` desde Windows y su fase nativa en WSL pasaron con
+  una copia limpia de `main` en `68f6e20`. Conserva PE con bibliotecas
+  del sistema y ELF MUSL estático. Se contrastaron los cinco hashes del
+  manifiesto y su commit con el contenido del ZIP.
+  Paquete `dist/codex-wf-0.1.0-m14.zip`, SHA-256
+  `5f5e605dad5ee88584c00f9410612e78673c06d3b76bc0ff3e2e4f0fc419f949`. Evidencia en
+  `.test-homes/m14-68f6e20-package.log` y `.test-homes/m14-package-proof.json`.
+- Las E2E de cuota y el smoke autenticado quedaron excluidos. El handshake
+  manual con Codex nativo sin cuota permanece ignorado. La compilación
+  y las pruebas no cambiaron la instalación ni la configuración real.
+- `C:` quedó en 12,07 GiB libres tras el empaquetado, por encima del umbral
+  de 10 GB en las comprobaciones de espacio.
+- La copia principal conserva la edición previa de M8, los dos ejemplos
+  sin seguimiento y la nota histórica pendiente de este archivo. La
+  documentación de cierre de M14 quedó registrada por separado.
 
 ## M13 — Panel v2 y catálogo de workflows
 

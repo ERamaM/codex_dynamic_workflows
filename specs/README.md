@@ -10,7 +10,7 @@
 
 ## Cómo trabajar
 
-M0 a M13 están implementados (ver `verificacion-final.md`). El hito **M14** recoge la remediación de todos los hallazgos críticos, altos y medios de la revisión adversarial de v2. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
+M0 a M14 están implementados (ver `verificacion-final.md`). El hito **M14** recoge la remediación de todos los hallazgos críticos, altos y medios de la revisión adversarial de v2. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
 
 No empieces un hito hasta cumplir la aceptación del anterior, salvo las comprobaciones que solo puede hacer una persona: esas se anotan en `specs/verificacion-final.md` y sigues.
 
