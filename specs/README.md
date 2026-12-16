@@ -8,6 +8,23 @@
 
 **Diseño:** [`00-diseno.md`](00-diseno.md) (v1, M0–M8) y [`01-diseno-v2.md`](01-diseno-v2.md) (v2, M9–M14, con cambios rompedores explícitos). Lee el diseño correspondiente y el plan del hito antes de empezar.
 
+## V3 · Integración sin fork
+
+Leer [diseño, contratos y entrega](02-diseno-v3.md) antes de implementar. Los planes se ejecutan en el orden de la tabla. El estado inicial es pendiente de implementación. Las casillas de cada plan y sus evidencias determinan el avance.
+
+| Hito | Resultado |
+|---|---|
+| [M14.5 · Viabilidad sin fork](M14.5-viabilidad.md) | Probar cliente, transporte e interfaz antes de seleccionar una integración. |
+| [M15 · Integración en Codex](M15-integracion.md) | Operar desde la conversación y abrir vistas solo cuando se soliciten. |
+| [M16 · Control y dirección de agentes](M16-control.md) | Cambiar el rumbo de un agente activo sin confundir turnos ni repetir trabajo. |
+| [M17 · Equipos y tareas compartidas](M17-equipos.md) | Coordinar agentes mediante tareas reclamables y mensajes persistentes. |
+| [M18 · Planificación adaptativa](M18-planificacion.md) | Convertir un objetivo explícito en un plan ejecutable, verificable y revisable. |
+| [M19 · Checkpoints y reanudación selectiva](M19-recuperacion.md) | Restaurar cambios aislados y reutilizar resultados independientes con evidencia. |
+| [M20 · Cuota, caché y selección de modelos](M20-eficiencia.md) | Recuperarse de límites y medir coste y calidad sin cambiar la autorización. |
+| [M21 · Canales y automatización reactiva](M21-canales.md) | Entregar eventos de fuentes autorizadas con deduplicación y trazabilidad. |
+| [M22 · Catálogo, distribución y plugins](M22-catalogo.md) | Descubrir, instalar y actualizar workflows reproducibles con procedencia verificable. |
+| [M23 · Aceptación integral y distribución](M23-aceptacion.md) | Demostrar recuperación, seguridad y rendimiento en los clientes soportados. |
+
 ## Cómo trabajar
 
 M0 a M14 están implementados (ver `verificacion-final.md`). El hito **M14** recoge la remediación de todos los hallazgos críticos, altos y medios de la revisión adversarial de v2. Para trabajo pendiente o posterior, sigue el orden y trabaja directamente en `main`, sin ramas y sin esperar revisión entre tareas. El usuario no estará presente durante la ejecución: no le preguntes nada ni esperes una respuesta.
