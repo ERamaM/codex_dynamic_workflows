@@ -11,7 +11,7 @@ publish = false
 unsafe_code = "forbid"
 
 [dependencies]
-rquickjs = "0.14"
+rquickjs = "0.15"
 rmcp = { version = "3.11", default-features = false, features = ["base64", "macros", "server", "transport-io", "elicitation"] }
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "io-std"] }
 
