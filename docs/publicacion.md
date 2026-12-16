@@ -89,17 +89,41 @@ reports containing source data. New `.gitignore` rules help prevent accidental
 addition of Codex homes, auth, `.env`, and common key files; they do not change
 history.
 
+## Public repository preparation
+
+- [x] Verify the original 141 commit trees after rewriting author and committer emails.
+- [x] Add status badges, CodeQL, Linux coverage, Dependabot, issue forms and PR checks.
+- [x] Update serde_json, serde, serde_core, serde_derive and pin-project-lite in Cargo.lock.
+- [x] Verify Windows CI (589 passed, 12 ignored), publication tests and workflow linting.
+- [ ] Confirm the first hosted runs and enable main branch rules after the initial push.
+- [ ] Verify native acceptance before promoting a production release.
+
+### Maintainer setup after the first push
+
+Check that CodeQL finishes for all four languages on `main`. Enable private
+vulnerability reporting in GitHub and confirm the private form works before
+linking it from SECURITY.md. Check for existing rulesets before creating one.
+The [main ruleset](../.github/main-ruleset.json) requires pull requests, resolved
+discussions and CodeQL checks, and blocks force pushes and deletion.
+It takes effect only after a repository administrator imports it.
+
+```sh
+gh api repos/ERamaM/codex_dynamic_workflows/rulesets
+gh api --method POST repos/ERamaM/codex_dynamic_workflows/rulesets --input .github/main-ruleset.json
+```
+
 ## Before pushing the source
 
 - Review `git status --short` and `git diff --cached --stat`; do not use `git add .`.
-- Do not include the three unrelated local examples, `.test-homes`, `.tools`,
+- Do not include unrelated untracked examples, `.test-homes`, `.tools`,
   `spikes/m0/private`, `dist`, targets, Codex homes, or runs. The examples remain
   on disk.
 - Run `python scripts/check-secrets.py --gitleaks <path>` and `cargo xtask ci`.
 - Publish through Git, not by compressing the working directory. Ignored local
   data is not part of the scan of publishable files.
 - History contains local evidence names/paths and author metadata; decide whether
-  to expose these if the repository will be public. History is not rewritten.
+  to expose these if the repository will be public. The initial 141 commits now
+  use GitHub noreply addresses. Earlier audit reports refer to pre-rewrite IDs.
 - The owner must choose a license before announcing this as free software. No
   license or vulnerability-reporting address is invented here.
 - The user chooses destination and visibility and authorizes publication. This

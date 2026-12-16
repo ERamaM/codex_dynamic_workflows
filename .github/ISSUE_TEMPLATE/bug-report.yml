@@ -1,0 +1,26 @@
+name: Bug report
+description: Report a reproducible problem with codex-wf
+body:
+  - type: markdown
+    attributes:
+      value: Use synthetic data. Omit credentials, prompts, local paths and raw logs. Report security issues privately.
+  - type: input
+    id: versions
+    attributes:
+      label: Platform and versions
+      description: Include Windows or Linux version, codex-wf version or commit, and Codex version if relevant.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Minimal reproduction
+      description: Include the command or workflow and sandbox mode.
+    validations:
+      required: true
+  - type: textarea
+    id: outcome
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true

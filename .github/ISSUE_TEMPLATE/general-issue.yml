@@ -1,0 +1,10 @@
+name: Question or feature request
+description: Discuss a workflow, improvement or documentation gap
+body:
+  - type: textarea
+    id: request
+    attributes:
+      label: What are you trying to do?
+      description: Describe the use case and desired outcome with synthetic examples. Keep credentials and private run data out of issues.
+    validations:
+      required: true

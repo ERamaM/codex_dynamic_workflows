@@ -1,5 +1,11 @@
 # codex-wf
 
+[![CI](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/ci.yml)
+[![CodeQL](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/codeql.yml/badge.svg?branch=main)](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/codeql.yml)
+[![Gitleaks](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/secrets.yml/badge.svg?branch=main)](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/secrets.yml)
+[![Coverage job](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/coverage.yml/badge.svg?branch=main)](https://github.com/ERamaM/codex_dynamic_workflows/actions/workflows/coverage.yml)
+[![Rust 1.99](https://img.shields.io/badge/Rust-1.99-93451e?logo=rust)](rust-toolchain.toml)
+
 Script-driven Codex workflows with background agents, a terminal dashboard,
 persistent execution history and resume support. Runs on Windows PowerShell
 and native Linux in WSL.
@@ -22,6 +28,8 @@ start directly on the user's explicit execution request, without a second
 confirmation. The server validates inputs, caller ownership and sandbox before launch.
 
 ## Install from the release ZIP
+
+If no [release](https://github.com/ERamaM/codex_dynamic_workflows/releases) is available, [build from source](#build-and-verify).
 
 Extract the **entire** `codex-wf-0.1.0.zip`. A complete native Codex distribution
 is required: the tested minimum is 0.166.0; hosted sessions, monitor and loop
@@ -175,7 +183,7 @@ Before publishing, install the official Gitleaks 8.30.1 distribution and run:
 python scripts/check-secrets.py --gitleaks <path-to-gitleaks>
 ```
 
-Python 3 is needed only for this development check. It scans reachable Git
+The Python 3 scanner checks reachable Git
 history and current publishable files, including non-ignored untracked files.
 CI runs the same check with a checksum-pinned scanner. Exact fixture hash/path
 exceptions are protected by three regression checks; test directories are not
@@ -192,6 +200,11 @@ cargo xtask smoke --package <zip> --codex <native-binary> --auth-file <auth.json
 It consumes model quota, installs in a private home, copies authentication only
 into that home and removes it afterward. Do not share configuration or login
 files between Windows and WSL. Do not run this gate without authorization.
+
+## Contributing
+
+See [CONTRIBUTING.md](CONTRIBUTING.md) for pull request checks and testing.
+The Coverage badge shows job status. Open the run summary for measured Linux coverage.
 
 ## Architecture
 

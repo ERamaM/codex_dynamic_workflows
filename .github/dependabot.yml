@@ -1,0 +1,16 @@
+version: 2
+
+updates:
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14
+
+  - package-ecosystem: "cargo"
+    directories: ["/", "/spikes/m0/mcp"]
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 14

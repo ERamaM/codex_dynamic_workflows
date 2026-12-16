@@ -1,0 +1,5 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Security and sensitive data
+    url: https://github.com/ERamaM/codex_dynamic_workflows/blob/main/SECURITY.md
+    about: Read the private reporting instructions before sharing any details.
