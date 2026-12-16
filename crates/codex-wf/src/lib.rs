@@ -4,6 +4,7 @@ pub mod commands;
 pub mod control;
 mod control_transport;
 pub mod embedded;
+pub mod integration;
 pub mod mcp;
 pub mod notify;
 #[cfg(windows)]

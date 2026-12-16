@@ -1,0 +1,25 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Codex Workflow card</title>
+<style>
+:root { color-scheme: dark; font-family: system-ui, sans-serif; }
+body { margin: 0; background: #111318; color: #f0f2f7; }
+main { padding: 1rem; border: 1px solid #353a46; border-radius: .7rem; background: #191c23; }
+h1 { margin: 0 0 .5rem; font-size: 1.1rem; overflow-wrap: anywhere; }
+p { margin: .4rem 0; overflow-wrap: anywhere; }
+.state { color: #9dc8ff; font-weight: 600; }
+.fallback { color: #aeb7c7; font-size: .875rem; }
+</style>
+</head>
+<body>
+<main>
+  <h1>{{TITLE}}</h1>
+  <p class="state">{{STATUS}}</p>
+  <p>{{SUMMARY}}</p>
+  <p class="fallback">{{FALLBACK}}</p>
+</main>
+</body>
+</html>

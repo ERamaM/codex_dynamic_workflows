@@ -3,6 +3,7 @@ mod client;
 mod events;
 mod native;
 mod session;
+pub mod simulation;
 mod trace;
 
 use client::{Client, Subscription};

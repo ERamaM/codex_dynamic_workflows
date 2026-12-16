@@ -8,7 +8,10 @@ mod resume;
 mod run;
 mod status;
 mod uninstall;
-pub use doctor::{DoctorCheck, DoctorReport, doctor, doctor_current};
+pub use doctor::{
+    DoctorCheck, DoctorReport, doctor, doctor_current, integration_inventory,
+    integration_inventory_file,
+};
 pub use install::{InstallPaths, InstallReport, install};
 pub use uninstall::{uninstall, uninstall_with_purge};
 pub mod session;

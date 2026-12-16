@@ -21,7 +21,14 @@ pub enum Command {
         #[arg(long)]
         purge: bool,
     },
-    Doctor,
+    Doctor {
+        /// Emit the offline integration inventory as JSON without running Codex.
+        #[arg(long)]
+        integration_json: bool,
+        /// Import a bounded synthetic tools/list inventory JSON for offline comparison.
+        #[arg(long, value_name = "FILE", requires = "integration_json")]
+        integration_input: Option<PathBuf>,
+    },
     Mcp {
         /// Expose monitor and loop tools even when no hosted session was detected.
         #[arg(long)]
@@ -200,7 +207,10 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
                 serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
             );
         }
-        Command::Doctor => doctor_cli(root).await?,
+        Command::Doctor {
+            integration_json,
+            integration_input,
+        } => doctor_cli(root, integration_json, integration_input).await?,
         Command::Mcp { enable_watch_tools } => crate::mcp::serve(root, enable_watch_tools).await?,
         Command::Session {
             cwd,
@@ -278,7 +288,20 @@ async fn runner_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> 
     runner::execute_native(dir, backend).await.map(|_| ())
 }
 
-async fn doctor_cli(root: PathBuf) -> Result<(), String> {
+async fn doctor_cli(
+    root: PathBuf,
+    integration_json: bool,
+    integration_input: Option<PathBuf>,
+) -> Result<(), String> {
+    if integration_json {
+        let paths = commands::InstallPaths::current(root)?;
+        let inventory = commands::integration_inventory_file(&paths, integration_input.as_deref())?;
+        println!(
+            "{}",
+            serde_json::to_string_pretty(&inventory).map_err(|e| e.to_string())?
+        );
+        return Ok(());
+    }
     let report = commands::doctor_current(
         &commands::InstallPaths::current(root)?,
         &std::env::current_dir().map_err(|e| e.to_string())?,

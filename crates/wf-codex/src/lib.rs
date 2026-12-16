@@ -23,4 +23,4 @@ mod events_tests;
 mod session_tests;
 
 mod app_server;
-pub use app_server::{AppServerBackend, app_server_compatible};
+pub use app_server::{AppServerBackend, app_server_compatible, simulation};

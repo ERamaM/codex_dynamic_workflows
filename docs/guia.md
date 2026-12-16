@@ -61,6 +61,12 @@ wf="$PWD/target/debug/codex-wf"
 comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
 No reutiliza codex-dynamic-workflows. Reinicia Codex para cargar la instalación.
 `doctor` no ejecuta modelos ni comprueba la renovación del token de login.
+`codex-wf doctor --integration-json` emite un inventario offline con
+`schemaVersion`, `buildId`, protocolo local, herramientas declaradas, estado
+instalado y observación, sin rutas ni variables de entorno. Añade
+`--integration-input <archivo>` para importar y comparar un `tools/list`
+sintético acotado; reconoce `legacy`, `v2`, `mixed`, `incomplete` y, si falta
+observación, `unknown`. No modifica configuración ni ejecuta Codex.
 Config seleccionada: CODEX_HOME o home Codex del sistema. Estado: CODEX_WF_HOME
 o ~/.codex-wf. Las pruebas usan siempre homes temporales. No compartas auth/config
 entre Windows y WSL; cada sistema necesita Codex nativo y login propios.
@@ -369,6 +375,12 @@ hasta 2 MiB. Para resultados mayores indica que se abra `result.json`.
 La página retira el token de la barra al cargar. Usa la URL original del
 lanzador para volver a abrirla. Detén el servidor con Ctrl+C cuando acabes.
 `panel.preferred = "web"` hace que el lanzador ofrezca el comando del dashboard.
+El token nunca se envía al modelo: la URL visible para una integración no lo
+incluye y el lanzador lo imprime solo en la terminal local. Si un cliente no
+negocia un renderer MCP Apps o no demuestra apertura, interacción y cierre, la
+vista integrada queda como texto de reserva mediante `workflow_status`,
+`workflow_control` y `workflow_result`; el navegador sigue siendo una apertura
+manual explícita.
 
 El panel abre splits en tmux, Windows Terminal, WezTerm, Kitty y Zellij.
 También puede abrir una consola nativa separada en Windows. WezTerm y Kitty

@@ -57,6 +57,11 @@ which also records the source commit. Restart Codex after installation.
 The installer registers MCP using an absolute path and installs the four skills;
 it does not change `PATH`. Each operating system uses its own Codex login and
 state. `doctor` does not consume model quota or validate authentication refresh.
+`codex-wf doctor --integration-json` emits an offline inventory of the compiled,
+installed and observed integration without paths or environment values; add
+`--integration-input <file>` to compare a bounded synthetic `tools/list` fixture.
+Missing observations are reported as `unknown`, and the inventory never edits
+configuration or launches Codex.
 
 To update, close processes using the installation and run the new ZIP installer.
 `uninstall` preserves runs. `uninstall --purge` removes eligible runs while

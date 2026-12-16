@@ -46,7 +46,7 @@ const BAD_REQUEST: &str = "400 Bad Request";
 const UNAUTHORIZED: &str = "401 Unauthorized";
 const FORBIDDEN: &str = "403 Forbidden";
 
-trait Controls: Send + Sync {
+pub(crate) trait Controls: Send + Sync {
     fn send(&self, command: ControlCommand) -> BackendFuture<'_, Result<Value, String>>;
 }
 
@@ -68,6 +68,7 @@ async fn bind(port: u16) -> io::Result<TcpListener> {
     TcpListener::bind((std::net::Ipv4Addr::LOCALHOST, port)).await
 }
 
+#[cfg(test)]
 async fn accept_with_retry<T>(mut accept: impl AsyncFnMut() -> io::Result<T>) -> io::Result<T> {
     loop {
         match accept().await {
@@ -79,37 +80,43 @@ async fn accept_with_retry<T>(mut accept: impl AsyncFnMut() -> io::Result<T>) ->
     }
 }
 
-pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), String> {
-    let dir = super::select_run(root, id)?;
-    let listener = bind(port).await.map_err(|e| e.to_string())?;
-    let address = listener.local_addr().map_err(|e| e.to_string())?;
-    let token = format!(
+fn new_token() -> String {
+    format!(
         "{}{}",
         uuid::Uuid::new_v4().simple(),
         uuid::Uuid::new_v4().simple()
-    );
-    println!("Workflow dashboard: http://{address}/?token={token}");
-    let dashboard = Arc::new(Dashboard {
-        address,
-        token,
-        controls: Arc::new(dir.clone()),
-        streams: Semaphore::new(STREAM_LIMIT),
-        dir,
-    });
-    let stop = CancellationToken::new();
+    )
+}
+
+async fn serve_listener(
+    listener: TcpListener,
+    dashboard: Arc<Dashboard>,
+    stop: CancellationToken,
+    shutdown: impl Future<Output = io::Result<()>>,
+) -> Result<(), String> {
     let mut clients = JoinSet::new();
-    let signal = tokio::signal::ctrl_c();
+    let signal = shutdown;
     tokio::pin!(signal);
     let result = loop {
         tokio::select! {
             outcome = &mut signal => break outcome,
+            () = stop.cancelled() => break Ok(()),
             Some(_) = clients.join_next(), if !clients.is_empty() => {}
-            incoming = accept_with_retry(async || listener.accept().await), if clients.len() < CONNECTION_LIMIT => {
+            incoming = async {
+                loop {
+                    match listener.accept().await {
+                        Err(error) if crate::control::transient_accept(&error) => {
+                            time::sleep(Duration::from_millis(25)).await;
+                        }
+                        outcome => return outcome,
+                    }
+                }
+            }, if clients.len() < CONNECTION_LIMIT => {
                 match incoming {
                     Ok((stream, peer)) if peer.ip().is_loopback() => {
                         let dashboard = Arc::clone(&dashboard);
-                        let stop = stop.clone();
-                        clients.spawn(async move { connection(stream, &dashboard, stop).await });
+                        let connection_stop = stop.clone();
+                        clients.spawn(async move { connection(stream, &dashboard, connection_stop).await });
                     }
                     Ok(_) => {}
                     Err(error) => break Err(error),
@@ -124,6 +131,93 @@ pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), 
     })
     .await;
     result.map_err(|e| e.to_string())
+}
+
+pub(crate) async fn run(root: &Path, id: Option<&str>, port: u16) -> Result<(), String> {
+    let dir = super::select_run(root, id)?;
+    let listener = bind(port).await.map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let token = new_token();
+    println!("Workflow dashboard: http://{address}/?token={token}");
+    let dashboard = Arc::new(Dashboard {
+        address,
+        token,
+        controls: Arc::new(dir.clone()),
+        streams: Semaphore::new(STREAM_LIMIT),
+        dir,
+    });
+    let stop = CancellationToken::new();
+    serve_listener(listener, dashboard, stop, tokio::signal::ctrl_c()).await
+}
+
+pub(crate) struct RunningUi {
+    pub(crate) address: SocketAddr,
+    pub(crate) token: String,
+    stop: CancellationToken,
+    task: Option<tokio::task::JoinHandle<Result<(), String>>>,
+}
+
+impl RunningUi {
+    #[must_use]
+    pub(crate) fn model_url(&self) -> String {
+        format!("http://{}/", self.address)
+    }
+
+    pub(crate) async fn shutdown(mut self) -> Result<(), String> {
+        self.stop.cancel();
+        let Some(task) = self.task.take() else {
+            return Ok(());
+        };
+        match time::timeout(3 * IO_TIMEOUT, task).await {
+            Ok(Ok(result)) => result,
+            Ok(Err(error)) => Err(error.to_string()),
+            Err(_) => Err("dashboard server did not stop in time".into()),
+        }
+    }
+}
+
+impl Drop for RunningUi {
+    fn drop(&mut self) {
+        self.stop.cancel();
+        if let Some(task) = self.task.take() {
+            task.abort();
+        }
+    }
+}
+
+pub(crate) async fn start_probe(
+    root: &Path,
+    id: &str,
+    controls: Arc<dyn Controls>,
+) -> Result<RunningUi, String> {
+    let dir = super::select_run(root, Some(id))?;
+    let listener = bind(0).await.map_err(|e| e.to_string())?;
+    let address = listener.local_addr().map_err(|e| e.to_string())?;
+    let token = new_token();
+    let dashboard = Arc::new(Dashboard {
+        address,
+        token: token.clone(),
+        controls,
+        streams: Semaphore::new(STREAM_LIMIT),
+        dir,
+    });
+    let stop = CancellationToken::new();
+    let server_stop = stop.clone();
+    let task = tokio::spawn(async move {
+        serve_listener(
+            listener,
+            dashboard,
+            server_stop,
+            std::future::pending::<io::Result<()>>(),
+        )
+        .await
+    });
+    Ok(RunningUi {
+        address,
+        token,
+        stop,
+        task: Some(task),
+    })
 }
 
 enum Route {

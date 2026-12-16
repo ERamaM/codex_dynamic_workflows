@@ -1,5 +1,9 @@
 # Verificación final
 
+## M14.5 · Viabilidad sin fork
+
+Diagnóstico, transporte MCP, simulación de sesiones y superficies de reserva. CI superada en Windows y WSL. Interacción nativa pendiente. [Evidencia](evidence/v3/M14.5.md).
+
 ## Estado activo de v2
 
 Las secciones M9–M14 registran la verificación del código v2. A partir de

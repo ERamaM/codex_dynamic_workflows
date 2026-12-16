@@ -26,6 +26,31 @@ impl DoctorReport {
         });
     }
 }
+/// Build the offline integration inventory with optional synthetic tools/list data.
+///
+/// # Errors
+/// Reports invalid or oversized synthetic inventory input.
+pub fn integration_inventory(
+    paths: &InstallPaths,
+    observation: Option<&[u8]>,
+) -> Result<crate::integration::inventory::IntegrationInventory, String> {
+    crate::integration::inventory::build_inventory(paths, observation)
+}
+
+/// Read an optional bounded synthetic tools/list file and compare it offline.
+///
+/// # Errors
+/// Reports unreadable, linked, oversized or invalid synthetic inventory files.
+pub fn integration_inventory_file(
+    paths: &InstallPaths,
+    input: Option<&Path>,
+) -> Result<crate::integration::inventory::IntegrationInventory, String> {
+    let bytes = input
+        .map(crate::integration::inventory::read_observation_file)
+        .transpose()?;
+    integration_inventory(paths, bytes.as_deref())
+}
+
 /// Inspect the selected environment without changing configuration or logging in.
 pub async fn doctor(
     paths: &InstallPaths,

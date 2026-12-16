@@ -181,7 +181,10 @@ fn finish_event(output: &RunOutput) -> Result<RunEvent, String> {
     let bytes = serde_json::to_vec(&output.result).map_err(|error| error.to_string())?;
     Ok(RunEvent::RunFinished {
         status: output.status.clone(),
-        result: (bytes.len() <= 64 * 1024).then(|| output.result.clone()),
+        // JSON maps both None and Some(Value::Null) to null, so keep the
+        // canonical None form that read_events produces after round-trip.
+        result: (bytes.len() <= 64 * 1024 && !output.result.is_null())
+            .then(|| output.result.clone()),
     })
 }
 
@@ -804,6 +807,36 @@ mod recovery_tests {
         let interrupted = super::status(&dir).unwrap();
         assert_eq!(interrupted.status, "interrupted");
         assert!(!interrupted.paused);
+    }
+
+    #[test]
+    fn recovery_matches_null_result_finish_event_after_json_roundtrip() {
+        let root = tempfile::tempdir().unwrap();
+        let config = super::RunConfig::new(root.path().into(), serde_json::Value::Null, None);
+        let dir = crate::commands::prepare_run(
+            root.path(),
+            "export const meta={name:'null-recovery',description:'null result'}; return null;",
+            &config,
+        )
+        .unwrap();
+        let sink = wf_store::RunSink::acquire(&dir).unwrap();
+        let mut running: super::RunnerState = super::read_json(&dir.state_path()).unwrap();
+        running.status = "running".into();
+        running.save(&dir).unwrap();
+        sink.record_revision(1, "fixture".into()).unwrap();
+        sink.emit(&RunEvent::RunStarted {
+            run_id: "fixture".into(),
+            name: "null-recovery".into(),
+            phases: Vec::new(),
+        })
+        .unwrap();
+        let output = RunOutput {
+            status: RunStatus::Stopped,
+            result: serde_json::Value::Null,
+        };
+        super::publish_result(&dir, 1, &output, &sink).unwrap();
+        drop(sink);
+        assert_eq!(super::status(&dir).unwrap().status, "stopped");
     }
 
     #[test]

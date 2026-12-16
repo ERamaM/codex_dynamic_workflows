@@ -126,6 +126,24 @@ impl McpServer {
         Self::with_launcher(root, commands::launch_runner)
     }
 
+    /// Tool names declared by the compiled router for the selected capability profile.
+    #[must_use]
+    pub fn declared_tool_names(include_watch_tools: bool) -> Vec<String> {
+        let mut router = Self::tool_router();
+        if !include_watch_tools {
+            for tool in WATCH_TOOLS {
+                router.remove_route(tool);
+            }
+        }
+        let mut names: Vec<String> = router
+            .list_all()
+            .into_iter()
+            .map(|tool| tool.name.into_owned())
+            .collect();
+        names.sort_unstable();
+        names
+    }
+
     /// Build the MCP router with the specified execution transport.
     #[must_use]
     pub fn with_launcher(
