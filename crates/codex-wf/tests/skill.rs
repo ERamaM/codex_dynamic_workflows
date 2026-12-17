@@ -19,6 +19,7 @@ fn skill_examples_parse_with_parse_script() {
 fn skill_mentions_only_existing_tools() {
     let server = codex_wf::mcp::McpServer::new(std::path::PathBuf::from("unused"));
     let names = server.tool_names();
+    let legacy = ["workflow_prepare", "workflow_start"];
     let mut count = 0;
     for text in [
         WORKFLOW_SKILL,
@@ -32,7 +33,7 @@ fn skill_mentions_only_existing_tools() {
         for word in text.split(|ch: char| !ch.is_ascii_alphanumeric() && ch != '_') {
             if word.starts_with("workflow_") {
                 assert!(
-                    names.iter().any(|name| name == word),
+                    names.iter().any(|name| name == word) || legacy.contains(&word),
                     "unavailable tool {word}"
                 );
                 count += 1;
@@ -96,6 +97,38 @@ fn embedded_skills_match_repo_and_pass_validation() {
             WORKFLOW_API.contains(name),
             "missing built-in workflow {name}"
         );
+    }
+}
+
+#[test]
+fn docs_cover_local_plugin_and_legacy_fallback() {
+    for text in [
+        WORKFLOW_SKILL,
+        WORKFLOW_API,
+        CODE_REVIEW_SKILL,
+        include_str!("../../../docs/guia.md"),
+        include_str!("../../../README.md"),
+    ] {
+        for expected in [
+            "workflow_capabilities",
+            "workflow_prepare",
+            "workflow_start",
+        ] {
+            assert!(text.contains(expected), "missing {expected} guidance");
+        }
+    }
+    for text in [
+        include_str!("../../../docs/guia.md"),
+        include_str!("../../../README.md"),
+    ] {
+        for expected in [
+            "--plugin",
+            ".codex-plugin/plugin.json",
+            ".mcp.json",
+            "mcpServers",
+        ] {
+            assert!(text.contains(expected), "missing {expected} documentation");
+        }
     }
 }
 

@@ -7,5 +7,5 @@ case "$(uname -sm)" in
 esac
 binary="$base/bin/linux-x86_64/codex-wf"
 chmod u+x "$binary"
-"$binary" install
+"$binary" install "$@"
 "$binary" doctor

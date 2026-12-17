@@ -69,12 +69,17 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
       </div>
     </div>
     <div class="actions" aria-label="Run controls">
-      <button id="pause" disabled>Pause</button>
-      <button id="continue" disabled>Continue</button>
-      <button id="stop" disabled>Stop run</button>
+      <button id="pause" aria-label="Pause workflow" disabled>Pause</button>
+      <button id="continue" aria-label="Continue workflow" disabled>Continue</button>
+      <button id="stop" aria-label="Stop workflow" disabled>Stop run</button>
+      <button id="detail" aria-label="Show workflow detail" aria-controls="detail-panel" aria-expanded="false">Detail</button>
     </div>
   </header>
   <p id="feedback" class="feedback" role="status"></p>
+  <section id="detail-panel" aria-labelledby="detail-title" hidden>
+    <h2 id="detail-title">Detail</h2>
+    <pre id="summary-text" class="scroll" aria-live="polite">Loading summary.</pre>
+  </section>
   <section id="approvals" aria-labelledby="approval-title" hidden>
     <h2 id="approval-title">Pending approvals</h2>
     <ul id="requests"></ul>
@@ -170,6 +175,22 @@ byId("continue").onclick = () => command({command: "continue"});
 byId("stop").onclick = () => {
   if (confirm("Stop this workflow run?")) command({command: "stop"});
 };
+byId("detail").onclick = () => {
+  const panel = byId("detail-panel");
+  panel.hidden = !panel.hidden;
+  byId("detail").setAttribute("aria-expanded", String(!panel.hidden));
+  if (!panel.hidden) void refreshSummary();
+};
+async function refreshSummary() {
+  try {
+    const response = await fetch("/summary", {headers: {"X-Codex-Wf-Token": token}});
+    if (!response.ok) return;
+    const body = await response.json();
+    byId("summary-text").textContent = body.summary?.text ?? "";
+  } catch (error) {
+    byId("summary-text").textContent = error.message;
+  }
+}
 
 function activity(label, detail) {
   const list = byId("activity");
@@ -330,6 +351,7 @@ stream.addEventListener("open", () => {
 stream.addEventListener("run", message => observe(JSON.parse(message.data)));
 stream.addEventListener("status", message => {
   const {status} = JSON.parse(message.data);
+  void refreshSummary();
   const live = status === "running" || status === "paused";
   const label = status === "prepared" ? "Starting" : status[0].toUpperCase() + status.slice(1);
   setRunStatus(label, status === "completed" ? "success" : status === "running" ? "active" : "warning");
@@ -346,6 +368,7 @@ stream.addEventListener("ready", () => {
   ready = true;
   badge("connection", "Connected", "success");
   refreshControls();
+  void refreshSummary();
 });
 stream.addEventListener("error", () => {
   ready = false;

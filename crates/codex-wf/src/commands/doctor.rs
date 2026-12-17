@@ -135,6 +135,7 @@ fn inspect(
         paths.codex_home.display().to_string(),
     );
     inspect_config(paths, &mut report);
+    inspect_previous_server(paths, &mut report);
     let old = paths.codex_home.join("skills/codex-dynamic-workflows");
     if old.exists() {
         report.add("old_skill","warning","codex-dynamic-workflows is installed and may compete with workflow; preserved unchanged");
@@ -173,7 +174,61 @@ fn inspect(
     report
 }
 
+fn inspect_previous_server(paths: &InstallPaths, report: &mut DoctorReport) {
+    let installed = match install::manifest(paths) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            report.add(
+                "server_reload",
+                "warning",
+                format!("Could not inspect the previous codex-wf installation: {error}"),
+            );
+            return;
+        }
+    };
+    if installed.is_none() {
+        return;
+    }
+    match crate::commands::activity::ActivityLease::has_active(&paths.state_root) {
+        Ok(true) => report.add(
+            "server_reload",
+            "warning",
+            "Existing codex-wf MCP server process is active; restart or reload Codex to use the updated installation. The process was not terminated and is still running.",
+        ),
+        Ok(false) => report.add(
+            "server_reload",
+            "ok",
+            "If Codex still has a previous codex-wf MCP server loaded, restart or reload it to pick up changes; no process was terminated.",
+        ),
+        Err(error) => report.add(
+            "server_reload",
+            "warning",
+            format!("Could not inspect previous codex-wf MCP server leases: {error}"),
+        ),
+    }
+}
+
 fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
+    let manifest = match install::manifest(paths) {
+        Ok(manifest) => manifest,
+        Err(error) => {
+            report.add(
+                "installation",
+                "error",
+                format!("installation manifest is unreadable: {error}"),
+            );
+            None
+        }
+    };
+    if let Some(manifest) = &manifest
+        && manifest.mode == install::InstallMode::Plugin
+    {
+        inspect_plugin(paths, manifest, report);
+        if let Ok((_, doc)) = install::config(paths) {
+            inspect_approval(&doc, report);
+        }
+        return;
+    }
     match install::config(paths) {
         Ok((_, doc)) => {
             if let Some(server) = doc.get("mcp_servers").and_then(|m| m.get("codex-wf")) {
@@ -238,16 +293,142 @@ fn inspect_config(paths: &InstallPaths, report: &mut DoctorReport) {
                     "MCP codex-wf is not registered; run install",
                 );
             }
-            if doc.get("approval_policy").and_then(toml_edit::Item::as_str) == Some("never") {
-                report.add("approval","ok","approval_policy=never: tool approvals may be automatic; requested workflows start directly without elicitation. Sandbox policies still apply.");
-            } else {
-                report.add("approval","ok","Requested workflows start without a second confirmation; Codex tool and organization/project policies remain external.");
-            }
+            inspect_approval(&doc, report);
         }
         Err(error) => report.add("mcp", "error", error),
     }
     for (relative, _) in install::SKILLS {
         let skill = paths.codex_home.join(relative);
+        report.add(
+            "skill",
+            if skill.is_file() && wf_store::refuse_links(&skill).is_ok() {
+                "ok"
+            } else {
+                "error"
+            },
+            skill.display().to_string(),
+        );
+    }
+}
+
+fn inspect_approval(doc: &toml_edit::DocumentMut, report: &mut DoctorReport) {
+    if doc.get("approval_policy").and_then(toml_edit::Item::as_str) == Some("never") {
+        report.add("approval","ok","approval_policy=never: tool approvals may be automatic; requested workflows start directly without elicitation. Sandbox policies still apply.");
+    } else {
+        report.add("approval","ok","Requested workflows start without a second confirmation; Codex tool and organization/project policies remain external.");
+    }
+}
+
+#[allow(clippy::too_many_lines)] // Manifest, MCP and skills checks form one diagnostic block.
+fn inspect_plugin(paths: &InstallPaths, manifest: &install::Manifest, report: &mut DoctorReport) {
+    let Some(plugin_dir) = manifest.plugin.as_deref() else {
+        report.add(
+            "plugin",
+            "error",
+            "plugin installation manifest is missing its path",
+        );
+        return;
+    };
+    if !plugin_dir.is_absolute()
+        || !plugin_dir.is_dir()
+        || wf_store::refuse_links(plugin_dir).is_err()
+    {
+        report.add(
+            "plugin",
+            "error",
+            "Local plugin directory is missing, relative or linked",
+        );
+        return;
+    }
+    let manifest_path = plugin_dir.join(install::PLUGIN_MANIFEST);
+    let valid_manifest = install::read_file(plugin_dir, &manifest_path)
+        .and_then(|bytes| bytes.ok_or_else(|| "local plugin manifest is missing".to_owned()))
+        .and_then(|bytes| {
+            serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|e| e.to_string())
+        })
+        .is_ok_and(|value| {
+            value.get("name").and_then(serde_json::Value::as_str) == Some("codex-wf")
+                && value.get("version").and_then(serde_json::Value::as_str)
+                    == Some(env!("CARGO_PKG_VERSION"))
+                && value.get("skills").and_then(serde_json::Value::as_str) == Some("./skills/")
+                && value.get("mcpServers").and_then(serde_json::Value::as_str)
+                    == Some("./.mcp.json")
+        });
+    if valid_manifest {
+        report.add(
+            "plugin",
+            "ok",
+            "Local plugin manifest refers to ./skills/ and .mcp.json",
+        );
+    } else {
+        report.add(
+            "plugin",
+            "error",
+            "Local plugin manifest is missing, linked or has an unexpected contract",
+        );
+    }
+    let mcp_path = plugin_dir.join(install::PLUGIN_MCP);
+    let valid_mcp = install::read_file(plugin_dir, &mcp_path)
+        .and_then(|bytes| bytes.ok_or_else(|| "local plugin MCP config is missing".to_owned()))
+        .and_then(|bytes| {
+            serde_json::from_slice::<serde_json::Value>(&bytes).map_err(|e| e.to_string())
+        })
+        .is_ok_and(|value| {
+            let Some(server) = value
+                .get("mcpServers")
+                .and_then(|servers| servers.get("codex-wf"))
+            else {
+                return false;
+            };
+            let Some(command) = server.get("command").and_then(serde_json::Value::as_str) else {
+                return false;
+            };
+            let args_ok = server
+                .get("args")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|args| args.len() == 1 && args[0].as_str() == Some("mcp"));
+            let env_ok = [
+                ("CODEX_HOME", &paths.codex_home),
+                ("CODEX_WF_HOME", &paths.state_root),
+            ]
+            .into_iter()
+            .all(|(key, path)| {
+                server
+                    .get("env")
+                    .and_then(|env| env.get(key))
+                    .and_then(serde_json::Value::as_str)
+                    .map(Path::new)
+                    == Some(path.as_path())
+            });
+            let env_vars_ok = server
+                .get("env_vars")
+                .and_then(serde_json::Value::as_array)
+                .is_some_and(|vars| {
+                    install::ENV_VARS
+                        .iter()
+                        .all(|name| vars.iter().any(|value| value.as_str() == Some(*name)))
+                });
+            Path::new(command).is_absolute()
+                && Path::new(command).is_file()
+                && args_ok
+                && env_ok
+                && env_vars_ok
+        });
+    if valid_mcp {
+        report.add(
+            "mcp",
+            "ok",
+            "Local plugin MCP command is registered with an existing absolute executable",
+        );
+    } else {
+        report.add(
+            "mcp",
+            "error",
+            "Local plugin MCP codex-wf command is absent, relative, missing or incomplete",
+        );
+    }
+    for (relative, _) in install::SKILLS {
+        let skill = plugin_dir.join(relative);
         report.add(
             "skill",
             if skill.is_file() && wf_store::refuse_links(&skill).is_ok() {

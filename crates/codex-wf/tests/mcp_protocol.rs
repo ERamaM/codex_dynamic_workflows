@@ -403,6 +403,7 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
     assert_eq!(
         tools,
         [
+            "workflow_capabilities",
             "workflow_control",
             "workflow_list",
             "workflow_open",

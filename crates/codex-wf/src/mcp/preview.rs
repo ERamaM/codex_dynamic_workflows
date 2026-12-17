@@ -224,9 +224,103 @@ impl ValidatedWorkflow {
             "preview": self.preview,
             "meta": self.meta,
             "references": self.config.prepared_references,
-            "warnings": warnings
+            "warnings": warnings,
+            "surfaces": crate::surface::SURFACES
         })
     }
+}
+
+pub(crate) fn client_capabilities(meta: &rmcp::model::RequestMetaObject) -> Value {
+    let value = serde_json::to_value(meta).unwrap_or(Value::Null);
+    value
+        .get("clientCapabilities")
+        .or_else(|| value.get("client_capabilities"))
+        .cloned()
+        .unwrap_or(Value::Null)
+}
+
+/// Surface adapter shared by MCP launch/open paths and the integrated view.
+pub(crate) fn panel_outcome(
+    root: &Path,
+    id: &str,
+    cwd: &Path,
+    panel: &wf_core::config::PanelConfig,
+    explicit: bool,
+    client_capabilities: &Value,
+    summary_text: &str,
+) -> Result<Value, String> {
+    let decision = crate::surface::decide(panel, client_capabilities, explicit, id);
+    let legacy = panel.surface.is_none();
+    let mut outcome = if legacy || decision.external {
+        let terminal_panel = crate::terminal::open_configured(root, id, cwd, panel, explicit);
+        serde_json::to_value(terminal_panel).map_err(|error| error.to_string())?
+    } else {
+        let command = if decision.manual {
+            crate::terminal::manual_panel_command(
+                root,
+                id,
+                if decision.selected == "browser" {
+                    "ui"
+                } else {
+                    "watch"
+                },
+            )
+        } else {
+            decision.command.clone()
+        };
+        serde_json::json!({
+            "opened": false,
+            "command": command,
+            "warning": decision.warning,
+        })
+    };
+    let text_fallback = if summary_text.is_empty() {
+        "Workflow status and controls are available through workflow_status and workflow_control (pause, continue, stop, detail).".to_owned()
+    } else {
+        format!(
+            "{summary_text}\nActions: workflow_control (pause, continue, stop); workflow_status (detail)."
+        )
+    };
+    if let Some(object) = outcome.as_object_mut() {
+        object.insert("mode".into(), Value::String(decision.selected.clone()));
+        object.insert("surface".into(), Value::String(decision.configured.clone()));
+        object.insert("renderer".into(), Value::Bool(decision.renderer));
+        object.insert("manual".into(), Value::Bool(decision.manual));
+        object.insert("fallback".into(), Value::String(decision.fallback.clone()));
+        object.insert("textFallback".into(), Value::String(text_fallback));
+        object.insert("actions".into(), Value::Array(crate::surface::actions()));
+        if decision.selected == "browser" {
+            object.insert(
+                "localAccess".into(),
+                Value::String("manual-token-only".into()),
+            );
+        }
+        if !summary_text.is_empty() {
+            object.insert("summary".into(), Value::String(summary_text.to_owned()));
+        }
+        if decision.selected == "inline"
+            && decision.renderer
+            && let Ok(card) = crate::integration::ui::card_resource(
+                &format!("Workflow {id}"),
+                "running",
+                summary_text,
+            )
+        {
+            object.insert(
+                "resource".into(),
+                serde_json::json!({
+                    "uri": card.uri,
+                    "mimeType": card.mime_type,
+                    "textFallback": card.text_fallback
+                }),
+            );
+            object.insert(
+                "card".into(),
+                serde_json::to_value(card).map_err(|error| error.to_string())?,
+            );
+        }
+    }
+    Ok(outcome)
 }
 fn apply_resume_options(
     config: &mut RunConfig,

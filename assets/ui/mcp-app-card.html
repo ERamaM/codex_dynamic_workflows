@@ -12,6 +12,10 @@ h1 { margin: 0 0 .5rem; font-size: 1.1rem; overflow-wrap: anywhere; }
 p { margin: .4rem 0; overflow-wrap: anywhere; }
 .state { color: #9dc8ff; font-weight: 600; }
 .fallback { color: #aeb7c7; font-size: .875rem; }
+.actions { display: flex; flex-wrap: wrap; gap: .5rem; margin-top: .75rem; }
+button { min-height: 2.75rem; padding: .4rem .8rem; border-radius: .5rem; border: 1px solid #353a46; background: #191c23; color: #f0f2f7; font: inherit; }
+button:focus-visible { outline: 2px solid #9dc8ff; outline-offset: 2px; }
+#detail-panel { margin-top: .75rem; }
 </style>
 </head>
 <body>
@@ -19,7 +23,32 @@ p { margin: .4rem 0; overflow-wrap: anywhere; }
   <h1>{{TITLE}}</h1>
   <p class="state">{{STATUS}}</p>
   <p>{{SUMMARY}}</p>
-  <p class="fallback">{{FALLBACK}}</p>
+  <p id="fallback" role="status" class="fallback">{{FALLBACK}}</p>
+  <div class="actions" role="group" aria-label="Workflow actions">
+    <button type="button" data-action="pause" aria-label="Pause workflow">How to pause</button>
+    <button type="button" data-action="continue" aria-label="Continue workflow">How to continue</button>
+    <button type="button" data-action="stop" aria-label="Stop workflow">How to stop</button>
+    <button type="button" data-action="detail" aria-label="Show workflow detail" aria-controls="detail-panel" aria-expanded="false">Detail</button>
+  </div>
+  <p id="detail-panel" hidden></p>
 </main>
+<script>
+"use strict";
+for (const button of document.querySelectorAll("button[data-action]")) {
+  button.addEventListener("click", () => {
+    const action = button.dataset.action;
+    if (action === "detail") {
+      const panel = document.getElementById("detail-panel");
+      panel.hidden = !panel.hidden;
+      panel.textContent = document.getElementById("fallback").textContent;
+      button.setAttribute("aria-expanded", String(!panel.hidden));
+      return;
+    }
+    const hint = document.getElementById("fallback");
+    hint.textContent = "In the conversation, ask to " + action + " " +
+      document.querySelector("h1").textContent + " (workflow_control). No action sent.";
+  });
+}
+</script>
 </body>
 </html>

@@ -59,8 +59,21 @@ wf="$PWD/target/debug/codex-wf"
 
 `install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, monitor, loop y code-review; conserva
 comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
-No reutiliza codex-dynamic-workflows. Reinicia Codex para cargar la instalación.
-`doctor` no ejecuta modelos ni comprueba la renovación del token de login.
+No reutiliza codex-dynamic-workflows. Para generar un paquete de plugin local
+sin tocar `config.toml`, indícalo con una ruta explícita:
+`codex-wf install --plugin <DIR>` (alias `--plugin-dir`). Crea
+`.codex-plugin/plugin.json` con referencias a `./skills/` y `./.mcp.json`, y
+`.mcp.json` con `mcpServers.codex-wf` usando el comando nativo absoluto instalado
+y `"args": ["mcp"]`. La escritura es atómica con rollback, rechaza enlaces y
+colisiones con archivos editados, instalar dos veces es idempotente y no
+duplica registros; `uninstall` solo retira archivos propios sin cambios y
+conserva TOML y archivos ajenos. Instalación directa y plugin son excluyentes en
+el mismo estado: desinstala una antes de cambiar. Es un paquete local: no
+publica ni activa un plugin alojado, y su carga depende del soporte del cliente
+Codex. Reinicia o recarga Codex tras instalar para cargar el servidor MCP; los
+procesos anteriores no se matan. `doctor` detecta un servidor anterior activo y
+explica la recarga sin terminarlo. `doctor` no ejecuta modelos ni comprueba la
+renovación del token de login.
 `codex-wf doctor --integration-json` emite un inventario offline con
 `schemaVersion`, `buildId`, protocolo local, herramientas declaradas, estado
 instalado y observación, sin rutas ni variables de entorno. Añade
@@ -111,9 +124,15 @@ guardarse y reanudarse desde un agente fallido o detenido.
 
 Pide explícitamente `$workflow` con alcance y criterio de terminación. Ejemplo:
 «$workflow revisa el módulo X en solo lectura y contrasta omisiones con dos
-agentes y sin presupuesto de tokens». `workflow_run` valida las entradas,
-el caller y el sandbox y arranca con la autorización de la petición. Usa
-`dry_run: true` para inspeccionar origen, referencias y permisos sin arrancar.
+agentes y sin presupuesto de tokens». Consulta primero `workflow_capabilities`
+para negociar versión del contrato, operaciones, superficies y progreso. En v2,
+`workflow_run` valida las entradas, el caller y el sandbox y arranca con la
+autorización de la petición. Usa `dry_run: true` para inspeccionar origen,
+referencias y permisos sin arrancar. Si solo existen herramientas legacy, la
+skill usa `workflow_prepare` y `workflow_start` vinculados a la misma vista
+previa, sin doble lanzamiento. La superficie integrada por defecto es texto;
+`workflow_open`, `codex-wf watch` y `codex-wf ui` siguen siendo explícitos y
+ninguna vista externa se abre por error.
 
 Los agentes consumen cuota. El presupuesto está desactivado salvo límite explícito
 del usuario. Cuando se pide, budget cuenta tokens conocidos, no dinero: detiene

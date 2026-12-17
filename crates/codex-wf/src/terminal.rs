@@ -185,6 +185,16 @@ fn manual(env: &TerminalEnv, id: &str) -> String {
     manual_for(env, id, "watch")
 }
 
+/// Build a portable manual command with the real executable and state root.
+#[must_use]
+pub fn manual_panel_command(root: &Path, id: &str, subcommand: &str) -> String {
+    match TerminalEnv::current(root.to_path_buf()) {
+        Ok(env) => manual_for(&env, id, subcommand),
+        Err(_) if subcommand == "ui" => format!("codex-wf ui {id} --port 0"),
+        Err(_) => format!("codex-wf {subcommand} {id}"),
+    }
+}
+
 fn native_split(
     env: &TerminalEnv,
     run_id: &str,

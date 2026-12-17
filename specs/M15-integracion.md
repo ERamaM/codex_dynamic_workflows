@@ -1,6 +1,6 @@
 # M15 · Integración en Codex
 
-**Plan pendiente** · Requiere M14.5 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M14.5 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Operar desde la conversación y abrir vistas solo cuando se soliciten.
 
@@ -40,10 +40,10 @@ Poder elegir text sin perder ejecuciones. Desregistrar únicamente elementos que
 
 ## Aceptación
 
-- [ ] M15-T1 Negociación y plugin verificables.
-- [ ] M15-T2 Resumen único y paginación.
-- [ ] M15-T3 Flujo acotado y reconexión.
-- [ ] M15-T4 Vista disponible con reserva textual.
-- [ ] M15-T5 Instalación idempotente y reversible.
+- [x] M15-T1 Negociación y plugin verificables.
+- [x] M15-T2 Resumen único y paginación.
+- [x] M15-T3 Flujo acotado y reconexión.
+- [x] M15-T4 Vista disponible con reserva textual.
+- [x] M15-T5 Instalación idempotente y reversible.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

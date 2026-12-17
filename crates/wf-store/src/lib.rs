@@ -25,3 +25,4 @@ pub use workflows::{SavedWorkflow, Scope, Workflows, find_workflows, save_workfl
 mod tests;
 
 pub mod config;
+pub mod summary;

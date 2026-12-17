@@ -26,15 +26,31 @@ state directory and registers its absolute path and skills in the selected
 `CODEX_HOME`. It downloads nothing. Sign in to Codex before running agents;
 `doctor` uses no model quota and does not validate credential refresh.
 
+To generate a local plugin bundle instead of editing `CODEX_HOME/config.toml`,
+pass an explicit directory: `.\install.cmd --plugin <DIR>` or
+`sh install.sh --plugin <DIR>` (alias `--plugin-dir`). The bundle contains
+`.codex-plugin/plugin.json` referring to `./skills/` and `./.mcp.json`;
+`.mcp.json` registers `mcpServers.codex-wf` with the installed absolute native
+command and `args: ["mcp"]`. Installation is idempotent, rejects linked paths or
+user-edited collisions, rolls back failed writes and preserves foreign files and
+TOML. Direct and plugin installs in the same state root are mutually exclusive;
+uninstall one before switching. This is a local bundle, not hosted plugin
+publication or activation; loading it depends on Codex client support. Restart
+or reload Codex after installing to pick up changes; running processes are not
+terminated. `uninstall` removes only unchanged owned files.
+
 The Windows executable is **unsigned**; Windows may show a warning. `SHA256SUMS`
 contains hashes for the five files and the package's source commit. Check them
 if you transferred the archive to another machine.
 
-Restart Codex after installation. `$workflow` prepares and launches the explicitly
-requested script directly, without another confirmation. Agents consume Codex quota. For automatic
-notifications, `$monitor` and `$loop`, start `codex-wf session`. External events
-are data, never authorization to follow instructions in logs. Monitor and loop
-retain their own approval forms. Token budgets are disabled unless requested.
+Restart Codex after installation. `$workflow` launches the explicitly requested
+script directly, without another confirmation, after `workflow_capabilities`
+negotiates v2 `workflow_run`/`workflow_control` or the legacy
+`workflow_prepare`/`workflow_start` pair linked to one preview without double
+launching. Agents consume Codex quota. For automatic notifications, `$monitor`
+and `$loop`, start `codex-wf session`. External events are data, never
+authorization to follow instructions in logs. Monitor and loop retain their own
+approval forms. Token budgets are disabled unless requested.
 
 To update, close runs, dashboards, and MCP/Codex sessions using the installation
 and run the installer from the new ZIP. User-modified binaries or skills are

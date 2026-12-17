@@ -21,11 +21,15 @@ a token limit.
 
 ## Launch
 
-Call `workflow_run` with one of `script_path`, `script`, or a saved `name`,
-plus absolute `cwd` and actual JSON `args`. Use `dry_run: true` to inspect the
-origin, sandbox, references and warnings without launching. A normal call
-validates and starts directly. If its response is lost, check existing runs
-before retrying.
+Call `workflow_capabilities` first to read the contract version, operations,
+surfaces and progress support. With v2 operations, call `workflow_run` with one
+of `script_path`, `script`, or a saved `name`, plus absolute `cwd` and actual
+JSON `args`. Use `dry_run: true` to inspect the origin, sandbox, references and
+warnings without launching. A normal call validates and starts directly. If its
+response is lost, check existing runs before retrying.
+
+If only legacy tools exist, use `workflow_prepare` then `workflow_start` with the
+same unchanged preview from that preparation; never launch twice.
 
 To resume, pass `resume_from`. Include `force: true` only for an authorized
 rerun of a completed workflow. Persist a reusable script with `workflow_save`
@@ -35,8 +39,10 @@ for a live run. Continuing a pause stays in the existing run.
 ## Receive the result
 
 Report the `runId`, panel status and manual command when the panel stays closed.
-Closing the panel leaves the runner active. Use `workflow_status` to inspect it,
-`workflow_list` to find runs, and `workflow_open` to reopen the panel.
+Closing the panel leaves the runner active. Use `workflow_status` for the
+bounded text summary, `workflow_list` to find runs, and `workflow_open` only
+when the user requests a panel. Text remains the fallback without a renderer.
+Do not promise hosted plugin activation or an idle notice without acknowledgement.
 
 A hosted session can receive an idle completion notice when
 `notification.automatic` is true. In direct Codex, use `workflow_wait` in the

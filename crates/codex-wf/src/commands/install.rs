@@ -15,6 +15,10 @@ use std::{
 use toml_edit::{DocumentMut, Item, Table, value};
 use wf_core::{BackendRequest, HostAdminBackend};
 mod binary;
+mod plugin;
+pub(super) use plugin::{
+    PLUGIN_MANIFEST, PLUGIN_MCP, is_allowed_relative as allowed_plugin_relative,
+};
 
 pub(super) const SKILLS: &[(&str, &str)] = &[
     ("skills/workflow/SKILL.md", WORKFLOW_SKILL),
@@ -89,6 +93,15 @@ pub struct InstallReport {
     pub backup: Option<PathBuf>,
     pub warnings: Vec<String>,
     pub binary: Option<PathBuf>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PathBuf>,
+}
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub(super) enum InstallMode {
+    #[default]
+    Direct,
+    Plugin,
 }
 #[derive(Debug, Serialize, Deserialize)]
 pub(super) struct Manifest {
@@ -101,6 +114,18 @@ pub(super) struct Manifest {
     pub binary_hash: Option<String>,
     #[serde(default)]
     pub version: Option<String>,
+    #[serde(default)]
+    pub mode: InstallMode,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub plugin: Option<PathBuf>,
+    #[serde(default)]
+    pub plugin_files: BTreeMap<String, String>,
+}
+const PREVIOUS_SERVER_RELOAD: &str = "Existing codex-wf MCP server detected; restart or reload Codex to reconnect the updated registration. Running processes were not terminated.";
+fn warn_previous_server(report: &mut InstallReport, previous: bool) {
+    if previous {
+        report.warnings.push(PREVIOUS_SERVER_RELOAD.into());
+    }
 }
 pub(super) use wf_core::is_symlink_metadata as linked;
 pub(super) fn safe_dir(root: &Path, path: &Path) -> Result<(), String> {
@@ -315,15 +340,7 @@ pub async fn install(
     paths: &InstallPaths,
     backend: &dyn HostAdminBackend,
 ) -> Result<InstallReport, String> {
-    if !paths.codex_home.is_absolute()
-        || !paths.state_root.is_absolute()
-        || !paths.executable.is_absolute()
-    {
-        return Err("installation paths must be absolute".into());
-    }
-    if !paths.executable.is_file() {
-        return Err("installation executable is missing".into());
-    }
+    validate_paths(paths)?;
     let _lock = lock(paths)?;
     safe_dir(&paths.codex_home, &paths.codex_home)?;
     let old = manifest(paths)?;
@@ -334,6 +351,16 @@ pub async fn install(
         .flatten()
         .collect::<Vec<_>>();
     validate_manifests(paths, &known)?;
+    if known
+        .iter()
+        .any(|manifest| manifest.mode == InstallMode::Plugin)
+    {
+        return Err(
+            "a local plugin installation is already tracked in this state root; uninstall it before installing directly"
+                .into(),
+        );
+    }
+    let previous_server = !known.is_empty();
     let (before, mut doc) = config(paths)?;
     let existing = doc.get("mcp_servers").and_then(|m| m.get("codex-wf"));
     if let Some(server) = existing
@@ -363,6 +390,7 @@ pub async fn install(
         changed,
         ..InstallReport::default()
     };
+    warn_previous_server(&mut report, previous_server);
     // Detect a separate Codex/editor write while the disposable CLI was running.
     if read_file(&paths.codex_home, &paths.codex_home.join("config.toml"))? != before {
         return Err("config.toml changed during installation; preserving the newer file".into());
@@ -377,6 +405,9 @@ pub async fn install(
         server: server_text,
         files,
         config_existed: known.first().map_or(before.is_some(), |m| m.config_existed),
+        mode: InstallMode::Direct,
+        plugin: None,
+        plugin_files: BTreeMap::new(),
     };
     let pending_path = paths.state_root.join("install.pending.json");
     let encoded = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
@@ -410,6 +441,118 @@ pub async fn install(
     Ok(report)
 }
 
+/// Install a generated local Codex plugin bundle in an explicit directory.
+///
+/// The bundle carries its own skills and MCP registration and never edits
+/// `config.toml`. Existing owned files are replaced atomically and restored if
+/// a later write fails; unrelated files are preserved.
+/// # Errors
+/// Rejects collisions, user edits, links, concurrent operations, invalid Codex
+/// versions, another installation mode and filesystem failures.
+#[allow(clippy::too_many_lines)] // Keeps validation, rollback ordering and manifest commit together.
+pub async fn install_plugin(
+    paths: &InstallPaths,
+    plugin_dir: &Path,
+    backend: &dyn HostAdminBackend,
+) -> Result<InstallReport, String> {
+    validate_paths(paths)?;
+    if !plugin_dir.is_absolute()
+        || plugin_dir
+            .components()
+            .any(|c| matches!(c, std::path::Component::ParentDir))
+    {
+        return Err("absolute plugin directory without parent traversal required".into());
+    }
+    if plugin_dir == paths.codex_home
+        || plugin_dir == paths.state_root
+        || plugin_dir.file_name().is_none()
+    {
+        return Err(
+            "plugin installation path must be a dedicated directory, not a root, CODEX_HOME or the state root"
+                .into(),
+        );
+    }
+    if plugin_dir.starts_with(&paths.state_root) {
+        return Err("plugin installation path cannot be inside the workflow state root".into());
+    }
+    wf_store::refuse_links(plugin_dir).map_err(|error| error.to_string())?;
+    let _lock = lock(paths)?;
+    safe_dir(&paths.codex_home, &paths.codex_home)?;
+    match fs::symlink_metadata(plugin_dir) {
+        Ok(metadata) if !metadata.is_dir() || linked(&metadata) => {
+            return Err(format!(
+                "refusing linked or non-directory plugin path: {}",
+                plugin_dir.display()
+            ));
+        }
+        Ok(_) => {}
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.to_string()),
+    }
+    let old = manifest(paths)?;
+    let pending = pending_manifest(paths)?;
+    binary::ensure_inactive(&paths.state_root)?;
+    let known = [old.as_ref(), pending.as_ref()]
+        .into_iter()
+        .flatten()
+        .collect::<Vec<_>>();
+    validate_manifests(paths, &known)?;
+    for existing in &known {
+        match existing.mode {
+            InstallMode::Direct => {
+                return Err(
+                    "a direct installation already exists; uninstall it before installing the local plugin"
+                        .into(),
+                );
+            }
+            InstallMode::Plugin => {
+                if existing.plugin.as_deref() != Some(plugin_dir) {
+                    return Err(
+                        "state root belongs to a different plugin path; uninstall it first".into(),
+                    );
+                }
+            }
+        }
+    }
+    let previous_server = !known.is_empty();
+    minimum_version(&backend.manage(BackendRequest::Version).await?)?;
+    let (plugin_files, writes) = plugin::plan(paths, plugin_dir, &known)?;
+    let source = read_file(&paths.executable, &paths.executable)?.ok_or("source binary missing")?;
+    let binary_hash = digest(&source);
+    let manifest = Manifest {
+        home: paths.codex_home.clone(),
+        executable: paths.installed_binary(),
+        binary_hash: Some(binary_hash),
+        version: Some(env!("CARGO_PKG_VERSION").into()),
+        server: String::new(),
+        files: BTreeMap::new(),
+        config_existed: false,
+        mode: InstallMode::Plugin,
+        plugin: Some(plugin_dir.to_path_buf()),
+        plugin_files,
+    };
+    let pending_path = paths.state_root.join("install.pending.json");
+    let encoded = serde_json::to_vec_pretty(&manifest).map_err(|error| error.to_string())?;
+    binary::verify_target(paths, &source, &known)?;
+    atomic(&paths.state_root, &pending_path, &encoded)?;
+    let binary_changed = binary::copy(paths, &source, &known)?;
+    plugin::apply_writes(plugin_dir, &writes)?;
+    let mut report = InstallReport {
+        changed: binary_changed || !writes.is_empty(),
+        binary: Some(paths.installed_binary()),
+        plugin: Some(plugin_dir.to_path_buf()),
+        ..InstallReport::default()
+    };
+    warn_previous_server(&mut report, previous_server);
+    atomic(
+        &paths.state_root,
+        &paths.state_root.join("install.json"),
+        &encoded,
+    )?;
+    fs::remove_file(pending_path).map_err(|error| error.to_string())?;
+    Ok(report)
+}
+
 pub(super) fn validate_manifests(
     paths: &InstallPaths,
     manifests: &[&Manifest],
@@ -417,6 +560,19 @@ pub(super) fn validate_manifests(
     for manifest in manifests {
         if manifest.home != paths.codex_home || manifest.executable != paths.installed_binary() {
             return Err("state root belongs to a different installation".into());
+        }
+        if manifest.mode == InstallMode::Plugin {
+            let Some(plugin) = manifest.plugin.as_deref() else {
+                return Err("plugin installation manifest is missing its absolute path".into());
+            };
+            if !plugin.is_absolute()
+                || plugin.file_name().is_none()
+                || plugin == paths.codex_home
+                || plugin == paths.state_root
+                || plugin.starts_with(&paths.state_root)
+            {
+                return Err("plugin installation manifest has an invalid path".into());
+            }
         }
         if let Some(version) = manifest.version.as_deref()
             && semver::Version::parse(version).map_err(|error| error.to_string())?
@@ -547,4 +703,17 @@ fn plan_assets(paths: &InstallPaths, known: &[&Manifest]) -> Result<AssetPlan, S
         }
     }
     Ok((files, writes))
+}
+
+fn validate_paths(paths: &InstallPaths) -> Result<(), String> {
+    if !paths.codex_home.is_absolute()
+        || !paths.state_root.is_absolute()
+        || !paths.executable.is_absolute()
+    {
+        return Err("installation paths must be absolute".into());
+    }
+    if !paths.executable.is_file() {
+        return Err("installation executable is missing".into());
+    }
+    Ok(())
 }

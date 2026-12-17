@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)] // All configuration and executable fixtures are temporary.
-use codex_wf::commands::{InstallPaths, doctor, install, uninstall};
+use codex_wf::commands::{InstallPaths, doctor, install, install_plugin, uninstall};
 use std::{future::Future, path::Path, pin::Pin};
 use wf_core::{BackendRequest, HostAdminBackend};
 
@@ -516,4 +516,260 @@ async fn doctor_reports_invalid_config_toml() {
             && check.level == "error"
             && check.message.contains("config.toml")
     }));
+}
+
+#[tokio::test]
+async fn install_plugin_writes_local_bundle_without_touching_config() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let original =
+        "# foreign settings\nmodel = \"kept\"\n\n[mcp_servers.other]\ncommand = \"foreign\"\n";
+    std::fs::write(&config, original).unwrap();
+    let plugin_dir = root.path().join("plugin bundle café");
+    let report = install_plugin(&paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    assert_eq!(report.plugin.as_deref(), Some(plugin_dir.as_path()));
+    assert!(report.changed);
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    assert!(paths.installed_binary().is_file());
+
+    let manifest_path = plugin_dir.join(".codex-plugin/plugin.json");
+    let manifest: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&manifest_path).unwrap()).unwrap();
+    assert_eq!(manifest["name"], "codex-wf");
+    assert_eq!(manifest["version"], env!("CARGO_PKG_VERSION"));
+    assert_eq!(manifest["skills"], "./skills/");
+    assert_eq!(manifest["mcpServers"], "./.mcp.json");
+
+    let mcp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(plugin_dir.join(".mcp.json")).unwrap()).unwrap();
+    let servers = mcp["mcpServers"].as_object().unwrap();
+    assert_eq!(servers.len(), 1);
+    let server = &servers["codex-wf"];
+    assert_eq!(
+        server["command"].as_str(),
+        paths.installed_binary().to_str()
+    );
+    assert!(Path::new(server["command"].as_str().unwrap()).is_absolute());
+    assert_eq!(server["args"], serde_json::json!(["mcp"]));
+    assert_eq!(
+        server["env"]["CODEX_HOME"].as_str(),
+        paths.codex_home.to_str()
+    );
+    assert_eq!(
+        server["env"]["CODEX_WF_HOME"].as_str(),
+        paths.state_root.to_str()
+    );
+    for relative in [
+        "skills/workflow/SKILL.md",
+        "skills/workflow/references/api.md",
+        "skills/monitor/SKILL.md",
+        "skills/loop/SKILL.md",
+        "skills/code-review/SKILL.md",
+        "skills/code-review/agents/openai.yaml",
+    ] {
+        assert!(plugin_dir.join(relative).is_file(), "missing {relative}");
+    }
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(report.ok(), "{report:?}");
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.name == "plugin" && check.level == "ok")
+    );
+}
+
+#[tokio::test]
+async fn install_plugin_is_idempotent_and_preserves_foreign_files_and_toml() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    std::fs::create_dir_all(&paths.codex_home).unwrap();
+    let config = paths.codex_home.join("config.toml");
+    let original = "# foreign hook settings\n[hooks]\nenabled=true # retained\n";
+    std::fs::write(&config, original).unwrap();
+    let plugin_dir = root.path().join("local-plugin");
+    std::fs::create_dir_all(&plugin_dir).unwrap();
+    let foreign = plugin_dir.join("notes.txt");
+    std::fs::write(&foreign, "mine").unwrap();
+    install_plugin(&paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    let first_mcp = std::fs::read(plugin_dir.join(".mcp.json")).unwrap();
+    let second = install_plugin(&paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    assert!(!second.changed);
+    assert_eq!(std::fs::read(&config).unwrap(), original.as_bytes());
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"mine");
+    assert_eq!(
+        std::fs::read(plugin_dir.join(".mcp.json")).unwrap(),
+        first_mcp
+    );
+    let mcp: serde_json::Value = serde_json::from_slice(&first_mcp).unwrap();
+    assert_eq!(mcp["mcpServers"].as_object().unwrap().len(), 1);
+    assert!(
+        second
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("reload") || warning.contains("restart"))
+    );
+    uninstall(&paths).unwrap();
+    assert_eq!(std::fs::read_to_string(&config).unwrap(), original);
+    assert_eq!(std::fs::read(&foreign).unwrap(), b"mine");
+    assert!(!plugin_dir.join(".mcp.json").exists());
+    assert!(!plugin_dir.join(".codex-plugin").exists());
+    assert!(!plugin_dir.join("skills").exists());
+    assert!(!paths.installed_binary().exists());
+    assert!(plugin_dir.is_dir());
+}
+
+#[tokio::test]
+async fn install_plugin_refuses_user_edits_and_uninstall_preserves_modified_files() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let plugin_dir = root.path().join("plugin");
+    let skill = plugin_dir.join("skills/workflow/SKILL.md");
+    std::fs::create_dir_all(skill.parent().unwrap()).unwrap();
+    std::fs::write(&skill, "user skill").unwrap();
+    assert!(
+        install_plugin(&paths, &plugin_dir, &AdminFixture)
+            .await
+            .is_err()
+    );
+    assert_eq!(std::fs::read_to_string(&skill).unwrap(), "user skill");
+    assert!(!plugin_dir.join(".codex-plugin/plugin.json").exists());
+    std::fs::remove_file(&skill).unwrap();
+    install_plugin(&paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    assert!(!paths.codex_home.join("config.toml").exists());
+    std::fs::write(&skill, "edited after install").unwrap();
+    let report = uninstall(&paths).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.contains("User changes preserved"))
+    );
+    assert_eq!(
+        std::fs::read_to_string(&skill).unwrap(),
+        "edited after install"
+    );
+    assert!(paths.state_root.join("install.json").is_file());
+}
+
+#[tokio::test]
+async fn direct_and_plugin_install_are_mutually_exclusive_and_reject_relative_paths() {
+    let root = tempfile::tempdir().unwrap();
+    let direct = paths(&root.path().join("one"));
+    install(&direct, &AdminFixture).await.unwrap();
+    let plugin_dir = root.path().join("two/plugin");
+    assert!(
+        install_plugin(&direct, &plugin_dir, &AdminFixture)
+            .await
+            .is_err()
+    );
+    assert!(!plugin_dir.exists());
+
+    let plugin_paths = paths(&root.path().join("two"));
+    install_plugin(&plugin_paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    let config = plugin_paths.codex_home.join("config.toml");
+    assert!(install(&plugin_paths, &AdminFixture).await.is_err());
+    assert!(!config.exists());
+    assert!(
+        install_plugin(&plugin_paths, Path::new("relative-plugin"), &AdminFixture)
+            .await
+            .is_err()
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn install_plugin_refuses_linked_target_without_writing_outside() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let outside = root.path().join("outside");
+    std::fs::create_dir_all(&outside).unwrap();
+    let plugin_dir = root.path().join("linked-plugin");
+    std::os::unix::fs::symlink(&outside, &plugin_dir).unwrap();
+    assert!(
+        install_plugin(&paths, &plugin_dir, &AdminFixture)
+            .await
+            .is_err()
+    );
+    assert!(!outside.join(".codex-plugin").exists());
+}
+
+#[tokio::test]
+async fn doctor_explains_previous_server_reload_without_terminating_it() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install_plugin(&paths, &root.path().join("plugin"), &AdminFixture)
+        .await
+        .unwrap();
+    let lease = codex_wf::commands::activity::ActivityLease::claim(&paths.state_root).unwrap();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(report.ok(), "{report:?}");
+    let reload = report
+        .checks
+        .iter()
+        .find(|check| check.name == "server_reload")
+        .unwrap();
+    assert_eq!(reload.level, "warning");
+    assert!(reload.message.contains("reload") || reload.message.contains("restart"));
+    assert!(reload.message.contains("not") || reload.message.contains("left running"));
+    assert!(codex_wf::commands::activity::ActivityLease::has_active(&paths.state_root).unwrap());
+    drop(lease);
+    assert!(!codex_wf::commands::activity::ActivityLease::has_active(&paths.state_root).unwrap());
+}
+
+#[tokio::test]
+async fn doctor_flags_broken_plugin_mcp_registration_and_skills() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    let plugin_dir = root.path().join("plugin");
+    install_plugin(&paths, &plugin_dir, &AdminFixture)
+        .await
+        .unwrap();
+    let mcp_path = plugin_dir.join(".mcp.json");
+    let mut mcp: serde_json::Value =
+        serde_json::from_slice(&std::fs::read(&mcp_path).unwrap()).unwrap();
+    mcp["mcpServers"]["codex-wf"]["command"] = serde_json::json!("relative/codex-wf");
+    std::fs::write(&mcp_path, serde_json::to_vec(&mcp).unwrap()).unwrap();
+    std::fs::remove_file(plugin_dir.join("skills/workflow/SKILL.md")).unwrap();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(!report.ok());
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.name == "mcp" && check.level == "error")
+    );
+    assert!(
+        report
+            .checks
+            .iter()
+            .any(|check| check.name == "skill" && check.level == "error")
+    );
+}
+
+#[test]
+fn install_cli_accepts_explicit_plugin_paths_only_with_values() {
+    use clap::Parser as _;
+    assert!(codex_wf::cli::Cli::try_parse_from(["codex-wf", "install"]).is_ok());
+    assert!(
+        codex_wf::cli::Cli::try_parse_from(["codex-wf", "install", "--plugin", "plugin-dir"])
+            .is_ok()
+    );
+    assert!(
+        codex_wf::cli::Cli::try_parse_from(["codex-wf", "install", "--plugin-dir", "plugin-dir"])
+            .is_ok()
+    );
+    assert!(codex_wf::cli::Cli::try_parse_from(["codex-wf", "install", "--plugin"]).is_err());
 }

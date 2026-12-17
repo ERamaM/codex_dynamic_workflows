@@ -5,9 +5,12 @@ description: Run the codex-wf code review workflow when the user explicitly invo
 
 # Code review
 
-Call `workflow_run` with `name: "code-review"`, the absolute `cwd`, and
-`args` as a JSON object. Use `level: "medium"` unless another level is
-specified; supported levels are `low`, `medium`, `high`, `xhigh`, and `max`.
+Call `workflow_capabilities` first. With v2 operations, call `workflow_run`
+with `name: "code-review"`, the absolute `cwd`, and `args` as a JSON object.
+If only legacy tools exist, use `workflow_prepare` then `workflow_start` with
+the same unchanged preview and never launch twice. Use `level: "medium"` unless
+another level is specified; supported levels are `low`, `medium`, `high`,
+`xhigh`, and `max`.
 `target` may be a local revision, Git range, or repository-relative path.
 Use `./` to disambiguate a path from a revision. If omitted, review changes
 against HEAD, including untracked files. Use `focus` for a review emphasis and

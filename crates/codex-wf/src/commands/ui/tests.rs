@@ -249,6 +249,55 @@ async fn web_ui_serves_large_result_json_shows_interrupted_state_and_reserves_co
 }
 
 #[tokio::test]
+async fn web_ui_serves_authorized_shared_summary_and_accessible_controls() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-summary").unwrap();
+    crate::runner::RunnerState {
+        status: "prepared".into(),
+        paused: false,
+        pid: None,
+        endpoint: None,
+        updated_at: None,
+    }
+    .save(&dir)
+    .unwrap();
+    let (dashboard, _) = fixture(dir).await;
+    let get = |path: &str, token: bool| {
+        if token {
+            format!(
+                "GET {path} HTTP/1.1\r\nHost: {}\r\nX-Codex-Wf-Token: {}\r\n\r\n",
+                dashboard.address, dashboard.token
+            )
+        } else {
+            format!("GET {path} HTTP/1.1\r\nHost: {}\r\n\r\n", dashboard.address)
+        }
+    };
+    assert!(
+        request(&dashboard, get("/summary", false))
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    let response = request(&dashboard, get("/summary", true)).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{}", &response[..32]);
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["status"], "prepared");
+    assert_eq!(body["summary"]["completed"], 0);
+    assert_eq!(body["summary"]["active"], 0);
+    assert!(body["summary"]["text"].as_str().unwrap().len() <= 4096);
+    assert!(!body["summary"].to_string().contains('%'));
+    assert!(body["cursor"].is_string());
+    for needle in [
+        "aria-label=\"Pause workflow\"",
+        "aria-label=\"Continue workflow\"",
+        "aria-label=\"Stop workflow\"",
+        "aria-label=\"Show workflow detail\"",
+        "Detail",
+    ] {
+        assert!(PAGE.contains(needle), "missing {needle}");
+    }
+}
+
+#[tokio::test]
 async fn web_ui_retries_transient_accept_errors_and_clears_state_on_resume() {
     let mut calls = 0;
     let accepted = accept_with_retry(async || {

@@ -162,6 +162,7 @@ fn linux_package(
 pub fn run(root: &Path, options: &PackageOptions) -> Result<PathBuf, String> {
     let commit = ensure_clean(root)?;
     verify_leeme(&root.join("packaging/LEEME.md"))?;
+    verify_install_wrappers(root)?;
     let output = options.output.clone().unwrap_or_else(|| {
         root.join("dist")
             .join(format!("codex-wf-{}.zip", env!("CARGO_PKG_VERSION")))
@@ -187,6 +188,26 @@ fn verify_leeme(path: &Path) -> Result<(), String> {
     let expected = concat!("# codex-wf ", env!("CARGO_PKG_VERSION"));
     if contents.lines().next() != Some(expected) {
         return Err(format!("{} must start with {expected}", path.display()));
+    }
+    if !contents.contains("--plugin") || !contents.contains(".codex-plugin/plugin.json") {
+        return Err(format!(
+            "{} must document the local plugin installation path",
+            path.display()
+        ));
+    }
+    Ok(())
+}
+
+fn verify_install_wrappers(root: &Path) -> Result<(), String> {
+    let cmd = fs::read_to_string(root.join("packaging/install.cmd"))
+        .map_err(|error| error.to_string())?;
+    if !cmd.contains(" install %*") {
+        return Err("install.cmd must forward explicit install arguments".into());
+    }
+    let sh =
+        fs::read_to_string(root.join("packaging/install.sh")).map_err(|error| error.to_string())?;
+    if !sh.contains(" install \"$@\"") {
+        return Err("install.sh must forward explicit install arguments".into());
     }
     Ok(())
 }
@@ -235,10 +256,26 @@ mod tests {
         assert!(super::verify_leeme(&leeme).is_err());
         std::fs::write(
             &leeme,
-            concat!("# codex-wf ", env!("CARGO_PKG_VERSION"), "\n"),
+            concat!(
+                "# codex-wf ",
+                env!("CARGO_PKG_VERSION"),
+                "\ninstall --plugin DIR .codex-plugin/plugin.json\n"
+            ),
         )
         .unwrap();
         super::verify_leeme(&leeme).unwrap();
+    }
+
+    #[test]
+    fn package_verifies_install_wrappers_forward_plugin_arguments() {
+        let root = tempfile::tempdir().unwrap();
+        let packaging = root.path().join("packaging");
+        std::fs::create_dir_all(&packaging).unwrap();
+        std::fs::write(packaging.join("install.cmd"), "codex-wf install %*\n").unwrap();
+        std::fs::write(packaging.join("install.sh"), "\"$binary\" install \"$@\"\n").unwrap();
+        super::verify_install_wrappers(root.path()).unwrap();
+        std::fs::write(packaging.join("install.sh"), "\"$binary\" install\n").unwrap();
+        assert!(super::verify_install_wrappers(root.path()).is_err());
     }
 
     #[test]

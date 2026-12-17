@@ -1,5 +1,5 @@
 #![allow(clippy::unwrap_used)] // Disposable Git/archive fixtures; no Codex or network.
-use std::{collections::BTreeMap, io::Write};
+use std::{collections::BTreeMap, io::Write, path::Path};
 use xtask::{
     archive::{read_archive, write_archive},
     package::ensure_clean,
@@ -16,6 +16,14 @@ fn files() -> BTreeMap<String, Vec<u8>> {
     .into_iter()
     .map(|name| (name.into(), format!("fixture {name}").into_bytes()))
     .collect()
+}
+#[test]
+fn packaged_wrappers_preserve_explicit_plugin_install_path() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("..");
+    let cmd = std::fs::read_to_string(root.join("packaging/install.cmd")).unwrap();
+    let sh = std::fs::read_to_string(root.join("packaging/install.sh")).unwrap();
+    assert!(cmd.contains(" install %*"));
+    assert!(sh.contains(" install \"$@\""));
 }
 #[test]
 fn package_rejects_dirty_tree() {

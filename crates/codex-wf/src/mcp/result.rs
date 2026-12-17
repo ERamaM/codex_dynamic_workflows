@@ -78,6 +78,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
     let mode = config.budget_mode();
     let spent = usage.total(mode);
     let total = usage.gross_total();
+    let summary = wf_store::summary::build(dir, &state.status)?;
     Ok(json!({
         "runId":commands::run_id(dir)?, "status":state.status, "paused":state.paused,
         "result":result,"resultPath":result_path,"agents":counts,"limits":limits,
@@ -86,6 +87,7 @@ pub fn result_envelope(dir: &RunDir) -> Result<Value, String> {
         "budget":{"total":budget,"mode":mode,"spentKnown":spent,"remaining":if unknown==0 {budget.map(|n|n.saturating_sub(spent))} else {None},"usageComplete":unknown==0,"exhausted":budget.is_some_and(|n|spent>=n),"policy":"Stops new agents at known token ceiling; active agents can overshoot. Missing usage prevents exact enforcement."},
         "notification":notification,
         "paths":{"run":dir.path(),"events":dir.events_path(),"journal":dir.journal_path(),"result":dir.result_path()},
+        "summary":summary,
     }))
 }
 

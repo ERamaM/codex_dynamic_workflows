@@ -1,5 +1,9 @@
 # Verificación final
 
+## M15 · Integración en Codex
+
+Integración MCP con resumen paginado, progreso por conexión, panel opcional y plugin local. `cargo xtask ci` correcto en Windows (637) y Linux (646). Visualización nativa pendiente de comprobación. [Evidencia](evidence/v3/M15.md).
+
 ## M14.5 · Viabilidad sin fork
 
 Diagnóstico, transporte MCP, simulación de sesiones y superficies de reserva. CI superada en Windows y WSL. Interacción nativa pendiente. [Evidencia](evidence/v3/M14.5.md).

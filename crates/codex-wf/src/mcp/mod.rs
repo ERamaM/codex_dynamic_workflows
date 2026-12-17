@@ -5,6 +5,7 @@ mod preview;
 mod result;
 mod tools;
 pub mod watch;
+pub const CONTRACT_VERSION: u32 = 1;
 pub use completion::wait_for_result;
 pub use preview::{RunWorkflowRequest, ValidatedWorkflow, inspect_workflow};
 pub(crate) use preview::{canonical_source_path, inspect};

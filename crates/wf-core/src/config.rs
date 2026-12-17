@@ -58,6 +58,17 @@ pub struct BackendConfig {
     pub mode: BackendMode,
 }
 
+impl BackendMode {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::AppServer => "app-server",
+            Self::Exec => "exec",
+        }
+    }
+}
+
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum BudgetMode {
@@ -113,12 +124,39 @@ pub enum PanelPreference {
     Manual,
 }
 
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PanelSurface {
+    #[default]
+    Auto,
+    Text,
+    Inline,
+    Browser,
+    External,
+}
+
+impl PanelSurface {
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Auto => "auto",
+            Self::Text => "text",
+            Self::Inline => "inline",
+            Self::Browser => "browser",
+            Self::External => "external",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 pub struct PanelConfig {
     pub auto_open: bool,
     pub preferred: PanelPreference,
     pub split_size: f64,
+    /// Optional M15 integrated surface profile. Absent keeps the v2 behavior.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub surface: Option<PanelSurface>,
 }
 
 impl Default for PanelConfig {
@@ -127,6 +165,7 @@ impl Default for PanelConfig {
             auto_open: true,
             preferred: PanelPreference::Auto,
             split_size: 0.45,
+            surface: None,
         }
     }
 }

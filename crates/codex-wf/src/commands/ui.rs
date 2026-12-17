@@ -224,6 +224,7 @@ enum Route {
     Page,
     Events,
     Result,
+    Summary,
     Control(usize),
 }
 
@@ -276,6 +277,7 @@ fn route(head: &[u8], dashboard: &Dashboard) -> Result<Route, &'static str> {
                 "/" => Ok(Route::Page),
                 "/events" => Ok(Route::Events),
                 "/result" => Ok(Route::Result),
+                "/summary" => Ok(Route::Summary),
                 _ => Err("404 Not Found"),
             }
         }
@@ -356,6 +358,7 @@ async fn connection(
             }
         },
         Ok(Route::Result) => result(stream, &dashboard.dir).await,
+        Ok(Route::Summary) => summary(stream, &dashboard.dir).await,
         Ok(Route::Control(length)) => control(stream, dashboard, length).await,
         Err(status) => {
             reply(
@@ -412,6 +415,35 @@ async fn result(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()>
 async fn result_too_large(output: impl AsyncWrite + Unpin) -> io::Result<()> {
     reply(output, "413 Content Too Large", "application/json",
         br#"{"error":"Saved result exceeds 2 MiB. Open result.json in the run directory.","tooLarge":true}"#).await
+}
+
+async fn summary(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()> {
+    let dir = dir.clone();
+    let built = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let state = crate::runner::status(&dir)?;
+        let summary = wf_store::summary::build(&dir, &state.status)?;
+        let cursor = wf_store::summary::current_cursor(&dir)?;
+        let run_id = summary.run_id.clone();
+        Ok(json!({
+            "runId": run_id,
+            "status": state.status,
+            "paused": state.paused,
+            "summary": summary,
+            "cursor": cursor,
+        }))
+    })
+    .await
+    .map_err(io::Error::other)?;
+    match built {
+        Ok(value) => {
+            let body = serde_json::to_vec(&value).map_err(io::Error::other)?;
+            reply(output, OK, "application/json", &body).await
+        }
+        Err(error) => {
+            let body = serde_json::to_vec(&json!({"error": error})).map_err(io::Error::other)?;
+            reply(output, "409 Conflict", "application/json", &body).await
+        }
+    }
 }
 
 async fn control(

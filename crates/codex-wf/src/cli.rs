@@ -16,7 +16,11 @@ pub struct Cli {
 }
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    Install,
+    Install {
+        /// Install a local plugin bundle in this explicit directory instead of editing config.toml.
+        #[arg(long, alias = "plugin-dir", value_name = "DIR")]
+        plugin: Option<PathBuf>,
+    },
     Uninstall {
         #[arg(long)]
         purge: bool,
@@ -186,19 +190,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     }
     let root = state_root().map_err(|e| e.to_string())?;
     match cli.command {
-        Command::Install => {
-            let paths = commands::InstallPaths::current(root.clone())?;
-            let backend = wf_codex::CodexBackend {
-                program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
-                cwd: std::env::current_dir().map_err(|e| e.to_string())?,
-                run_dir: root,
-            };
-            let report = commands::install(&paths, &backend).await?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
-        }
+        Command::Install { plugin } => install_cli(root, plugin).await?,
         Command::Uninstall { purge } => {
             let report =
                 commands::uninstall_with_purge(&commands::InstallPaths::current(root)?, purge)?;
@@ -516,8 +508,21 @@ fn print_status(root: &std::path::Path, id: Option<&str>) -> Result<(), String> 
     }) {
         commands::watcher::details(root, id)?
     } else {
-        serde_json::to_value(runner::status(&commands::select_run(root, id)?)?)
-            .map_err(|e| e.to_string())?
+        let dir = commands::select_run(root, id)?;
+        let state = runner::status(&dir)?;
+        let summary = wf_store::summary::build(&dir, &state.status)?;
+        let mut value = serde_json::to_value(state).map_err(|e| e.to_string())?;
+        if let Some(object) = value.as_object_mut() {
+            object.insert(
+                "summary".into(),
+                serde_json::to_value(summary).map_err(|e| e.to_string())?,
+            );
+            object.insert(
+                "cursor".into(),
+                serde_json::Value::String(wf_store::summary::current_cursor(&dir)?),
+            );
+        }
+        value
     };
     println!(
         "{}",
@@ -533,4 +538,32 @@ async fn session_server_cli(root: &std::path::Path, id: &str) -> Result<(), Stri
         run_dir: root.join("sessions").join(id),
     });
     commands::session::serve_server(root, id, backend).await
+}
+async fn install_cli(
+    root: std::path::PathBuf,
+    plugin: Option<std::path::PathBuf>,
+) -> Result<(), String> {
+    let paths = commands::InstallPaths::current(root.clone())?;
+    let backend = wf_codex::CodexBackend {
+        program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
+        run_dir: root,
+    };
+    let report = if let Some(plugin) = plugin {
+        let plugin = if plugin.is_absolute() {
+            plugin
+        } else {
+            std::env::current_dir()
+                .map_err(|e| e.to_string())?
+                .join(plugin)
+        };
+        commands::install_plugin(&paths, &plugin, &backend).await?
+    } else {
+        commands::install(&paths, &backend).await?
+    };
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    Ok(())
 }

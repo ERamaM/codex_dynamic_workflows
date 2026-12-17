@@ -5,7 +5,8 @@ use wf_store::RunLock;
 pub(super) fn ensure_inactive(root: &Path) -> Result<(), String> {
     if commands::activity::ActivityLease::has_active(root)? {
         return Err(
-            "MCP process active; close the calling Codex before changing its installation".into(),
+            "Previous codex-wf MCP server process is active; close or reload the calling Codex before changing its installation. Running processes are never terminated automatically."
+                .into(),
         );
     }
     for dir in commands::list_runs(root)? {

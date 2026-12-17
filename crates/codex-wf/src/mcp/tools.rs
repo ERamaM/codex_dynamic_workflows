@@ -34,6 +34,28 @@ struct RunRequest {
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct StatusRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    #[serde(default)]
+    cursor: Option<String>,
+    #[serde(default)]
+    detail: bool,
+    #[serde(default)]
+    summary: Option<bool>,
+}
+
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CapabilitiesRequest {
+    #[serde(default, alias = "contractVersion")]
+    contract_version: Option<u32>,
+    #[serde(default, alias = "clientCapabilities")]
+    client_capabilities: Option<serde_json::Value>,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
 #[serde(rename_all = "lowercase")]
 enum WorkflowAction {
     Pause,
@@ -57,6 +79,9 @@ struct WaitRequest {
     #[serde(default = "default_wait_seconds")]
     #[schemars(range(min = 0, max = 300))]
     timeout_seconds: u64,
+    /// Opaque cursor returned by `workflow_status` to resume progress without replaying old events.
+    #[serde(default)]
+    cursor: Option<String>,
 }
 const fn default_wait_seconds() -> u64 {
     45
@@ -347,31 +372,108 @@ impl McpServer {
         let progress = context
             .meta
             .get_progress_token()
-            .map(|token| (context.peer, token));
+            .map(|token| (context.peer, token, self.connection.clone()));
         if let Err(error) = self.owned_run(&request.run_id, context.meta) {
             return reply(Err(error));
         }
         reply(
-            super::completion::wait_with_progress(
+            super::completion::wait_with_progress_cursor(
                 &self.root,
                 &request.run_id,
                 Duration::from_secs(request.timeout_seconds),
                 progress,
+                request.cursor.as_deref(),
             )
             .await,
         )
     }
-    #[tool(description = "Read the workflow status without launching or resuming agents.")]
+    #[tool(
+        description = "Read-only capability negotiation: contract version, operations, supported surfaces, progress support, backend, and per-client compatibility against M14.5."
+    )]
+    fn workflow_capabilities(
+        &self,
+        Parameters(request): Parameters<CapabilitiesRequest>,
+        _context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            if let Some(version) = request.contract_version
+                && version > super::CONTRACT_VERSION
+            {
+                return Err(format!(
+                    "unsupported contractVersion {version}; this server supports {}",
+                    super::CONTRACT_VERSION
+                ));
+            }
+            let config = wf_store::config::load_global(&self.root).unwrap_or_default();
+            let mut operations = self.tool_names();
+            operations.sort_unstable();
+            let matrix = crate::integration::decision::default_matrix();
+            let mut clients = serde_json::Map::new();
+            for row in matrix.rows {
+                let mut cells = serde_json::Map::new();
+                for (column, cell) in row.cells {
+                    let status = serde_json::to_value(cell.status).map_err(|e| e.to_string())?;
+                    cells.insert(column, status);
+                }
+                clients.insert(row.client, serde_json::Value::Object(cells));
+            }
+            let capabilities = request
+                .client_capabilities
+                .unwrap_or(serde_json::Value::Null);
+            let renderer = crate::surface::has_renderer(&capabilities);
+            Ok(json!({
+                "contractVersion": super::CONTRACT_VERSION,
+                "operations": operations,
+                "surfaces": crate::surface::SURFACES,
+                "progress": true,
+                "backend": config.backend.mode.as_str(),
+                "backendModes": ["auto", "app-server", "exec"],
+                "clients": clients,
+                "renderer": renderer,
+                "defaultSurface": if renderer { "inline" } else { "text" }
+            }))
+        })())
+    }
+    #[tool(
+        description = "Read the workflow status with the shared bounded summary, next action and opaque cursor without launching or resuming agents. Pass detail=true or cursor to page durable event detail."
+    )]
     fn workflow_status(
         &self,
-        Parameters(request): Parameters<RunRequest>,
+        Parameters(request): Parameters<StatusRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        reply(
-            self.owned_run(&request.run_id, context.meta)
-                .and_then(|dir| crate::runner::status(&dir))
-                .and_then(|s| serde_json::to_value(s).map_err(|e| e.to_string())),
-        )
+        reply((|| {
+            let dir = self.owned_run(&request.run_id, context.meta)?;
+            let state = crate::runner::status(&dir)?;
+            let summary = wf_store::summary::build(&dir, &state.status)?;
+            let mut value = serde_json::to_value(state).map_err(|e| e.to_string())?;
+            let object = value
+                .as_object_mut()
+                .ok_or("workflow status did not serialize as an object")?;
+            if request.summary.unwrap_or(true) {
+                object.insert(
+                    "summary".into(),
+                    serde_json::to_value(summary).map_err(|e| e.to_string())?,
+                );
+            }
+            if request.detail || request.cursor.is_some() {
+                let page = wf_store::summary::detail_page(&dir, request.cursor.as_deref())?;
+                object.insert(
+                    "cursor".into(),
+                    serde_json::Value::String(page.next_cursor.clone()),
+                );
+                object.insert(
+                    "detail".into(),
+                    serde_json::to_value(page).map_err(|e| e.to_string())?,
+                );
+            } else {
+                object.insert(
+                    "cursor".into(),
+                    serde_json::Value::String(wf_store::summary::current_cursor(&dir)?),
+                );
+            }
+            Ok(value)
+        })())
     }
     #[tool(
         description = "Control the caller's live workflow. pause stops scheduling, continue lifts a pause, and stop cancels the workflow and its agents."
@@ -409,10 +511,14 @@ impl McpServer {
         Parameters(request): Parameters<RunRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
+        let client_capabilities = super::preview::client_capabilities(&context.meta);
         if let Err(error) = self.owned_run(&request.run_id, context.meta) {
             return reply(Err(error));
         }
-        reply(self.open_panel(request.run_id, true).await)
+        reply(
+            self.open_panel(request.run_id, true, &client_capabilities)
+                .await,
+        )
     }
 }
 impl McpServer {
@@ -476,26 +582,66 @@ impl McpServer {
             json!({"id":id,"started":true,"statusCommand":format!("codex-wf status {id}"),"stopCommand":format!("codex-wf stop {id}")}),
         )
     }
-    async fn open_panel(&self, id: String, explicit: bool) -> Result<serde_json::Value, String> {
+    async fn open_panel(
+        &self,
+        id: String,
+        explicit: bool,
+        client_capabilities: &serde_json::Value,
+    ) -> Result<serde_json::Value, String> {
         let dir = commands::select_run(&self.root, Some(&id))?;
         let config = crate::runner::RunConfig::load(&dir)?;
+        let state = crate::runner::status(&dir)?;
+        let summary = wf_store::summary::build(&dir, &state.status).unwrap_or_else(|error| {
+            wf_store::summary::RunSummary {
+                run_id: id.clone(),
+                status: state.status.clone(),
+                phase: None,
+                completed: 0,
+                planned: None,
+                active: 0,
+                failed: 0,
+                skipped: 0,
+                total_stable: false,
+                known_tokens: 0,
+                usage: wf_store::summary::KnownUsage {
+                    known_tokens: 0,
+                    complete: false,
+                    agents_with_unknown_usage: 0,
+                },
+                tasks: wf_store::summary::TaskSummary {
+                    completed: 0,
+                    planned: None,
+                    active: 0,
+                    failed: 0,
+                    skipped: 0,
+                },
+                next_action: format!("Inspect status; summary unavailable: {error}"),
+                attempt: 1,
+                text: format!("Workflow {id}: status summary unavailable ({error})"),
+            }
+        });
         let root = self.root.clone();
         let panel_id = id.clone();
         let settings = config.settings.unwrap_or_default();
+        let capabilities = client_capabilities.clone();
+        let summary_text = summary.text;
+        let cwd = config.cwd;
         match tokio::task::spawn_blocking(move || {
-            crate::terminal::open_configured(
+            super::preview::panel_outcome(
                 &root,
                 &panel_id,
-                &config.cwd,
+                &cwd,
                 &settings.panel,
                 explicit,
+                &capabilities,
+                &summary_text,
             )
         })
         .await
         {
-            Ok(outcome) => Ok(json!({"runId":id,"panel":outcome})),
+            Ok(outcome) => Ok(json!({"runId":id,"panel":outcome?})),
             Err(error) => Ok(
-                json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":format!("panel task failed: {error}")}}),
+                json!({"runId":id,"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":format!("panel task failed: {error}"),"mode":"text","fallback":"text","actions":crate::surface::actions()}}),
             ),
         }
     }
@@ -517,7 +663,8 @@ impl McpServer {
         let progress = context
             .meta
             .get_progress_token()
-            .map(|token| (context.peer, token));
+            .map(|token| (context.peer, token, self.connection.clone()));
+        let client_capabilities = super::preview::client_capabilities(&context.meta);
         let owner = self.workflow_caller(context.meta)?;
         let wait = Duration::from_secs(request.wait_seconds);
         if wait > Duration::from_secs(50) {
@@ -541,9 +688,12 @@ impl McpServer {
         let Some(id) = id else {
             return Ok(response);
         };
-        let panel = self.open_panel(id.clone(), false).await.unwrap_or_else(|error| {
-            json!({"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error}})
-        });
+        let panel = self
+            .open_panel(id.clone(), false, &client_capabilities)
+            .await
+            .unwrap_or_else(|error| {
+                json!({"panel":{"opened":false,"command":format!("codex-wf watch {id}"),"warning":error,"mode":"text","fallback":"text","actions":crate::surface::actions()}})
+            });
         response["panel"] = panel["panel"].clone();
         if !wait.is_zero() {
             match super::completion::wait_with_progress(&self.root, &id, wait, progress).await {
@@ -570,7 +720,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         let mut instructions = String::from(
-            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_wait for completion in the current turn. Clients can provide a progress token for notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run. Use workflow_result to read the durable outcome and limitations.",
+            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run. Use workflow_result to read the durable outcome and limitations.",
         );
         if self
             .tool_router

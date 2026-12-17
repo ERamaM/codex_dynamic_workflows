@@ -57,6 +57,19 @@ which also records the source commit. Restart Codex after installation.
 The installer registers MCP using an absolute path and installs the four skills;
 it does not change `PATH`. Each operating system uses its own Codex login and
 state. `doctor` does not consume model quota or validate authentication refresh.
+To create a local plugin bundle instead of editing `CODEX_HOME/config.toml`,
+pass an explicit directory: `codex-wf install --plugin <DIR>` (alias
+`--plugin-dir`). It writes `.codex-plugin/plugin.json` pointing to `./skills/`
+and `./.mcp.json`; `.mcp.json` registers `mcpServers.codex-wf` with the actual
+installed absolute native command and `"args": ["mcp"]`. The bundle is generated
+atomically with rollback, rejects linked paths or user-edited collisions, and
+installing twice is idempotent without duplicating registration. Direct and
+plugin installs in the same state root are mutually exclusive: uninstall the
+existing one before switching. `uninstall` removes only unchanged files owned
+by the installation manifest and preserves foreign TOML and files. This is a
+local bundle, not hosted plugin publication or activation; loading it depends on
+Codex client support and may require a restart or reload, which never kills
+running processes.
 `codex-wf doctor --integration-json` emits an offline inventory of the compiled,
 installed and observed integration without paths or environment values; add
 `--integration-input <file>` to compare a bounded synthetic `tools/list` fixture.
@@ -81,15 +94,21 @@ reviewers and a final critic. Use gpt-6-luna high and read-only access.
 Report areas that were not reviewed.
 ```
 
-The v2 source uses a single `workflow_run` call for execution. A `dry_run: true`
-call validates without creating a run. The preview reports origin, permissions,
-static reference identities and any requested budget. On a lost response, check
-existing runs before retrying. Use `workflow_control` for pause, continue and stop.
+The v2 source uses a single `workflow_run` call for execution. Call
+`workflow_capabilities` first to negotiate contract version, operations,
+surfaces and progress. A `dry_run: true` call validates without creating a run.
+The preview reports origin, permissions, static reference identities and any
+requested budget. On a lost response, check existing runs before retrying. Use
+`workflow_control` for pause, continue and stop. If a client or server exposes
+only legacy tools, the skill falls back to `workflow_prepare` followed by
+`workflow_start` linked to the same preview and never launches twice. The
+default integrated surface is text; explicit `workflow_open` and `codex-wf
+watch`/`ui` remain available, and no window opens by error.
 
 Global `~/.codex-wf/config.toml` and project `.codex-wf/config.toml` set limits,
 default model and effort, and panel preferences. Explicit flags such as
 `--max-concurrent` take precedence. `codex-wf doctor` checks applied settings.
-Direct MCP exposes eight workflow tools. Hosted sessions also expose monitor
+Direct MCP exposes the workflow tools. Hosted sessions also expose monitor
 and loop tools.
 
 `$code-review high` runs the included review workflow. Without an explicit target,

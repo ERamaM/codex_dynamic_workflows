@@ -142,8 +142,10 @@ fn mcp_hosted_session_exposes_watch_tools() {
     };
     let hosted = run_client("session-fixture", false);
     let tools = hosted["tools"].as_array().unwrap();
-    assert_eq!(tools.len(), 15);
+    let direct_count = codex_wf::mcp::McpServer::declared_tool_names(false).len();
+    assert_eq!(tools.len(), direct_count + 7);
     for name in [
+        "workflow_capabilities",
         "monitor_prepare",
         "monitor_start",
         "loop_prepare",
@@ -160,7 +162,10 @@ fn mcp_hosted_session_exposes_watch_tools() {
             .as_array()
             .unwrap()
             .len(),
-        8
+        direct_count
     );
-    assert_eq!(run_client("", true)["tools"].as_array().unwrap().len(), 15);
+    assert_eq!(
+        run_client("", true)["tools"].as_array().unwrap().len(),
+        tools.len()
+    );
 }

@@ -10,6 +10,10 @@ pub mod notify;
 #[cfg(windows)]
 mod process_env;
 pub mod runner;
+pub mod summary {
+    pub use wf_store::summary::*;
+}
+pub mod surface;
 pub mod terminal;
 
 mod repo;

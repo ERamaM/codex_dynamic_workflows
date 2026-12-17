@@ -64,11 +64,8 @@ All reads are bounded, relative to `cwd` and recorded for deterministic resume.
 
 ## Launch and resume
 
-`workflow_run` accepts `script`, `script_path` or `name`, an absolute `cwd`,
-actual JSON `args` and optional `wait_seconds` (0–50). `dry_run: true` validates
-without starting. `workflow_control` pauses, continues or stops a live run.
-`workflow_wait` receives completion in the current turn. In a hosted session
-an idle completion notice can also be delivered.
+Call `workflow_capabilities` to negotiate contract version, operations, surfaces and progress.
+`workflow_run` accepts `script`, `script_path` or `name`, an absolute `cwd`, actual JSON `args` and optional `wait_seconds` (0–50). `dry_run: true` validates without starting. `workflow_control` pauses, continues or stops a live run. `workflow_wait` receives completion in the current turn. If only legacy tools exist, use `workflow_prepare` and `workflow_start` with the same preview and never launch twice. In a hosted session an idle completion notice can also be delivered.
 
 With `resume_from`, `rerun_agents: ['agent-2']` invalidates the journal suffix
 from the selection. `from_phase: 'Verification'` invalidates that phase onward.

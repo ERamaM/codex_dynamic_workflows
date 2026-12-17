@@ -44,6 +44,7 @@ self-replace = "1.5.1"
 windows = { version = "0.62", features = ["Win32_System_Threading"] }
 
 [dev-dependencies]
+tokio = { version = "1", features = ["test-util"] }
 wf-core = { path = "../wf-core", version = "0.1.0", features = ["test-support"] }
 ratatui = { version = "0.30.2", default-features = false, features = ["crossterm"] }
 

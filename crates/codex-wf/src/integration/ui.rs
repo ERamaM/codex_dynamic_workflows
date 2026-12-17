@@ -128,7 +128,7 @@ pub fn card_resource(title: &str, status: &str, summary: &str) -> Result<McpAppR
         return Err("card fields are empty or exceed their bounds".into());
     }
     let text_fallback = format!(
-        "{title}\nStatus: {status}\n{summary}\nControls remain available through workflow_control (pause, continue, stop)."
+        "{title}\nStatus: {status}\n{summary}\nControls remain available through workflow_control (pause, continue, stop) and workflow_status detail."
     );
     let html = CARD_TEMPLATE
         .replace("{{TITLE}}", &escape_html(title))

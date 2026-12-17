@@ -12,7 +12,7 @@ pub use doctor::{
     DoctorCheck, DoctorReport, doctor, doctor_current, integration_inventory,
     integration_inventory_file,
 };
-pub use install::{InstallPaths, InstallReport, install};
+pub use install::{InstallPaths, InstallReport, install, install_plugin};
 pub use uninstall::{uninstall, uninstall_with_purge};
 pub mod session;
 pub mod watch;
