@@ -1,4 +1,5 @@
 //! Delivery and bounded watches scoped to an explicitly hosted Codex session.
+pub mod channels;
 mod cron;
 mod delivery;
 mod envelope;
@@ -7,6 +8,7 @@ mod monitor;
 mod quota;
 mod schedule;
 mod session;
+pub mod sources;
 pub use cron::CronExpr;
 pub use delivery::{CodexQueueDelivery, Delivery, DeliveryError};
 pub use envelope::{wrap_external_event, wrap_scheduled_prompt};

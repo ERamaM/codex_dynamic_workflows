@@ -198,6 +198,9 @@ fn parse_selected(
 }
 
 impl ValidatedWorkflow {
+    pub(crate) fn source_digest(&self) -> String {
+        commands::digest(self.source.as_bytes())
+    }
     /// # Errors
     /// Rejects changed static references, changed resume state, or startup failures.
     pub fn launch(

@@ -176,6 +176,15 @@ pub enum Command {
         run_id: String,
         other_run_id: String,
     },
+    /// Manage explicit channel subscriptions, bounded file polling and authorized rules.
+    #[command(alias = "channel")]
+    Channels {
+        /// Absolute canonical repository path; defaults to the current directory.
+        #[arg(long, global = true, value_name = "DIR", alias = "repo")]
+        project: Option<PathBuf>,
+        #[command(subcommand)]
+        command: ChannelsCommand,
+    },
     /// Inspect local efficiency, compare A/B fixtures and manage opt-in history.
     Efficiency {
         #[command(subcommand)]
@@ -230,6 +239,127 @@ pub enum CheckpointCommand {
         /// Run identifier.
         run_id: String,
     },
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelSubscriptionOptions {
+    /// Stable subscription identifier.
+    #[arg(long, value_name = "ID")]
+    pub id: String,
+    /// Authorized source identifier.
+    #[arg(long = "source-id", value_name = "ID")]
+    pub source_id: String,
+    /// Accepted event kind; repeat the flag or separate values with commas.
+    #[arg(
+        long = "kind",
+        alias = "kinds",
+        value_name = "KIND",
+        required = true,
+        value_delimiter = ','
+    )]
+    pub kinds: Vec<String>,
+    /// Optional subject prefix filter.
+    #[arg(long, value_name = "PREFIX")]
+    pub filter: Option<String>,
+    /// Expiration instant in UTC milliseconds since the Unix epoch.
+    #[arg(long = "expires-at", value_name = "MS")]
+    pub expires_at: u64,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelCreateOptions {
+    #[command(flatten)]
+    pub subscription: ChannelSubscriptionOptions,
+    /// Only notify is accepted; workflow actions require authorize-rule.
+    #[arg(long, default_value = "notify", value_name = "ACTION")]
+    pub action: String,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelCursorOptions {
+    /// Cursor value, alternative to the positional value.
+    #[arg(long = "cursor", value_name = "CURSOR", conflicts_with = "positional")]
+    pub cursor: Option<u64>,
+    /// Cursor value.
+    #[arg(value_name = "CURSOR", conflicts_with = "cursor")]
+    pub positional: Option<u64>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelPollFileOptions {
+    /// Authorized source identifier; alternative to positional `SOURCE_ID`.
+    #[arg(long = "source-id", value_name = "ID")]
+    pub source_id: Option<String>,
+    /// Repo-relative path; alternative to positional `RELATIVE`.
+    #[arg(long = "relative", alias = "path", value_name = "PATH")]
+    pub relative: Option<String>,
+    /// Positional `SOURCE_ID RELATIVE` alternative to the named flags.
+    #[arg(value_name = "ARG", num_args = 0..=2, conflicts_with_all = ["source_id", "relative"])]
+    pub positional: Vec<String>,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelAuthorizeRuleOptions {
+    #[command(flatten)]
+    pub subscription: ChannelSubscriptionOptions,
+    /// Already authorized workflow name or source.
+    #[arg(long, value_name = "WORKFLOW")]
+    pub workflow: String,
+    /// Content digest bound to the authorized workflow.
+    #[arg(long, value_name = "DIGEST")]
+    pub digest: String,
+    /// Explicit sandbox ceiling for the authorized workflow.
+    #[arg(long, default_value = "read-only", value_name = "SANDBOX")]
+    pub sandbox: String,
+    /// Typed JSON arguments for the authorized workflow.
+    #[arg(long, default_value = "null", value_name = "JSON")]
+    pub args: String,
+}
+
+#[derive(Debug, clap::Args)]
+pub struct ChannelTriggerOptions {
+    /// Subscription identifier to trigger from its pending event.
+    #[arg(value_name = "ID")]
+    pub id: String,
+    #[command(flatten)]
+    pub cursor: ChannelCursorOptions,
+}
+
+#[derive(Debug, Subcommand)]
+pub enum ChannelsCommand {
+    /// Create a notify-only channel subscription.
+    Create(ChannelCreateOptions),
+    /// List channel subscriptions for this local destination.
+    List,
+    /// Pause one channel subscription.
+    Pause {
+        #[arg(value_name = "ID")]
+        id: String,
+    },
+    /// Resume one channel subscription.
+    Resume {
+        #[arg(value_name = "ID")]
+        id: String,
+    },
+    /// Delete one channel subscription.
+    Delete {
+        #[arg(value_name = "ID")]
+        id: String,
+    },
+    /// Inspect pending channel events after an optional cursor.
+    Pending(ChannelCursorOptions),
+    /// Acknowledge a delivered channel event by cursor.
+    Ack(ChannelCursorOptions),
+    /// Inspect failed channel events after an optional cursor.
+    Failures(ChannelCursorOptions),
+    /// Replay a notification event by cursor without launching ambiguous actions.
+    Replay(ChannelCursorOptions),
+    /// Poll one bounded repository file through the supplied source adapter.
+    PollFile(ChannelPollFileOptions),
+    /// Explicitly bind a subscription filter to an already authorized workflow.
+    AuthorizeRule(ChannelAuthorizeRuleOptions),
+    /// Trigger one pending event after revalidating an authorized rule.
+    Trigger(ChannelTriggerOptions),
 }
 
 #[derive(Debug, Subcommand)]
@@ -446,6 +576,9 @@ async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<
             run_id,
             other_run_id,
         } => compare_runs_cli(&root, &run_id, &other_run_id)?,
+        Command::Channels { project, command } => {
+            channels_cli(&root, project.as_deref(), &command)?;
+        }
         Command::Efficiency { command } => efficiency_cli(&root, &command)?,
         Command::Apply(options) => apply_cli(root, options).await?,
         Command::TeamStage { run_id } => team_stage_cli(root, run_id).await?,
@@ -781,6 +914,19 @@ fn compare_runs_cli(
             "otherRunId":other_run_id,
         }),
     )
+}
+
+fn channels_cli(
+    root: &Path,
+    project: Option<&Path>,
+    command: &ChannelsCommand,
+) -> Result<(), String> {
+    let value = commands::channels::execute_current(root, project, command)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+    );
+    Ok(())
 }
 
 fn efficiency_cli(root: &Path, command: &EfficiencyCommand) -> Result<(), String> {

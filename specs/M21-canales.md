@@ -1,6 +1,6 @@
 # M21 · Canales y automatización reactiva
 
-**Plan pendiente** · Requiere M20 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M20 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Entregar eventos de fuentes autorizadas con deduplicación y trazabilidad.
 
@@ -40,10 +40,10 @@ Suspender fuente si falla autorización. Conservar cursor y errores saneados. Re
 
 ## Aceptación
 
-- [ ] M21-T1 Autorización por suscripción.
-- [ ] M21-T2 Cuatro familias de fuentes.
-- [ ] M21-T3 Cola recuperable.
-- [ ] M21-T4 Entrega trazable.
-- [ ] M21-T5 Reglas sin ejecución inferida.
+- [x] M21-T1 Autorización por suscripción.
+- [x] M21-T2 Cuatro familias de fuentes.
+- [x] M21-T3 Cola recuperable.
+- [x] M21-T4 Entrega trazable.
+- [x] M21-T5 Reglas sin ejecución inferida.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

@@ -403,6 +403,14 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
     assert_eq!(
         tools,
         [
+            "channel_ack",
+            "channel_create",
+            "channel_delete",
+            "channel_list",
+            "channel_pause",
+            "channel_pending",
+            "channel_resume",
+            "channel_show",
             "workflow_capabilities",
             "workflow_checkpoint_preview",
             "workflow_checkpoint_status",
@@ -417,6 +425,7 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
             "workflow_wait",
         ]
     );
+    assert!(tools.iter().all(|name| name != "channel_ingest"));
 }
 
 #[test]

@@ -1,4 +1,6 @@
 pub(crate) mod apply;
+pub mod channel_rules;
+pub mod channels;
 pub mod checkpoint;
 mod clean;
 mod doctor;

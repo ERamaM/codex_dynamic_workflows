@@ -1,5 +1,6 @@
 mod agent_control;
 mod caller;
+mod channel;
 mod checkpoint;
 mod commit;
 mod completion;

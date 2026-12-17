@@ -1,5 +1,9 @@
 # Verificación final
 
+## M21 · Canales y automatización reactiva
+
+Canales por propietario, cola durable, fuentes y reglas explícitas. Pruebas offline en Windows y WSL superadas. [Evidencia](evidence/v3/M21.md).
+
 ## M20 · Cuota, caché y selección de modelos
 
 Alarmas de cuota, agrupamiento, selección declarativa e inspector local. Las políticas permanecen apagadas por defecto. CI Windows y WSL superada. [Evidencia](evidence/v3/M20.md).
