@@ -65,7 +65,9 @@ All reads are bounded, relative to `cwd` and recorded for deterministic resume.
 ## Launch and resume
 
 Call `workflow_capabilities` to negotiate contract version, operations, surfaces and progress.
-`workflow_run` accepts `script`, `script_path` or `name`, an absolute `cwd`, actual JSON `args` and optional `wait_seconds` (0–50). `dry_run: true` validates without starting. `workflow_control` pauses, continues or stops a live run. `workflow_wait` receives completion in the current turn. If only legacy tools exist, use `workflow_prepare` and `workflow_start` with the same preview and never launch twice. In a hosted session an idle completion notice can also be delivered.
+`workflow_run` accepts `script`, `script_path` or `name`, an absolute `cwd`, actual JSON `args` and optional `wait_seconds` (0–50). `dry_run: true` validates without starting. `workflow_control` keeps pause/continue/stop and adds inspect_agent, stop_agent, restart_agent and steer_agent. Agent actions require an owned live run attempt plus stable `agent_id` and `generation` (starts at 1).
+Inspect first: `inspect_agent` returns id, generation, state, phase, activity, `canSteer` and `reason`. `steer_agent` accepts 1..8192 UTF-8 bytes and returns status `accepted`, `unsupported`, `uncertain` or `rejected`; never resend `uncertain` automatically. Only `restart_agent` accepts validated `model_override`/`effort_override`. Approvals remain interactive for the owner and are never accepted through chat.
+`workflow_wait` receives completion in the current turn. If only legacy tools exist, use `workflow_prepare` and `workflow_start` with the same preview and never launch twice. In a hosted session an idle completion notice can also be delivered.
 
 With `resume_from`, `rerun_agents: ['agent-2']` invalidates the journal suffix
 from the selection. `from_phase: 'Verification'` invalidates that phase onward.

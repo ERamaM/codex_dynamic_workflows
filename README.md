@@ -99,11 +99,21 @@ The v2 source uses a single `workflow_run` call for execution. Call
 surfaces and progress. A `dry_run: true` call validates without creating a run.
 The preview reports origin, permissions, static reference identities and any
 requested budget. On a lost response, check existing runs before retrying. Use
-`workflow_control` for pause, continue and stop. If a client or server exposes
-only legacy tools, the skill falls back to `workflow_prepare` followed by
-`workflow_start` linked to the same preview and never launches twice. The
-default integrated surface is text; explicit `workflow_open` and `codex-wf
-watch`/`ui` remain available, and no window opens by error.
+`workflow_control` for pause, continue and stop. For active agents it also
+exposes inspect_agent, stop_agent, restart_agent and steer_agent, selected by
+stable agent_id and generation (starts at 1). Inspect first for state, phase,
+activity, canSteer and reason; steer_agent accepts 1-8192 UTF-8 bytes and
+returns accepted, unsupported, uncertain or rejected without automatic resend;
+only restart_agent accepts validated model_override/effort_override. The same
+controls are available through `codex-wf inspect-agent`, `stop-agent`,
+`restart-agent` and `steer-agent` with an explicit run ID. Agent actions require
+the run's owning caller and a live attempt. Approvals stay limited to the
+interactive owner with a live request and are never approved through chat or by
+the planner. If a client or server exposes only legacy tools, the skill falls
+back to `workflow_prepare` followed by `workflow_start` linked to the same
+preview and never launches twice. The default integrated surface is text;
+explicit `workflow_open` and `codex-wf watch`/`ui` remain available, and no
+window opens by error.
 
 Global `~/.codex-wf/config.toml` and project `.codex-wf/config.toml` set limits,
 default model and effort, and panel preferences. Explicit flags such as

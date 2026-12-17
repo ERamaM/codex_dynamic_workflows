@@ -1,10 +1,21 @@
 //! Process-independent concurrency, cancellation, retries, schema and token limits.
+#[path = "scheduler_control.rs"]
+mod agent_control;
 #[path = "scheduler_session.rs"]
 mod conversation;
 use crate::{
     AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy,
     adaptive::{AdaptiveLimiter, Permit},
 };
+use agent_control::AttemptLease;
+pub use agent_control::SteerOutcome;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum AgentDirective {
+    None,
+    Stop,
+    Restart,
+}
 use serde_json::Value;
 use std::{
     collections::BTreeMap,
@@ -58,22 +69,47 @@ pub struct Scheduler {
     repository_state: Option<String>,
     rerun_override: Option<(AgentKey, wf_core::ModelDefaults)>,
     worktrees: Mutex<BTreeMap<std::path::PathBuf, wf_core::WorktreeInfo>>,
-    controls: Mutex<BTreeMap<String, AgentControl>>,
+    controls: Mutex<BTreeMap<String, agent_control::AgentControl>>,
+    audits: Mutex<Vec<wf_core::ControlAudit>>,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum AgentDirective {
-    None,
-    Stop,
-    Restart,
-}
 enum Attempt {
     Outcome(AgentOutcome),
     Restart,
 }
-struct AgentControl {
-    directive: watch::Sender<AgentDirective>,
-    next_overrides: Option<wf_core::ModelDefaults>,
+
+enum PermitWait {
+    Acquired(Permit),
+    Outcome(AgentOutcome),
+    Restart,
+}
+
+enum RetryWait {
+    Retry(String),
+    Stop,
+    Timeout,
+}
+
+enum FinishAction {
+    Complete(AgentOutcome),
+    Stop,
+    Restart,
+}
+
+const RESTART_REASON: &str = "restart requested by user";
+
+fn event_activity(event: &AgentEvent) -> &'static str {
+    match event {
+        AgentEvent::Started { .. } => "started",
+        AgentEvent::ToolCall { .. } => "tool_call",
+        AgentEvent::Activity { .. } | AgentEvent::ActivityDelta { .. } => "activity",
+        AgentEvent::UsageUpdate { .. } => "usage_update",
+        AgentEvent::Tokens { .. } => "tokens",
+        AgentEvent::Diagnostic { .. } => "diagnostic",
+        AgentEvent::Heartbeat => "heartbeat",
+        AgentEvent::Configured { .. } => "configured",
+        AgentEvent::ApprovalWait { .. } => "approval_wait",
+    }
 }
 
 struct AgentExecution {
@@ -90,16 +126,18 @@ struct Dispatch<'a> {
 }
 
 impl Dispatch<'_> {
-    async fn run(
+    async fn run_controlled(
         &mut self,
         backend: &dyn AgentBackend,
         mut spec: AgentSpec,
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
+        steering: mpsc::Receiver<wf_core::SteerRequest>,
     ) -> AgentOutcome {
         if !self.enabled {
-            return backend.run(spec, events, cancel).await;
+            return backend.run_controlled(spec, events, cancel, steering).await;
         }
+        drop(steering);
         if self.session.is_none() {
             let context = match std::mem::replace(&mut self.restore, Ok(None)) {
                 Ok(context) => context,
@@ -207,18 +245,6 @@ enum Reservation {
         key: AgentKey,
     },
 }
-struct ControlLease<'a> {
-    id: &'a str,
-    controls: &'a Mutex<BTreeMap<String, AgentControl>>,
-}
-impl Drop for ControlLease<'_> {
-    fn drop(&mut self) {
-        if let Ok(mut controls) = self.controls.lock() {
-            controls.remove(self.id);
-        }
-    }
-}
-
 impl fmt::Debug for Scheduler {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.debug_struct("Scheduler")
@@ -441,6 +467,7 @@ impl Scheduler {
             rerun_override: None,
             worktrees: Mutex::new(BTreeMap::new()),
             controls: Mutex::new(BTreeMap::new()),
+            audits: Mutex::new(Vec::new()),
         })
     }
 
@@ -502,58 +529,6 @@ impl Scheduler {
     pub fn is_paused(&self) -> bool {
         *self.paused.borrow()
     }
-    /// # Errors
-    /// Reports an inactive agent or unavailable scheduler state.
-    pub fn stop_agent(&self, id: &str) -> Result<(), String> {
-        self.direct_agent(id, AgentDirective::Stop, None)
-    }
-
-    /// # Errors
-    /// Reports an inactive agent or unavailable scheduler state.
-    pub fn restart_agent(&self, id: &str) -> Result<(), String> {
-        self.restart_agent_with(id, wf_core::ModelDefaults::default())
-    }
-
-    /// # Errors
-    /// Reports an inactive agent, invalid overrides or unavailable scheduler state.
-    pub fn restart_agent_with(
-        &self,
-        id: &str,
-        overrides: wf_core::ModelDefaults,
-    ) -> Result<(), String> {
-        overrides.validate()?;
-        let overrides = (!overrides.is_empty()).then_some(overrides);
-        self.direct_agent(id, AgentDirective::Restart, overrides)
-    }
-
-    fn direct_agent(
-        &self,
-        id: &str,
-        directive: AgentDirective,
-        overrides: Option<wf_core::ModelDefaults>,
-    ) -> Result<(), String> {
-        let mut controls = self
-            .controls
-            .lock()
-            .map_err(|_| "agent control lock poisoned")?;
-        let control = controls
-            .get_mut(id)
-            .ok_or_else(|| format!("agent is not active: {id}"))?;
-        control.next_overrides = overrides;
-        control.directive.send_replace(directive);
-        Ok(())
-    }
-
-    fn take_overrides(&self, id: &str) -> Result<Option<wf_core::ModelDefaults>, String> {
-        let mut controls = self
-            .controls
-            .lock()
-            .map_err(|_| "agent control lock poisoned")?;
-        Ok(controls
-            .get_mut(id)
-            .and_then(|control| control.next_overrides.take()))
-    }
-
     pub fn stop(&self) {
         self.cancel.cancel();
     }
@@ -631,6 +606,7 @@ impl Scheduler {
             );
             self.account_usage(*usage)?;
         }
+        self.update_activity(id, event_activity(&event));
         self.persist_event(RunEvent::AgentUpdate {
             id: id.into(),
             event,
@@ -641,6 +617,7 @@ impl Scheduler {
     async fn attempt(
         &self,
         id: &str,
+        generation: u32,
         spec: AgentSpec,
         directive: &mut watch::Receiver<AgentDirective>,
         execution: &mut AgentExecution,
@@ -648,14 +625,27 @@ impl Scheduler {
     ) -> Result<Attempt, String> {
         match *directive.borrow_and_update() {
             AgentDirective::Stop => return Ok(Attempt::Outcome(AgentOutcome::Stopped)),
-            AgentDirective::Restart | AgentDirective::None => {}
+            AgentDirective::Restart => return Ok(Attempt::Restart),
+            AgentDirective::None => {}
         }
         let stall =
             Duration::from_millis(spec.stall_ms.unwrap_or(self.limits.default_agent_stall_ms));
         let cancel = self.cancel.child_token();
         let _guard = cancel.clone().drop_guard();
         let (tx, mut rx) = mpsc::channel(64);
-        let future = dispatch.run(self.backend.as_ref(), spec, tx, cancel.clone());
+        let (steering_tx, steering_rx) = mpsc::channel(16);
+        let (can_steer, reason, unsupported) = self.attempt_steering(dispatch.enabled);
+        self.mark_attempt_active(
+            id,
+            generation,
+            can_steer.then_some(steering_tx),
+            can_steer,
+            reason,
+            unsupported,
+        )?;
+        let _attempt_lease = AttemptLease::new(self, id, generation);
+        let future =
+            dispatch.run_controlled(self.backend.as_ref(), spec, tx, cancel.clone(), steering_rx);
         tokio::pin!(future);
         let timeout = tokio::time::sleep(stall);
         tokio::pin!(timeout);
@@ -709,27 +699,55 @@ impl Scheduler {
         let cleaned = tokio::time::timeout(Duration::from_secs(5), cleanup)
             .await
             .is_ok();
-        rx.close();
-        while let Ok(event) = rx.try_recv() {
-            if let Err(error) = self.observe(id, event, &mut execution.tokens).await {
-                persist_error.get_or_insert(error);
-            }
-        }
+        self.drain_attempt_events(id, rx, &mut execution.tokens, &mut persist_error)
+            .await;
         if let Some(error) = persist_error {
             return Err(error);
         }
-        let status = interrupted?;
         if !cleaned {
-            self.record(RunEvent::Limit {
-                message: format!("{id}: backend cleanup exceeded five seconds"),
-            })?;
-            return Ok(Attempt::Outcome(AgentOutcome::Failed {
-                reason: "backend did not finish cleanup before the deadline".into(),
-                kind: FailureKind::Timeout,
-                retryable: false,
-            }));
+            return self.fail_cleanup(id, generation);
         }
-        Ok(status)
+        interrupted
+    }
+
+    fn attempt_steering(&self, session_enabled: bool) -> (bool, Option<String>, bool) {
+        let backend_steer = self.backend.supports_steer();
+        let can_steer = backend_steer && !session_enabled;
+        let reason = if !backend_steer {
+            Some("backend does not support steering".into())
+        } else if session_enabled {
+            Some("agent session does not support steering".into())
+        } else {
+            None
+        };
+        (can_steer, reason, !can_steer)
+    }
+
+    async fn drain_attempt_events(
+        &self,
+        id: &str,
+        mut rx: mpsc::Receiver<AgentEvent>,
+        tokens: &mut Option<u64>,
+        persist_error: &mut Option<String>,
+    ) {
+        rx.close();
+        while let Ok(event) = rx.try_recv() {
+            if let Err(error) = self.observe(id, event, tokens).await {
+                persist_error.get_or_insert(error);
+            }
+        }
+    }
+
+    fn fail_cleanup(&self, id: &str, generation: u32) -> Result<Attempt, String> {
+        self.clear_restart(id, generation);
+        self.record(RunEvent::Limit {
+            message: format!("{id}: backend cleanup exceeded five seconds"),
+        })?;
+        Ok(Attempt::Outcome(AgentOutcome::Failed {
+            reason: "backend did not finish cleanup before the deadline".into(),
+            kind: FailureKind::Timeout,
+            retryable: false,
+        }))
     }
 
     fn reserve(
@@ -799,30 +817,6 @@ impl Scheduler {
         })
     }
 
-    fn register_control<'a>(
-        &'a self,
-        id: &'a str,
-    ) -> Result<(ControlLease<'a>, watch::Receiver<AgentDirective>), String> {
-        let (control, directive) = watch::channel(AgentDirective::None);
-        self.controls
-            .lock()
-            .map_err(|_| "agent control lock poisoned")?
-            .insert(
-                id.into(),
-                AgentControl {
-                    directive: control,
-                    next_overrides: None,
-                },
-            );
-        Ok((
-            ControlLease {
-                id,
-                controls: &self.controls,
-            },
-            directive,
-        ))
-    }
-
     async fn run_attempts(
         &self,
         id: &str,
@@ -831,29 +825,28 @@ impl Scheduler {
         execution: &mut AgentExecution,
         dispatch: &mut Dispatch<'_>,
     ) -> Result<AgentOutcome, String> {
-        let (_lease, mut directive) = self.register_control(id)?;
+        let (_lease, mut directive) = self.register_control(id, spec.phase.clone())?;
         let original_prompt = spec.prompt.clone();
         let mut retries = RetryCounts::default();
         let mut attempt = 1;
         let mut retry_reason = None;
         Ok(loop {
             let permit = match self.permit_for_attempt(execution, &mut directive).await? {
-                Ok(permit) => permit,
-                Err(outcome) => break outcome,
+                PermitWait::Acquired(permit) => permit,
+                PermitWait::Outcome(outcome) => break outcome,
+                PermitWait::Restart => {
+                    self.clear_restart(id, attempt);
+                    retry_reason = Some(RESTART_REASON.into());
+                    continue;
+                }
             };
             if let Some(outcome) = self.exhausted_attempt()? {
                 break outcome;
             }
-            if let Some(overrides) = self.take_overrides(id)? {
-                overrides.apply(&mut spec);
-                self.persist_event(RunEvent::AgentUpdate {
-                    id: id.into(),
-                    event: AgentEvent::Configured { overrides },
-                })
-                .await?;
-            }
+            self.apply_pending_overrides(id, &mut spec).await?;
             if let Some(reason) = retry_reason.take() {
                 attempt += 1;
+                self.begin_generation(id, attempt)?;
                 self.record(RunEvent::Retry {
                     id: id.into(),
                     attempt,
@@ -861,15 +854,34 @@ impl Scheduler {
                 })?;
             }
             let outcome = match self
-                .attempt(id, spec.clone(), &mut directive, execution, dispatch)
+                .attempt(
+                    id,
+                    attempt,
+                    spec.clone(),
+                    &mut directive,
+                    execution,
+                    dispatch,
+                )
                 .await?
             {
                 Attempt::Outcome(outcome) => outcome,
                 Attempt::Restart => {
-                    retry_reason = Some("restart requested by user".into());
+                    self.clear_restart(id, attempt);
+                    retry_reason = Some(RESTART_REASON.into());
                     continue;
                 }
             };
+            if let Some(directive) = self.pending_directive(id, attempt)? {
+                match directive {
+                    AgentDirective::Stop => break AgentOutcome::Stopped,
+                    AgentDirective::Restart => {
+                        self.clear_restart(id, attempt);
+                        retry_reason = Some(RESTART_REASON.into());
+                        continue;
+                    }
+                    AgentDirective::None => {}
+                }
+            }
             let step = self.next_attempt(
                 id,
                 outcome,
@@ -878,25 +890,84 @@ impl Scheduler {
                 validator,
                 &mut retries,
             )?;
-            drop(permit);
             let (reason, delay) = match step {
-                AttemptResult::Finish(outcome) => break outcome,
-                AttemptResult::Retry { reason, delay } => (reason, delay),
+                AttemptResult::Finish(outcome) => {
+                    drop(permit);
+                    match self.finish_action(id, attempt, outcome)? {
+                        FinishAction::Complete(outcome) => break outcome,
+                        FinishAction::Stop => break AgentOutcome::Stopped,
+                        FinishAction::Restart => {
+                            self.clear_restart(id, attempt);
+                            retry_reason = Some(RESTART_REASON.into());
+                            continue;
+                        }
+                    }
+                }
+                AttemptResult::Retry { reason, delay } => {
+                    drop(permit);
+                    (reason, delay)
+                }
             };
             if delay.is_zero() || self.budget_exhausted() {
                 retry_reason = Some(reason);
                 continue;
             }
-            retry_reason = match self
-                .scoped_retry_delay(&mut directive, delay, execution)
+            match self
+                .wait_for_retry(id, attempt, reason, delay, &mut directive, execution)
                 .await?
             {
-                Some(AgentDirective::None) => Some(reason),
-                Some(AgentDirective::Stop) => break AgentOutcome::Stopped,
-                Some(AgentDirective::Restart) => Some("restart requested by user".into()),
-                None => break AgentExecution::timeout(),
-            };
+                RetryWait::Retry(reason) => retry_reason = Some(reason),
+                RetryWait::Stop => break AgentOutcome::Stopped,
+                RetryWait::Timeout => break AgentExecution::timeout(),
+            }
         })
+    }
+
+    async fn apply_pending_overrides(&self, id: &str, spec: &mut AgentSpec) -> Result<(), String> {
+        if let Some(overrides) = self.take_overrides(id)? {
+            overrides.apply(spec);
+            self.persist_event(RunEvent::AgentUpdate {
+                id: id.into(),
+                event: AgentEvent::Configured { overrides },
+            })
+            .await?;
+        }
+        Ok(())
+    }
+
+    fn finish_action(
+        &self,
+        id: &str,
+        generation: u32,
+        outcome: AgentOutcome,
+    ) -> Result<FinishAction, String> {
+        Ok(match self.commit_finish(id, generation)? {
+            Some(AgentDirective::Stop) => FinishAction::Stop,
+            Some(AgentDirective::Restart) => FinishAction::Restart,
+            Some(AgentDirective::None) | None => FinishAction::Complete(outcome),
+        })
+    }
+
+    async fn wait_for_retry(
+        &self,
+        id: &str,
+        generation: u32,
+        reason: String,
+        delay: Duration,
+        directive: &mut watch::Receiver<AgentDirective>,
+        execution: &AgentExecution,
+    ) -> Result<RetryWait, String> {
+        Ok(
+            match self.scoped_retry_delay(directive, delay, execution).await? {
+                Some(AgentDirective::None) => RetryWait::Retry(reason),
+                Some(AgentDirective::Stop) => RetryWait::Stop,
+                Some(AgentDirective::Restart) => {
+                    self.clear_restart(id, generation);
+                    RetryWait::Retry(RESTART_REASON.into())
+                }
+                None => RetryWait::Timeout,
+            },
+        )
     }
 
     fn next_attempt(
@@ -1024,25 +1095,36 @@ impl Scheduler {
         &self,
         execution: &mut AgentExecution,
         directive: &mut watch::Receiver<AgentDirective>,
-    ) -> Result<Result<Permit, AgentOutcome>, String> {
+    ) -> Result<PermitWait, String> {
         if let Some(permit) = execution.first_permit.take()
             && !self.is_paused()
             && !self.cancel.is_cancelled()
             && !execution.scope.is_cancelled()
         {
-            return Ok(Ok(permit));
+            return Ok(PermitWait::Acquired(permit));
         }
         let acquire = self.acquire_allowed(&execution.scope);
         tokio::pin!(acquire);
         loop {
-            if *directive.borrow_and_update() == AgentDirective::Stop {
-                return Ok(Err(AgentOutcome::Stopped));
+            match *directive.borrow_and_update() {
+                AgentDirective::Stop => return Ok(PermitWait::Outcome(AgentOutcome::Stopped)),
+                AgentDirective::Restart => return Ok(PermitWait::Restart),
+                AgentDirective::None => {}
             }
             tokio::select! {
                 biased;
-                () = AgentExecution::deadline(execution.deadline) => return Ok(Err(AgentExecution::timeout())),
-                changed = directive.changed() => changed.map_err(|_| "agent control closed")?,
-                permit = &mut acquire => return Ok(permit?.ok_or(AgentOutcome::Stopped)),
+                () = AgentExecution::deadline(execution.deadline) => {
+                    return Ok(PermitWait::Outcome(AgentExecution::timeout()));
+                }
+                changed = directive.changed() => {
+                    changed.map_err(|_| "agent control closed")?;
+                }
+                permit = &mut acquire => {
+                    return Ok(match permit? {
+                        Some(permit) => PermitWait::Acquired(permit),
+                        None => PermitWait::Outcome(AgentOutcome::Stopped),
+                    });
+                }
             }
         }
     }
@@ -1412,6 +1494,10 @@ impl EngineHost for Scheduler {
     fn fatal(&self, message: &str) {
         self.fail(message.to_owned());
     }
+    fn control_audit(&self, audit: wf_core::ControlAudit) -> wf_core::PersistFuture<'_> {
+        Box::pin(self.persist_control_audit(audit))
+    }
+
     fn phase(&self, title: &str) {
         if let Ok(mut state) = self.state.lock() {
             state.phase = Some(title.into());

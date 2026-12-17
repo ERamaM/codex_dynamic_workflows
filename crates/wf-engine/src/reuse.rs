@@ -118,6 +118,7 @@ impl ReusePolicy {
     /// Finished journal totals are authoritative, so their events are not counted twice.
     /// # Errors
     /// Reports inconsistent journals or token-counter overflow.
+    #[allow(clippy::too_many_lines)] // Validate sequence, reuse and audit cutoffs in the same journal pass.
     pub fn from_journal_and_events(
         entries: &[JournalEntry],
         events: &[RunEvent],
@@ -130,6 +131,7 @@ impl ReusePolicy {
         let mut starts = BTreeMap::new();
         let mut uncertain_writes = BTreeMap::new();
         let mut completed = BTreeMap::new();
+        let mut control_cutoffs = Vec::new();
         let mut usage = UsageTotals::default();
         let mut telemetry = observed_usage(events)?;
         let mut next_id = 0;
@@ -200,12 +202,27 @@ impl ReusePolicy {
                         mark_uncertain_write(&mut uncertain_writes, &started);
                     }
                 }
-                JournalEntry::HostRead { read, .. } => repo.load(read)?,
+                JournalEntry::HostRead { read, .. } => {
+                    if let Some(audit) = wf_core::ControlAudit::from_host_read(read)? {
+                        if audit.invalidates_reuse() {
+                            let agent_id = &audit.agent_id;
+                            let started = starts.get(agent_id).ok_or_else(|| {
+                                format!("control audit references unknown agent: {agent_id}")
+                            })?;
+                            control_cutoffs.push(started.seq);
+                        }
+                    } else {
+                        repo.load(read)?;
+                    }
+                }
                 JournalEntry::RepoInvalidated { .. } => repo.invalidate(),
                 JournalEntry::ScriptRevision {
                     revision: current, ..
                 } => revision = *current,
             }
+        }
+        for cutoff in control_cutoffs {
+            completed.retain(|_, entry| entry.started.seq < cutoff);
         }
         recover_interrupted(&mut usage, telemetry, &active, &mut uncertain_writes)?;
         restore_legacy_phases(&mut starts, events);

@@ -10,9 +10,9 @@ use subtle::ConstantTimeEq;
 use tokio::{
     io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::TcpListener,
-    sync::{Semaphore, watch},
+    sync::Semaphore,
     task::JoinSet,
-    time::{self, MissedTickBehavior},
+    time,
 };
 use tokio_util::sync::CancellationToken;
 use wf_core::{BackendFuture, ControlCommand};
@@ -458,14 +458,23 @@ async fn control(
             command @ (ControlCommand::Pause
             | ControlCommand::Continue
             | ControlCommand::Stop
+            | ControlCommand::InspectAgent { .. }
             | ControlCommand::StopAgent { .. }
             | ControlCommand::RestartAgent { .. }
-            | ControlCommand::RespondApproval { .. }),
+            | ControlCommand::SteerAgent { .. }),
         ) => match dashboard.controls.send(command).await {
             Ok(value) => (OK, value),
             Err(error) => ("409 Conflict", json!({"error": error})),
         },
-        _ => (BAD_REQUEST, json!({"error": "Unsupported control request"})),
+        Ok(ControlCommand::RespondApproval { .. }) => (
+            FORBIDDEN,
+            json!({"error": "Approval responses are only available in the interactive owner"}),
+        ),
+        Ok(_) => (BAD_REQUEST, json!({"error": "Unsupported control request"})),
+        Err(error) => (
+            BAD_REQUEST,
+            json!({"error": format!("Invalid control request: {error}")}),
+        ),
     };
     let body = serde_json::to_vec(&response).map_err(io::Error::other)?;
     reply(stream, status, "application/json", &body).await
@@ -482,56 +491,10 @@ async fn events(
     );
     timed(output.write_all(head.as_bytes())).await?;
     let buffer = EventReader::open(dashboard.dir.events_path());
-    let (active, status) = watch::channel(false);
-    let latest_status = status.clone();
-    let client_id = format!("web-{}", uuid::Uuid::new_v4());
-    let result = tokio::select! {
+    tokio::select! {
         () = stop.cancelled() => Ok(()),
         _ = input.read_u8() => Ok(()),
-        result = stream_events(&mut output, buffer, dashboard.dir.clone(), active) => result,
-        () = register_interactive(dashboard, &client_id, status) => Ok(()),
-    };
-    if *latest_status.borrow() {
-        let _ = registration(dashboard, &client_id, 0).await;
-    }
-    result
-}
-
-async fn registration(
-    dashboard: &Dashboard,
-    client_id: &str,
-    ttl_secs: u64,
-) -> Result<Value, String> {
-    dashboard
-        .controls
-        .send(ControlCommand::RegisterInteractive {
-            client_id: client_id.to_owned(),
-            ttl_secs,
-        })
-        .await
-}
-
-async fn register_interactive(
-    dashboard: &Dashboard,
-    client_id: &str,
-    mut status: watch::Receiver<bool>,
-) {
-    let mut heartbeat = time::interval(Duration::from_secs(5));
-    heartbeat.set_missed_tick_behavior(MissedTickBehavior::Delay);
-    let mut registered = false;
-    loop {
-        let active = *status.borrow_and_update();
-        if active != registered {
-            let _ = registration(dashboard, client_id, if active { 15 } else { 0 }).await;
-            registered = active;
-            heartbeat.reset();
-        }
-        tokio::select! {
-            result = status.changed() => if result.is_err() { return; },
-            _ = heartbeat.tick(), if registered => {
-                let _ = registration(dashboard, client_id, 15).await;
-            }
-        }
+        result = stream_events(&mut output, buffer, dashboard.dir.clone()) => result,
     }
 }
 
@@ -547,10 +510,6 @@ impl DashboardState {
             self.status.as_str(),
             "completed" | "failed" | "stopped" | "interrupted"
         )
-    }
-
-    fn active(&self) -> bool {
-        matches!(self.status.as_str(), "running" | "paused")
     }
 }
 
@@ -569,7 +528,6 @@ async fn stream_events(
     mut output: impl AsyncWrite + Unpin,
     mut reader: EventReader,
     dir: RunDir,
-    active: watch::Sender<bool>,
 ) -> io::Result<()> {
     let mut initial = true;
     let mut previous: Option<DashboardState> = None;
@@ -592,11 +550,6 @@ async fn stream_events(
             let message = json!({"status": latest.status});
             let data = format!("event: status\ndata: {message}\n\n");
             timed(output.write_all(data.as_bytes())).await?;
-            active.send_if_modified(|old| {
-                let changed = *old != latest.active();
-                *old = latest.active();
-                changed
-            });
         }
         let delay = if latest.terminal() {
             Duration::from_secs(2)

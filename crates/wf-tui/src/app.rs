@@ -23,6 +23,7 @@ pub struct App {
     alive: Vec<bool>,
     history: Vec<(View, usize, Option<ProgressCursor>)>,
     progress_cursor: Option<ProgressCursor>,
+    agent_cursor: Option<String>,
     confirm_target: Option<String>,
     command_target: Option<String>,
     scroll_limit: Option<usize>,
@@ -59,6 +60,7 @@ impl App {
             alive,
             history: vec![],
             progress_cursor: None,
+            agent_cursor: None,
             confirm_target: None,
             command_target: None,
             scroll_limit: None,
@@ -203,6 +205,9 @@ impl App {
                     index: self.selected,
                 });
         }
+        if matches!(self.view, View::Agents { .. }) {
+            self.agent_cursor = self.visible_agent_ids().get(self.selected).cloned();
+        }
     }
     pub fn reconcile_selection(&mut self) {
         if matches!(self.view, View::Progress) {
@@ -216,6 +221,20 @@ impl App {
             }
             self.selected = self.selected.min(rows.len().saturating_sub(1));
             self.remember_progress_selection();
+            return;
+        }
+        if matches!(self.view, View::Agents { .. }) {
+            let ids = self.visible_agent_ids();
+            if let Some(index) = self
+                .agent_cursor
+                .as_ref()
+                .and_then(|id| ids.iter().position(|candidate| candidate == id))
+            {
+                self.selected = index;
+            } else {
+                self.selected = self.selected.min(ids.len().saturating_sub(1));
+            }
+            self.agent_cursor = ids.get(self.selected).cloned();
             return;
         }
         let count = match &self.view {
@@ -339,6 +358,7 @@ impl App {
             {
                 return Some(ControlCommand::StopAgent {
                     id: agent.id.clone(),
+                    generation: agent.generation(),
                 });
             }
             self.notice = Some("The agent is not active.".into());
@@ -347,6 +367,19 @@ impl App {
             self.dialog = Dialog::ConfirmStop;
         }
         None
+    }
+    fn inspect_selected(&mut self) -> Option<ControlCommand> {
+        if !self.writable() {
+            return None;
+        }
+        let Some(agent) = self.selected_agent() else {
+            self.notice = Some("Select an agent to inspect.".into());
+            return None;
+        };
+        Some(ControlCommand::InspectAgent {
+            id: agent.id.clone(),
+            generation: agent.generation(),
+        })
     }
     /// Translate input without terminal, filesystem, process or network access.
     pub fn handle_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
@@ -444,6 +477,9 @@ impl App {
                     self.reconcile_selection();
                 } else {
                     self.selected = 0;
+                    if matches!(self.view, View::Agents { .. }) {
+                        self.agent_cursor = None;
+                    }
                 }
             }
             Action::Pause => {
@@ -457,6 +493,8 @@ impl App {
             }
             Action::Stop => return self.stop(),
             Action::Restart => return self.retry(false),
+            Action::Inspect => return self.inspect_selected(),
+            Action::Steer => self.begin_steer(),
             Action::Save => {
                 self.save_target = self.selected_run_id().map(str::to_owned);
                 if self.save_target.is_some() {

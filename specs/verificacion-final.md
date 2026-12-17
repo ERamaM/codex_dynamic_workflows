@@ -1,5 +1,9 @@
 # Verificación final
 
+## M16 · Control y dirección de agentes
+
+Control por generación y dirección de turnos sobre app-server. Pruebas sin cuota, Windows 674 y Linux 683 con `cargo xtask ci`. Sin prueba de efecto real del modelo. [Evidencia](evidence/v3/M16.md).
+
 ## M15 · Integración en Codex
 
 Integración MCP con resumen paginado, progreso por conexión, panel opcional y plugin local. `cargo xtask ci` correcto en Windows (637) y Linux (646). Visualización nativa pendiente de comprobación. [Evidencia](evidence/v3/M15.md).

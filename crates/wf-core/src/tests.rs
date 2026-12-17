@@ -118,3 +118,107 @@ fn new_tokens_event_preserves_cached_and_reasoning_breakdown() {
     let event: crate::AgentEvent = serde_json::from_value(observed.clone()).unwrap();
     assert_eq!(serde_json::to_value(event).unwrap(), observed);
 }
+
+#[test]
+fn agent_control_commands_require_generation_and_use_snake_case() {
+    let inspect: crate::ControlCommand =
+        serde_json::from_value(json!({"command":"inspect_agent","id":"agent-1","generation":2}))
+            .unwrap();
+    assert_eq!(
+        inspect,
+        crate::ControlCommand::InspectAgent {
+            id: "agent-1".into(),
+            generation: 2
+        }
+    );
+    let steer: crate::ControlCommand = serde_json::from_value(
+        json!({"command":"steer_agent","id":"agent-1","generation":1,"message":"focus"}),
+    )
+    .unwrap();
+    assert_eq!(
+        serde_json::to_value(&steer).unwrap(),
+        json!({"command":"steer_agent","id":"agent-1","generation":1,"message":"focus"})
+    );
+    assert!(
+        serde_json::from_value::<crate::ControlCommand>(
+            json!({"command":"stop_agent","id":"agent-1"})
+        )
+        .is_err()
+    );
+    assert!(
+        serde_json::from_value::<crate::ControlCommand>(
+            json!({"command":"restart_agent","id":"agent-1","generation":1,"unexpected":true})
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn steer_message_validation_and_debug_redact_content() {
+    assert!(crate::validate_steer_message("").is_err());
+    assert!(crate::validate_steer_message(&"x".repeat(8193)).is_err());
+    assert!(crate::validate_steer_message(&"x".repeat(8192)).is_ok());
+    let (reply, _receiver) = tokio::sync::oneshot::channel();
+    let request = crate::SteerRequest {
+        message: "private instruction".into(),
+        reply,
+    };
+    let debug = format!("{request:?}");
+    assert!(!debug.contains("private instruction"));
+    assert!(debug.contains("redacted"));
+    let command = crate::ControlCommand::SteerAgent {
+        id: "agent-1".into(),
+        generation: 1,
+        message: "private instruction".into(),
+    };
+    assert!(!format!("{command:?}").contains("private instruction"));
+    assert_eq!(
+        serde_json::to_value(crate::SteerReceipt::Rejected).unwrap(),
+        json!("rejected")
+    );
+}
+
+#[test]
+fn control_audit_round_trips_through_reserved_host_read_without_text() {
+    let audit = crate::ControlAudit {
+        agent_id: "agent-1".into(),
+        generation: 3,
+        action: "steer".into(),
+        message_sha256: Some("a".repeat(64)),
+        receipt: "accepted".into(),
+    };
+    let read = audit.to_host_read().unwrap();
+    assert_eq!(read.occurrence, 0);
+    let serialized = serde_json::to_string(&read).unwrap();
+    assert!(!serialized.contains("private"));
+    assert_eq!(
+        crate::ControlAudit::from_host_read(&read).unwrap(),
+        Some(audit)
+    );
+    let mut corrupted = read.clone();
+    corrupted.key = "b".repeat(64);
+    assert!(crate::ControlAudit::from_host_read(&corrupted).is_err());
+}
+
+#[test]
+fn agent_status_json_uses_camel_case_can_steer() {
+    let status = crate::AgentStatus {
+        id: "agent-1".into(),
+        generation: 1,
+        state: "running".into(),
+        phase: None,
+        activity: Some("tool_call".into()),
+        can_steer: true,
+        reason: None,
+    };
+    let value = serde_json::to_value(&status).unwrap();
+    assert_eq!(value["canSteer"], json!(true));
+    assert_eq!(value["generation"], json!(1));
+    let response = crate::SteerResponse {
+        agent: status,
+        status: crate::SteerReceipt::Accepted,
+    };
+    let value = serde_json::to_value(response).unwrap();
+    assert_eq!(value["status"], json!("accepted"));
+    assert_eq!(value["id"], json!("agent-1"));
+}

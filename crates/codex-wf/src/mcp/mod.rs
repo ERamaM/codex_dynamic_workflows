@@ -1,3 +1,4 @@
+mod agent_control;
 mod caller;
 mod commit;
 mod completion;
@@ -6,6 +7,7 @@ mod result;
 mod tools;
 pub mod watch;
 pub const CONTRACT_VERSION: u32 = 1;
+pub(crate) use agent_control::validate_agent_command;
 pub use completion::wait_for_result;
 pub use preview::{RunWorkflowRequest, ValidatedWorkflow, inspect_workflow};
 pub(crate) use preview::{canonical_source_path, inspect};

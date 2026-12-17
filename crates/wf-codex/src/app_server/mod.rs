@@ -4,6 +4,7 @@ mod events;
 mod native;
 mod session;
 pub mod simulation;
+mod steer;
 mod trace;
 
 use client::{Client, Subscription};
@@ -14,7 +15,7 @@ use tokio::{sync::mpsc, time::Instant};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
     AgentBackend, AgentEvent, AgentOutcome, AgentSpec, AgentTurn, ApprovalHandler,
-    BackendCapabilities, BackendFuture, FailureKind, SandboxMode, TokenUsage,
+    BackendCapabilities, BackendFuture, FailureKind, SandboxMode, SteerRequest, TokenUsage,
 };
 
 use crate::CodexBackend;
@@ -143,6 +144,34 @@ impl AgentBackend for AppServerBackend {
                 .unwrap_or_else(failure)
         })
     }
+
+    fn supports_steer(&self) -> bool {
+        true
+    }
+
+    fn run_controlled(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+        steering: mpsc::Receiver<SteerRequest>,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        Box::pin(async move {
+            let client = self.client.clone();
+            self.exec
+                .run_with(
+                    spec,
+                    events,
+                    cancel,
+                    move |cwd, spec, events, cancel| async move {
+                        run_agent_with_steering(&client, &cwd, spec, events, cancel, Some(steering))
+                            .await
+                    },
+                )
+                .await
+                .unwrap_or_else(failure)
+        })
+    }
 }
 
 fn failure(reason: String) -> AgentOutcome {
@@ -169,6 +198,28 @@ async fn run_stream(
     result
 }
 
+#[cfg(test)]
+async fn run_stream_controlled(
+    io: impl AsyncRead + AsyncWrite + Unpin + Send + 'static,
+    spec: AgentSpec,
+    events: mpsc::Sender<AgentEvent>,
+    cancel: CancellationToken,
+    steering: mpsc::Receiver<SteerRequest>,
+) -> Result<AgentOutcome, String> {
+    let client = Client::connect(io, CancellationToken::new()).await?;
+    let result = run_agent_with_steering(
+        &client,
+        Path::new("."),
+        spec,
+        events,
+        cancel,
+        Some(steering),
+    )
+    .await;
+    client.close();
+    result
+}
+
 async fn run_agent(
     client: &Client,
     cwd: &Path,
@@ -176,12 +227,41 @@ async fn run_agent(
     events: mpsc::Sender<AgentEvent>,
     cancel: CancellationToken,
 ) -> Result<AgentOutcome, String> {
+    run_agent_with_steering(client, cwd, spec, events, cancel, None).await
+}
+
+async fn run_agent_with_steering(
+    client: &Client,
+    cwd: &Path,
+    spec: AgentSpec,
+    events: mpsc::Sender<AgentEvent>,
+    cancel: CancellationToken,
+    mut steering: Option<mpsc::Receiver<SteerRequest>>,
+) -> Result<AgentOutcome, String> {
     if cancel.is_cancelled() {
+        steer::reject_pending(&mut steering);
         return Ok(AgentOutcome::Stopped);
     }
-    let thread = tokio::select! {
-        result = open_thread(client, cwd, &spec) => result?,
-        () = cancel.cancelled() => return Ok(AgentOutcome::Stopped),
+    let opened = {
+        let open = open_thread(client, cwd, &spec);
+        tokio::pin!(open);
+        loop {
+            tokio::select! {
+                result = &mut open => break result,
+                () = cancel.cancelled() => {
+                    steer::reject_pending(&mut steering);
+                    return Ok(AgentOutcome::Stopped);
+                }
+                Some(request) = steer::next_received(&mut steering) => steer::reject(request.reply),
+            }
+        }
+    };
+    let thread = match opened {
+        Ok(thread) => thread,
+        Err(error) => {
+            steer::reject_pending(&mut steering);
+            return Err(error);
+        }
     };
     let _ = events.send(thread.started()).await;
     let input = AgentTurn {
@@ -198,8 +278,10 @@ async fn run_agent(
         &events,
         &cancel,
         &mut TokenUsage::default(),
+        &mut steering,
     )
     .await;
+    steer::reject_pending(&mut steering);
     if let Err(message) = unsubscribe(client, &thread.id).await {
         let _ = events.send(AgentEvent::Diagnostic { message }).await;
     }
@@ -321,6 +403,7 @@ struct Turn<'a> {
     agent: Option<&'a str>,
     events: &'a mpsc::Sender<AgentEvent>,
     cancel: &'a CancellationToken,
+    steering: tokio::sync::Mutex<Option<mpsc::Receiver<SteerRequest>>>,
 }
 
 async fn run_turn(
@@ -330,6 +413,7 @@ async fn run_turn(
     events: &mpsc::Sender<AgentEvent>,
     cancel: &CancellationToken,
     baseline: &mut TokenUsage,
+    steering: &mut Option<mpsc::Receiver<SteerRequest>>,
 ) -> Result<AgentOutcome, String> {
     if cancel.is_cancelled() {
         return Ok(AgentOutcome::Stopped);
@@ -350,30 +434,36 @@ async fn run_turn(
         }),
     );
     tokio::pin!(start);
-    let response = tokio::select! {
-        biased;
-        result = &mut start => result?,
-        () = cancel.cancelled() => {
-            // A reply already on its way lets the observer interrupt by turn ID.
-            let Ok(result) = tokio::time::timeout(Duration::from_millis(150), &mut start).await else {
-                return Ok(AgentOutcome::Stopped);
-            };
-            result?
+    let response = loop {
+        tokio::select! {
+            biased;
+            result = &mut start => break result?,
+            () = cancel.cancelled() => {
+                // A reply already on its way lets the observer interrupt by turn ID.
+                let Ok(result) = tokio::time::timeout(Duration::from_millis(150), &mut start).await else {
+                    return Ok(AgentOutcome::Stopped);
+                };
+                break result?;
+            }
+            Some(request) = steer::next_received(steering) => steer::reject(request.reply),
         }
     };
     let id = response["turn"]["id"]
         .as_str()
         .ok_or("app-server turn/start returned no ID")?;
-    Turn {
+    let turn = Turn {
         client,
         thread: &thread.id,
         id,
         agent: input.agent_id.as_deref(),
         events,
         cancel,
-    }
-    .observe(subscription, baseline, trace)
-    .await
+        steering: tokio::sync::Mutex::new(steering.take()),
+    };
+    let result = turn.observe(subscription, baseline, trace).await;
+    let mut remaining = turn.steering.into_inner();
+    steer::reject_pending(&mut remaining);
+    result
 }
 
 #[derive(Default)]
@@ -381,6 +471,7 @@ struct Observation {
     deltas: events::Deltas,
     text: Option<String>,
     usage: Option<TokenUsage>,
+    baseline: TokenUsage,
 }
 
 type ReviewQueue<'a> = FuturesUnordered<BackendFuture<'a, Result<(), String>>>;
@@ -392,9 +483,12 @@ impl Turn<'_> {
         baseline: &mut TokenUsage,
         mut trace: Option<trace::Trace>,
     ) -> Result<AgentOutcome, String> {
-        let mut observed = Observation::default();
+        let mut observed = Observation {
+            baseline: *baseline,
+            ..Observation::default()
+        };
         let result = self
-            .receive(&mut subscription, &mut observed, *baseline, &mut trace)
+            .receive(&mut subscription, &mut observed, &mut trace)
             .await;
         observed.deltas.flush(self.events).await;
         if let Some(total) = observed.usage {
@@ -416,20 +510,12 @@ impl Turn<'_> {
         &self,
         subscription: &mut Subscription,
         observed: &mut Observation,
-        baseline: TokenUsage,
         trace: &mut Option<trace::Trace>,
     ) -> Result<AgentOutcome, String> {
         let review_cancel = self.cancel.child_token();
         let mut reviews = ReviewQueue::new();
         let result = self
-            .receive_frames(
-                subscription,
-                observed,
-                baseline,
-                trace,
-                &review_cancel,
-                &mut reviews,
-            )
+            .receive_frames(subscription, observed, trace, &review_cancel, &mut reviews)
             .await;
         if !reviews.is_empty() {
             review_cancel.cancel();
@@ -449,16 +535,20 @@ impl Turn<'_> {
         &'a self,
         subscription: &mut Subscription,
         observed: &mut Observation,
-        baseline: TokenUsage,
         trace: &mut Option<trace::Trace>,
         review_cancel: &'a CancellationToken,
         reviews: &mut ReviewQueue<'a>,
     ) -> Result<AgentOutcome, String> {
         let mut grace = None;
+        let mut pending_steer: Option<steer::PendingSteer<'a>> = None;
         loop {
-            let frame = tokio::select! {
+            let accepting = pending_steer.is_none() && grace.is_none();
+            let (frame_sequence, frame) = tokio::select! {
                 biased;
                 () = self.cancel.cancelled(), if grace.is_none() => {
+                    if let Some(pending) = pending_steer.take() {
+                        pending.uncertain();
+                    }
                     let interrupted = tokio::time::timeout(
                         Duration::from_secs(2),
                         self.client.call("turn/interrupt", json!({"threadId":self.thread,"turnId":self.id})),
@@ -471,7 +561,12 @@ impl Turn<'_> {
                     grace = Some(Instant::now() + Duration::from_secs(1));
                     continue;
                 }
-                () = wait_until(grace) => return Ok(AgentOutcome::Stopped),
+                () = wait_until(grace) => {
+                    if let Some(pending) = pending_steer.take() {
+                        pending.uncertain();
+                    }
+                    return Ok(AgentOutcome::Stopped);
+                }
                 () = wait_until(observed.deltas.deadline()) => {
                     observed.deltas.flush(self.events).await;
                     continue;
@@ -483,7 +578,17 @@ impl Turn<'_> {
                     result?;
                     continue;
                 }
-                frame = subscription.messages.recv() => frame.ok_or("app-server thread stream closed or overloaded")?,
+                frame = subscription.next_ordered() => frame.ok_or("app-server thread stream closed or overloaded")?,
+                Some(request) = steer::next_turn_request(&self.steering), if accepting => {
+                    self.queue_steer(request, &mut pending_steer);
+                    continue;
+                }
+                result = steer::pending_result(&mut pending_steer) => {
+                    if let Some(pending) = pending_steer.take() {
+                        pending.complete(result);
+                    }
+                    continue;
+                }
             };
             let dropped = subscription.take_dropped_deltas();
             if dropped != 0 {
@@ -491,60 +596,107 @@ impl Turn<'_> {
                     message: format!("app-server skipped {dropped} display deltas to preserve control delivery"),
                 }).await;
             }
-            let params = &frame["params"];
-            let turn = &params["turn"];
-            let id = params["turnId"].as_str().or_else(|| turn["id"].as_str());
-            if id == Some(self.id)
-                && let Some(trace) = trace
-            {
-                trace.write(&frame).await?;
+            let action = self
+                .handle_frame(frame, observed, trace, review_cancel, reviews, grace)
+                .await?;
+            if let Some(outcome) = action {
+                if let Some(pending) = pending_steer.take() {
+                    pending.complete_before_terminal(frame_sequence);
+                }
+                return Ok(outcome);
             }
-            if frame.get("id").is_some() {
-                if id == Some(self.id) && !self.cancel.is_cancelled() && reviews.len() < 16 {
-                    if reviews.is_empty() {
-                        let _ = self
-                            .events
-                            .send(AgentEvent::ApprovalWait { pending: true })
-                            .await;
-                    }
-                    reviews.push(Box::pin(approvals::review(
-                        self.client,
-                        frame,
-                        self.agent,
-                        self.events,
-                        review_cancel,
-                    )));
-                } else {
-                    self.client.respond(&frame, false).await?;
+        }
+    }
+
+    fn queue_steer<'a>(
+        &'a self,
+        request: SteerRequest,
+        pending: &mut Option<steer::PendingSteer<'a>>,
+    ) {
+        if pending.is_some()
+            || self.cancel.is_cancelled()
+            || !steer::message_valid(&request.message)
+        {
+            steer::reject(request.reply);
+            return;
+        }
+        *pending = Some(steer::PendingSteer::start(
+            self.client,
+            self.thread,
+            self.id,
+            &request.message,
+            request.reply,
+        ));
+    }
+
+    async fn handle_frame<'a>(
+        &'a self,
+        frame: Value,
+        observed: &mut Observation,
+        trace: &mut Option<trace::Trace>,
+        review_cancel: &'a CancellationToken,
+        reviews: &mut ReviewQueue<'a>,
+        grace: Option<Instant>,
+    ) -> Result<Option<AgentOutcome>, String> {
+        let params = &frame["params"];
+        let turn = &params["turn"];
+        let id = params["turnId"].as_str().or_else(|| turn["id"].as_str());
+        if id == Some(self.id)
+            && let Some(trace) = trace
+        {
+            trace.write(&frame).await?;
+        }
+        if frame.get("id").is_some() {
+            if id == Some(self.id) && !self.cancel.is_cancelled() && reviews.len() < 16 {
+                if reviews.is_empty() {
+                    let _ = self
+                        .events
+                        .send(AgentEvent::ApprovalWait { pending: true })
+                        .await;
                 }
-                continue;
+                reviews.push(Box::pin(approvals::review(
+                    self.client,
+                    frame,
+                    self.agent,
+                    self.events,
+                    review_cancel,
+                )));
+            } else {
+                self.client.respond(&frame, false).await?;
             }
-            if id != Some(self.id) {
-                continue;
+            return Ok(None);
+        }
+        if id != Some(self.id) {
+            return Ok(None);
+        }
+        match frame["method"].as_str().unwrap_or_default() {
+            "turn/completed" if grace.is_some() => Ok(Some(AgentOutcome::Stopped)),
+            "turn/completed" => completed(turn, observed.text.take()).map(Some),
+            "item/completed" if params["item"]["type"] == "agentMessage" => {
+                observed.text = params["item"]["text"].as_str().map(str::to_owned);
+                Ok(None)
             }
-            match frame["method"].as_str().unwrap_or_default() {
-                "turn/completed" if grace.is_some() => return Ok(AgentOutcome::Stopped),
-                "turn/completed" => return completed(turn, observed.text.take()),
-                "item/completed" if params["item"]["type"] == "agentMessage" => {
-                    observed.text = params["item"]["text"].as_str().map(str::to_owned);
+            method @ ("item/started" | "item/completed") => {
+                if let Some(event) = events::tool(method, &params["item"]) {
+                    let _ = self.events.send(event).await;
                 }
-                method @ ("item/started" | "item/completed") => {
-                    if let Some(event) = events::tool(method, &params["item"]) {
-                        let _ = self.events.send(event).await;
-                    }
+                Ok(None)
+            }
+            "thread/tokenUsage/updated" => {
+                if let Some(usage) = events::usage(params) {
+                    observed.usage = Some(usage);
+                    let _ = self
+                        .events
+                        .send(AgentEvent::UsageUpdate {
+                            usage: usage.since(observed.baseline),
+                        })
+                        .await;
                 }
-                "thread/tokenUsage/updated" => {
-                    if let Some(usage) = events::usage(params) {
-                        observed.usage = Some(usage);
-                        let _ = self
-                            .events
-                            .send(AgentEvent::UsageUpdate {
-                                usage: usage.since(baseline),
-                            })
-                            .await;
-                    }
-                }
-                method => observed.deltas.push(method, params, self.events).await,
+                Ok(None)
+            }
+            method => {
+                observed.deltas.push(method, params, self.events).await;
+                Ok(None)
             }
         }
     }

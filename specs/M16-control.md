@@ -1,6 +1,6 @@
 # M16 · Control y dirección de agentes
 
-**Plan pendiente** · Requiere M15 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M15 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Cambiar el rumbo de un agente activo sin confundir turnos ni repetir trabajo.
 
@@ -36,9 +36,9 @@ Si se pierde el canal, conservar el resultado durable y enseñar estado incierto
 
 ## Aceptación
 
-- [ ] M16-T1 DTO y permisos compartidos.
-- [ ] M16-T2 Steering vinculado y fallback exec.
-- [ ] M16-T3 Carreras y reanudación seguras.
-- [ ] M16-T4 Control conversacional y visual equivalentes.
+- [x] M16-T1 DTO y permisos compartidos.
+- [x] M16-T2 Steering vinculado y fallback exec.
+- [x] M16-T3 Carreras y reanudación seguras.
+- [x] M16-T4 Control conversacional y visual equivalentes.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

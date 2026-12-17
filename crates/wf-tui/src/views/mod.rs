@@ -217,6 +217,7 @@ pub enum Dialog {
     SaveWorkflow,
     RetryOptions,
     ConfirmRetry,
+    SteerAgent,
 }
 #[derive(Debug)]
 pub struct TracePage {
@@ -480,6 +481,9 @@ fn footer(state: &RenderState<'_>, view: &View, width: u16, compact: bool) -> St
     if state.dialog == Dialog::SaveWorkflow {
         return "Save: 1 project · 2 personal · Esc cancel".into();
     }
+    if state.dialog == Dialog::SteerAgent {
+        return "Steer: type message · Enter send · Esc cancel".into();
+    }
     if state.dialog == Dialog::ConfirmStop {
         if compact {
             return "Stop? y/n · q quit".into();
@@ -507,7 +511,7 @@ fn footer(state: &RenderState<'_>, view: &View, width: u16, compact: bool) -> St
         _ => "↑↓ move  Enter/→ open  Esc/← back  f filter",
     };
     format!(
-        "{first}\np pause  x stop  r restart  s save  q close panel\nl logs  o result  R model/effort  c copy"
+        "{first}\np pause  x stop  r restart  s save  q close panel  i inspect\nl logs  o result  R model/effort  c copy  m steer"
     )
 }
 pub fn render(frame: &mut Frame<'_>, state: &RenderState<'_>) {

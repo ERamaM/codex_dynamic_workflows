@@ -16,13 +16,13 @@ use tokio_tungstenite::{WebSocketStream, tungstenite::Message};
 use tokio_util::sync::CancellationToken;
 use wf_core::ApprovalHandler;
 
-type Reply = oneshot::Sender<Result<Value, String>>;
+type Reply = oneshot::Sender<(Result<Value, String>, u64)>;
 type Routes<K, V> = Arc<Mutex<HashMap<K, V>>>;
 type Pending = Routes<u64, Reply>;
 type Threads = Routes<String, ThreadRoute>;
 
 struct ThreadRoute {
-    send: mpsc::Sender<Value>,
+    send: mpsc::Sender<(u64, Value)>,
     dropped_deltas: Arc<AtomicU64>,
 }
 
@@ -32,6 +32,7 @@ pub(super) struct Client {
     pending: Pending,
     threads: Threads,
     next: Arc<AtomicU64>,
+    sequence: Arc<AtomicU64>,
     stop: CancellationToken,
     driver: Arc<tokio::sync::Mutex<Option<tokio::task::JoinHandle<()>>>>,
     pub(super) approvals: Option<Arc<dyn ApprovalHandler>>,
@@ -50,7 +51,7 @@ impl<K: std::hash::Hash + Eq, V> Drop for Remove<K, V> {
     }
 }
 pub(super) struct Subscription {
-    pub messages: mpsc::Receiver<Value>,
+    messages: mpsc::Receiver<(u64, Value)>,
     dropped_deltas: Arc<AtomicU64>,
     _remove: Remove<String, ThreadRoute>,
 }
@@ -58,6 +59,10 @@ pub(super) struct Subscription {
 impl Subscription {
     pub(super) fn take_dropped_deltas(&self) -> u64 {
         self.dropped_deltas.swap(0, Ordering::Relaxed)
+    }
+
+    pub(super) async fn next_ordered(&mut self) -> Option<(u64, Value)> {
+        self.messages.recv().await
     }
 }
 
@@ -95,6 +100,7 @@ impl Client {
             pending: Pending::default(),
             threads: Threads::default(),
             next: Arc::new(AtomicU64::new(1)),
+            sequence: Arc::new(AtomicU64::new(1)),
             stop,
             driver: Arc::default(),
             approvals,
@@ -105,6 +111,7 @@ impl Client {
             incoming,
             client.pending.clone(),
             client.threads.clone(),
+            client.sequence.clone(),
             client.stop.clone(),
         ));
         *client.driver.lock().await = Some(task);
@@ -165,6 +172,15 @@ impl Client {
     }
 
     pub(super) async fn call(&self, method: &str, params: Value) -> Result<Value, String> {
+        let (result, _) = self.call_ordered(method, params).await?;
+        result
+    }
+
+    pub(super) async fn call_ordered(
+        &self,
+        method: &str,
+        params: Value,
+    ) -> Result<(Result<Value, String>, u64), String> {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         let (reply, response) = oneshot::channel();
         self.pending
@@ -180,11 +196,12 @@ impl Client {
         tokio::time::timeout(DEADLINE, response)
             .await
             .map_err(|_| format!("app-server {method} timed out"))?
-            .map_err(|_| format!("app-server connection closed during {method}"))?
+            .map_err(|_| format!("app-server connection closed during {method}"))
     }
 
     pub(super) fn subscribe(&self, thread: &str) -> Result<Subscription, String> {
         let (send, messages) = mpsc::channel(THREAD_BUFFER);
+
         let key = thread.to_owned();
         let mut threads = self
             .threads
@@ -217,6 +234,7 @@ async fn drive<S>(
     mut outgoing: mpsc::Receiver<Value>,
     pending: Pending,
     threads: Threads,
+    sequence: Arc<AtomicU64>,
     stop: CancellationToken,
 ) where
     S: AsyncRead + AsyncWrite + Unpin,
@@ -231,7 +249,8 @@ async fn drive<S>(
                         eprintln!("app-server ignored a malformed JSON frame");
                         continue;
                     };
-                    if let Some(reply) = route(frame, &pending, &threads) {
+                    let sequence = sequence.fetch_add(1, Ordering::Relaxed);
+                    if let Some(reply) = route(frame, sequence, &pending, &threads) {
                         Some(reply)
                     } else {
                         continue;
@@ -266,7 +285,7 @@ async fn drive<S>(
     let _ = tokio::time::timeout(Duration::from_millis(150), socket.close(None)).await;
 }
 
-fn route(frame: Value, pending: &Pending, threads: &Threads) -> Option<Value> {
+fn route(frame: Value, sequence: u64, pending: &Pending, threads: &Threads) -> Option<Value> {
     let method = frame["method"].as_str();
     if let Some(method) = method {
         let rejected = frame
@@ -286,7 +305,7 @@ fn route(frame: Value, pending: &Pending, threads: &Threads) -> Option<Value> {
                 route.dropped_deltas.fetch_add(1, Ordering::Relaxed);
                 return None;
             }
-            if route.send.try_send(frame).is_ok() {
+            if route.send.try_send((sequence, frame)).is_ok() {
                 return None;
             }
             // An exhausted control reserve fails only this subscriber.
@@ -308,7 +327,7 @@ fn route(frame: Value, pending: &Pending, threads: &Threads) -> Option<Value> {
                 .cloned()
                 .ok_or_else(|| "app-server RPC result missing".into())
         };
-        let _ = reply.send(result);
+        let _ = reply.send((result, sequence));
     }
     None
 }

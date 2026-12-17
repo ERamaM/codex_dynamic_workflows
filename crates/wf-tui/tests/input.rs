@@ -193,7 +193,8 @@ fn x_on_agent_row_stops_agent_without_confirmation() {
     assert_eq!(
         press(&mut app, 'x'),
         Some(ControlCommand::StopAgent {
-            id: "agent-1".into()
+            id: "agent-1".into(),
+            generation: 1,
         })
     );
     assert_eq!(app.dialog, Dialog::None);
@@ -201,6 +202,7 @@ fn x_on_agent_row_stops_agent_without_confirmation() {
         press(&mut app, 'r'),
         Some(ControlCommand::RestartAgent {
             id: "agent-1".into(),
+            generation: 1,
             model_override: None,
             effort_override: None,
         })
@@ -301,6 +303,7 @@ fn r_restarts_selected_active_agent() {
         press(&mut app, 'r'),
         Some(ControlCommand::RestartAgent {
             id: "agent-1".into(),
+            generation: 1,
             model_override: None,
             effort_override: None,
         })
@@ -330,7 +333,8 @@ fn x_on_agent_needs_no_confirmation() {
     assert_eq!(
         press(&mut app, 'x'),
         Some(ControlCommand::StopAgent {
-            id: "agent-1".into()
+            id: "agent-1".into(),
+            generation: 1,
         })
     );
     assert_eq!(app.dialog, Dialog::None);
@@ -494,4 +498,206 @@ fn uppercase_and_control_shift_c_work() {
         KeyModifiers::CONTROL | KeyModifiers::SHIFT,
     ));
     assert!(panel.quit);
+}
+
+#[test]
+fn agent_commands_use_generation_from_attempt_retry_and_inspect() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    assert_eq!(
+        press(&mut app, 'i'),
+        Some(ControlCommand::InspectAgent {
+            id: "agent-1".into(),
+            generation: 1,
+        })
+    );
+    app.models[0].apply(&RunEvent::Retry {
+        id: "agent-1".into(),
+        attempt: 2,
+        reason: "transient".into(),
+    });
+    assert_eq!(app.models[0].agents["agent-1"].attempt, 2);
+    assert_eq!(app.models[0].agents["agent-1"].generation(), 2);
+    assert_eq!(
+        press(&mut app, 'x'),
+        Some(ControlCommand::StopAgent {
+            id: "agent-1".into(),
+            generation: 2,
+        })
+    );
+    assert_eq!(
+        press(&mut app, 'r'),
+        Some(ControlCommand::RestartAgent {
+            id: "agent-1".into(),
+            generation: 2,
+            model_override: None,
+            effort_override: None,
+        })
+    );
+    assert_eq!(
+        press(&mut app, 'i'),
+        Some(ControlCommand::InspectAgent {
+            id: "agent-1".into(),
+            generation: 2,
+        })
+    );
+}
+
+#[test]
+fn inspect_requires_a_selected_agent_in_a_live_run() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(press(&mut app, 'i'), None);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("Read-only"))
+    );
+    app.set_alive("run-test", true);
+    assert_eq!(
+        press(&mut app, 'i'),
+        Some(ControlCommand::InspectAgent {
+            id: "agent-1".into(),
+            generation: 1,
+        })
+    );
+    press(&mut app, 'x');
+    press(&mut app, 'y');
+    assert_eq!(
+        press(&mut app, 'i'),
+        Some(ControlCommand::InspectAgent {
+            id: "agent-1".into(),
+            generation: 1,
+        })
+    );
+}
+
+#[test]
+fn steer_input_is_bounded_bound_to_generation_and_can_be_cancelled() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(press(&mut app, 'm'), None);
+    assert_eq!(app.dialog, Dialog::SteerAgent);
+    for ch in "focus on auth".chars() {
+        press(&mut app, ch);
+    }
+    app.handle_key(key(KeyCode::Backspace));
+    app.handle_key(key(KeyCode::Left));
+    assert_eq!(app.dialog, Dialog::SteerAgent);
+    app.handle_key(key(KeyCode::Esc));
+    assert_eq!(app.dialog, Dialog::None);
+    press(&mut app, 'm');
+    assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.dialog, Dialog::SteerAgent);
+}
+
+#[test]
+fn steer_submits_message_and_rejects_empty_or_stale_generation() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.handle_key(key(KeyCode::Down));
+    press(&mut app, 'm');
+    assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.dialog, Dialog::SteerAgent);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("1 to 8192"))
+    );
+    for ch in "focus on auth".chars() {
+        press(&mut app, ch);
+    }
+    assert_eq!(
+        app.handle_key(key(KeyCode::Enter)),
+        Some(ControlCommand::SteerAgent {
+            id: "agent-1".into(),
+            generation: 1,
+            message: "focus on auth".into(),
+        })
+    );
+    assert_eq!(app.dialog, Dialog::None);
+    assert_eq!(press(&mut app, 'm'), None);
+    for ch in "next".chars() {
+        press(&mut app, ch);
+    }
+    app.models[0].apply(&RunEvent::Retry {
+        id: "agent-1".into(),
+        attempt: 2,
+        reason: "restart".into(),
+    });
+    assert_eq!(app.handle_key(key(KeyCode::Enter)), None);
+    assert_eq!(app.dialog, Dialog::None);
+    assert!(
+        app.notice
+            .as_deref()
+            .is_some_and(|notice| notice.contains("generation"))
+    );
+}
+
+#[test]
+fn steer_is_unavailable_read_only_and_when_not_running() {
+    let mut app = app();
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(press(&mut app, 'm'), None);
+    assert_eq!(app.dialog, Dialog::None);
+    assert!(app.notice.is_some());
+    app.set_alive("run-test", true);
+    app.handle_key(key(KeyCode::Down));
+    assert_eq!(press(&mut app, 'm'), None);
+    assert_eq!(app.dialog, Dialog::None);
+    assert!(app.notice.is_some());
+}
+
+#[test]
+fn agent_selection_stays_bound_to_stable_id_when_order_changes() {
+    let mut app = app();
+    app.view = View::Agents {
+        phase: "Review".into(),
+    };
+    app.reconcile_selection();
+    assert_eq!(app.selected, 0);
+    assert_eq!(
+        app.visible_agent_ids()
+            .get(app.selected)
+            .map(String::as_str),
+        Some("agent-1")
+    );
+    let mut extra = wf_core::AgentSpec::new("extra");
+    extra.phase = Some("Review".into());
+    app.models[0].apply(&RunEvent::AgentStarted {
+        id: "agent-0".into(),
+        key: AgentKey("agent-0".into()),
+        spec: Box::new(extra),
+        attempt: 1,
+        defaults: None,
+    });
+    app.models[0].agent_order.insert(0, "agent-0".into());
+    app.reconcile_selection();
+    assert_eq!(
+        app.visible_agent_ids()
+            .get(app.selected)
+            .map(String::as_str),
+        Some("agent-1")
+    );
+}
+
+#[test]
+fn resolved_or_missing_approval_never_emits_a_response() {
+    let mut app = app();
+    app.set_alive("run-test", true);
+    app.models[0].apply(&approval_request());
+    app.view = View::Approval {
+        request: "approve-test".into(),
+    };
+    app.models[0].apply(&RunEvent::ApprovalResolved {
+        request_id: "approve-test".into(),
+        agent_id: "agent-1".into(),
+        decision: wf_core::ApprovalDecision::Deny { reason: None },
+    });
+    assert_eq!(press(&mut app, 'a'), None);
+    assert!(app.notice.is_some());
 }

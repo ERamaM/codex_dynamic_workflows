@@ -216,7 +216,13 @@ async fn panel_stops_one_agent_and_restarts_another_without_stopping_the_run() {
         watch.app.handle_key(KeyEvent::new(KeyCode::Enter, KeyModifiers::NONE));
         assert!(matches!(watch.app.view, View::Agents { .. }));
         let stop = watch.app.handle_key(key('x')).unwrap();
-        assert_eq!(stop, ControlCommand::StopAgent { id: "agent-1".into() });
+        assert_eq!(
+            stop,
+            ControlCommand::StopAgent {
+                id: "agent-1".into(),
+                generation: 1,
+            }
+        );
         watch.send(&stop).await.unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
             loop {
@@ -230,7 +236,15 @@ async fn panel_stops_one_agent_and_restarts_another_without_stopping_the_run() {
         assert_eq!(watch.app.models[0].agents["agent-2"].state, wf_tui::AgentState::Running);
         watch.app.handle_key(KeyEvent::new(KeyCode::Down, KeyModifiers::NONE));
         let restart = watch.app.handle_key(key('r')).unwrap();
-        assert_eq!(restart, ControlCommand::RestartAgent { id: "agent-2".into() , model_override:None, effort_override:None,});
+        assert_eq!(
+            restart,
+            ControlCommand::RestartAgent {
+                id: "agent-2".into(),
+                generation: 1,
+                model_override: None,
+                effort_override: None,
+            }
+        );
         watch.send(&restart).await.unwrap();
         tokio::time::timeout(Duration::from_secs(3), async {
             while backend.requests().unwrap().len() != 3 {

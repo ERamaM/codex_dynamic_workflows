@@ -57,6 +57,7 @@ impl AgentSession for Session {
                 }
             };
             let _ = events.send(start).await;
+            let mut steering = None;
             run_turn(
                 &self.client,
                 &self.thread,
@@ -64,6 +65,7 @@ impl AgentSession for Session {
                 &events,
                 &cancel,
                 &mut state.usage,
+                &mut steering,
             )
             .await
             .unwrap_or_else(failure)

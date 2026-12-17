@@ -735,6 +735,7 @@ fn approval_dialog_emits_respond_approval_command() {
     assert_eq!(
         command,
         Some(wf_core::ControlCommand::RespondApproval {
+            client_id: String::new(),
             request_id: "approval-7".into(),
             decision: wf_core::ApprovalDecision::ApproveOnce,
         })
@@ -787,6 +788,39 @@ fn retry_key_works_on_failed_and_stopped_agents_and_supports_override() {
         app.handle_key(KeyEvent::new(KeyCode::Char('R'), KeyModifiers::SHIFT));
         assert_eq!(format!("{:?}", app.dialog), "RetryOptions");
     }
+}
+
+#[test]
+fn detail_shows_phase_generation_retry_attempt_and_control_availability() {
+    let mut models = fixture();
+    models[0].apply(&RunEvent::Retry {
+        id: "agent-2".into(),
+        attempt: 3,
+        reason: "restarted".into(),
+    });
+    let view = View::Detail {
+        agent: "agent-2".into(),
+    };
+    let read_only = draw(&models, &view, 120, 40, false);
+    assert!(read_only.contains("Phase: Review"), "{read_only}");
+    assert!(read_only.contains("Attempt 3"), "{read_only}");
+    assert!(read_only.contains("generation 3"), "{read_only}");
+    assert!(read_only.contains("Controls unavailable"), "{read_only}");
+    assert!(read_only.contains("read-only"), "{read_only}");
+    let mut state = RenderState::new(&models, &view);
+    state.alive = vec![true];
+    let mut terminal = Terminal::new(TestBackend::new(120, 40)).unwrap();
+    terminal.draw(|frame| render(frame, &state)).unwrap();
+    let live = terminal
+        .backend()
+        .buffer()
+        .content
+        .iter()
+        .map(ratatui::buffer::Cell::symbol)
+        .collect::<String>();
+    assert!(live.contains("Controls available"), "{live}");
+    assert!(live.contains("inspect"), "{live}");
+    assert!(live.contains("steer"), "{live}");
 }
 
 #[test]

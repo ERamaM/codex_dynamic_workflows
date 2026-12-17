@@ -12,8 +12,18 @@ use wf_core::{AgentOutcome, ApprovalDecision, ControlCommand, ModelDefaults};
 pub struct RetryRequest {
     pub run_id: String,
     pub agent_id: String,
+    pub generation: u32,
     pub live: bool,
     pub overrides: ModelDefaults,
+}
+
+#[derive(Debug, Clone)]
+struct SteerTarget {
+    run_id: String,
+    agent_id: String,
+    generation: u32,
+    message: String,
+    error: Option<String>,
 }
 
 #[derive(Debug)]
@@ -29,6 +39,7 @@ pub(super) struct State {
     history: Vec<u64>,
     retry_target: Option<RetryRequest>,
     retry_ready: Option<RetryRequest>,
+    steer_target: Option<SteerTarget>,
     model: String,
     effort: usize,
     copy: Option<String>,
@@ -48,6 +59,7 @@ impl Default for State {
             history: vec![],
             retry_target: None,
             retry_ready: None,
+            steer_target: None,
             model: String::new(),
             effort: 0,
             copy: None,
@@ -70,6 +82,7 @@ impl State {
         self.trace = None;
         self.offset = 0;
         self.history.clear();
+        self.steer_target = None;
     }
 }
 
@@ -81,6 +94,7 @@ pub(super) enum KeyResult {
 const EFFORTS: &[&str] = &[
     "default", "none", "minimal", "low", "medium", "high", "xhigh", "max",
 ];
+const MAX_STEER_BYTES: usize = 8192;
 
 #[cfg(test)]
 #[test]
@@ -147,6 +161,9 @@ impl App {
                 .intersects(KeyModifiers::CONTROL | KeyModifiers::ALT)
         {
             return KeyResult::Unhandled;
+        }
+        if self.dialog == Dialog::SteerAgent {
+            return KeyResult::Handled(self.steer_key(key));
         }
         if key.kind == KeyEventKind::Repeat
             && matches!(
@@ -243,6 +260,9 @@ impl App {
 
     fn approval(&mut self, key: KeyCode) -> Option<ControlCommand> {
         if self.read_only() {
+            self.notice = Some(
+                "Approvals can only be answered from the current live interactive owner.".into(),
+            );
             return None;
         }
         let (width, height) = self.advanced.dimensions;
@@ -252,11 +272,24 @@ impl App {
             self.notice = Some("Enlarge the panel to see approval actions.".into());
             return None;
         }
-        let model = self.model()?;
-        let approval = if let View::Approval { request } = &self.view {
-            model.approvals.get(request)?
-        } else {
-            model.approvals.values().next()?
+        let approval = match &self.view {
+            View::Approval { request } => self
+                .model()
+                .and_then(|model| model.approvals.get(request))
+                .cloned(),
+            _ => self
+                .model()
+                .and_then(|model| model.approvals.values().next())
+                .cloned(),
+        };
+        let Some(approval) = approval else {
+            let message = if matches!(self.view, View::Approval { .. }) {
+                "This approval request is no longer pending."
+            } else {
+                "No approval request is pending."
+            };
+            self.notice = Some(message.into());
+            return None;
         };
         if !matches!(key, KeyCode::Char('d' | 'D')) {
             if matches!(self.view, View::Approval { .. }) {
@@ -279,6 +312,7 @@ impl App {
             _ => return None,
         };
         Some(ControlCommand::RespondApproval {
+            client_id: String::new(),
             request_id: approval.id.clone(),
             decision,
         })
@@ -302,6 +336,7 @@ impl App {
         let retry = RetryRequest {
             run_id: self.selected_run_id()?.into(),
             agent_id: id,
+            generation: agent.generation(),
             live: !self.read_only(),
             overrides: ModelDefaults::default(),
         };
@@ -376,12 +411,22 @@ impl App {
         self.dialog = Dialog::None;
         let request = self.advanced.retry_target.take()?;
         if Some(request.run_id.as_str()) != self.selected_run_id() {
+            self.notice = Some("The selected run changed; restart was not sent.".into());
             return None;
         }
-        let state = self.model()?.agents.get(&request.agent_id)?.state;
+        let (generation, state) = {
+            let agent = self.model()?.agents.get(&request.agent_id)?;
+            (agent.generation(), agent.state)
+        };
+        if generation != request.generation {
+            self.notice =
+                Some("Agent generation changed; reopen restart for the current generation.".into());
+            return None;
+        }
         if state == AgentState::Running && !self.read_only() {
             return Some(ControlCommand::RestartAgent {
                 id: request.agent_id,
+                generation: request.generation,
                 model_override: request.overrides.model,
                 effort_override: request.overrides.effort,
             });
@@ -395,6 +440,169 @@ impl App {
             }
         }
         None
+    }
+
+    pub(super) fn begin_steer(&mut self) {
+        if !self.writable() {
+            return;
+        }
+        let Some(run_id) = self.selected_run_id().map(str::to_owned) else {
+            self.notice = Some("Select an agent to steer.".into());
+            return;
+        };
+        let Some((agent_id, generation, state)) = self
+            .selected_agent()
+            .map(|agent| (agent.id.clone(), agent.generation(), agent.state))
+        else {
+            self.notice = Some("Select an agent to steer.".into());
+            return;
+        };
+        if state != AgentState::Running {
+            self.notice = Some("Steering is available only while the agent is running.".into());
+            return;
+        }
+        self.advanced.steer_target = Some(SteerTarget {
+            run_id,
+            agent_id,
+            generation,
+            message: String::new(),
+            error: None,
+        });
+        self.dialog = Dialog::SteerAgent;
+        self.notice = None;
+        self.steer_prompt();
+    }
+
+    fn steer_key(&mut self, key: KeyEvent) -> Option<ControlCommand> {
+        if key.kind != KeyEventKind::Press {
+            return None;
+        }
+        match key.code {
+            KeyCode::Esc => {
+                self.close_steer();
+                None
+            }
+            KeyCode::Enter => self.submit_steer(),
+            KeyCode::Backspace => {
+                if let Some(target) = self.advanced.steer_target.as_mut() {
+                    target.message.pop();
+                    target.error = None;
+                }
+                self.steer_prompt();
+                None
+            }
+            KeyCode::Char(ch) if !ch.is_control() => {
+                if let Some(target) = self.advanced.steer_target.as_mut() {
+                    if target.message.len().saturating_add(ch.len_utf8()) > MAX_STEER_BYTES {
+                        target.error =
+                            Some(format!("Message exceeds {MAX_STEER_BYTES} bytes UTF-8."));
+                    } else {
+                        target.message.push(ch);
+                        target.error = None;
+                    }
+                }
+                self.steer_prompt();
+                None
+            }
+            _ => None,
+        }
+    }
+
+    fn submit_steer(&mut self) -> Option<ControlCommand> {
+        let Some(target) = self.advanced.steer_target.as_ref() else {
+            self.dialog = Dialog::None;
+            return None;
+        };
+        let message = target.message.clone();
+        let run_id = target.run_id.clone();
+        let agent_id = target.agent_id.clone();
+        let generation = target.generation;
+        let previous_error = target.error.clone();
+        if let Some(error) = previous_error {
+            self.fail_steer(&error);
+            return None;
+        }
+        if message.is_empty() {
+            self.fail_steer("Message must be 1 to 8192 bytes UTF-8.");
+            return None;
+        }
+        if message.len() > MAX_STEER_BYTES {
+            self.fail_steer("Message must be 1 to 8192 bytes UTF-8.");
+            return None;
+        }
+        if self.read_only() {
+            self.close_steer();
+            self.notice = Some("Read-only: no active runner for this run.".into());
+            return None;
+        }
+        if Some(run_id.as_str()) != self.selected_run_id() {
+            self.close_steer();
+            self.notice = Some("The selected run changed; steer was not sent.".into());
+            return None;
+        }
+        let Some((current_generation, state)) = self
+            .model()
+            .and_then(|model| model.agents.get(&agent_id))
+            .map(|agent| (agent.generation(), agent.state))
+        else {
+            self.close_steer();
+            self.notice = Some("The agent is no longer available; steer was not sent.".into());
+            return None;
+        };
+        if current_generation != generation {
+            self.close_steer();
+            self.notice =
+                Some("Agent generation changed; reopen steer for the current generation.".into());
+            return None;
+        }
+        if state != AgentState::Running {
+            self.close_steer();
+            self.notice = Some("The agent is no longer running; steer was not sent.".into());
+            return None;
+        }
+        self.close_steer();
+        Some(ControlCommand::SteerAgent {
+            id: agent_id,
+            generation,
+            message,
+        })
+    }
+
+    fn fail_steer(&mut self, error: &str) {
+        if let Some(target) = self.advanced.steer_target.as_mut() {
+            target.error = Some(error.into());
+        }
+        self.notice = Some(error.into());
+        self.steer_prompt();
+    }
+
+    fn close_steer(&mut self) {
+        self.advanced.steer_target = None;
+        self.advanced.prompt = None;
+        self.dialog = Dialog::None;
+    }
+
+    fn steer_prompt(&mut self) {
+        let Some(target) = self.advanced.steer_target.as_ref() else {
+            self.advanced.prompt = None;
+            return;
+        };
+        let label = self
+            .model()
+            .and_then(|model| model.agents.get(&target.agent_id))
+            .map_or_else(|| target.agent_id.clone(), |agent| agent.label().to_owned());
+        let error = target
+            .error
+            .as_ref()
+            .map_or_else(String::new, |error| format!("{error}\n"));
+        let prompt = format!(
+            "Steer {label} · generation {} · {}/{} bytes\n{error}{}\nEnter send · Esc cancel",
+            target.generation,
+            target.message.len(),
+            MAX_STEER_BYTES,
+            target.message
+        );
+        self.advanced.prompt = Some(prompt);
     }
 
     fn copy_selected(&mut self, prompt: bool) {
@@ -592,11 +800,16 @@ impl App {
     pub(super) fn text_rows(&self) -> Option<Arc<[Line<'static>]>> {
         let width = self.advanced.dimensions.0.saturating_sub(2);
         let model = self.model()?;
+        let read_only = !self
+            .selected_run_index()
+            .and_then(|i| self.alive.get(i))
+            .copied()
+            .unwrap_or(false);
         match &self.view {
             View::Detail { agent } => model.agents.get(agent).map(|agent| {
                 self.advanced
                     .detail
-                    .lines(&model.run_id, agent, self.expanded, width)
+                    .lines(&model.run_id, agent, self.expanded, read_only, width)
             }),
             View::Approval { request } => {
                 Some(views::approval::lines(model, request, width).into())

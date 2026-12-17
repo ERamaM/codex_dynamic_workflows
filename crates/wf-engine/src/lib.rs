@@ -30,7 +30,7 @@ mod sessions;
 pub use sessions::EngineSession;
 mod schema;
 mod typescript;
-pub use scheduler::{EventSink, Scheduler};
+pub use scheduler::{EventSink, Scheduler, SteerOutcome};
 mod reuse;
 pub use reuse::{ReuseDecision, ReusePolicy, WorktreeVerifier};
 
@@ -53,3 +53,6 @@ mod repo_tests;
 
 #[cfg(test)]
 mod rate_limit_tests;
+
+#[cfg(test)]
+mod control_tests;

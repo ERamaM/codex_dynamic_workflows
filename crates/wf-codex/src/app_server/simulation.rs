@@ -279,7 +279,7 @@ pub async fn run_probe() -> Result<SimulationReport, String> {
         let steer_supported = steer["turnId"].as_str() == Some(turn_a.as_str());
         let mut notifications_delivered = Vec::new();
         tokio::time::timeout(Duration::from_secs(2), async {
-            while let Some(frame) = subscription_a.messages.recv().await {
+            while let Some((_, frame)) = subscription_a.next_ordered().await {
                 let Some(method) = frame.get("method").and_then(Value::as_str) else {
                     continue;
                 };
@@ -313,7 +313,7 @@ pub async fn run_probe() -> Result<SimulationReport, String> {
 
         let mut subscription_b = client_b.subscribe(&thread_a)?;
         let cross =
-            tokio::time::timeout(Duration::from_millis(100), subscription_b.messages.recv()).await;
+            tokio::time::timeout(Duration::from_millis(100), subscription_b.next_ordered()).await;
         let cross_session_notifications = usize::from(matches!(cross, Ok(Some(_))));
         drop(subscription_b);
         drop(subscription_a);

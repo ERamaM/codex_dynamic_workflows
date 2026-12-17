@@ -118,9 +118,55 @@ pub enum Command {
     Continue {
         run_id: Option<String>,
     },
+    /// Inspect one live agent by stable identity and generation.
+    InspectAgent {
+        run_id: String,
+        agent_id: String,
+        #[arg(value_parser = parse_generation)]
+        generation: u32,
+    },
+    /// Stop one live agent without stopping its siblings.
+    StopAgent {
+        run_id: String,
+        agent_id: String,
+        #[arg(value_parser = parse_generation)]
+        generation: u32,
+    },
+    /// Restart one live agent, optionally with explicit validated overrides.
+    RestartAgent {
+        run_id: String,
+        agent_id: String,
+        #[arg(value_parser = parse_generation)]
+        generation: u32,
+        /// Model override applied only to this restart.
+        #[arg(long = "model-override", alias = "model")]
+        model_override: Option<String>,
+        /// Reasoning effort override applied only to this restart.
+        #[arg(long = "effort-override", alias = "effort")]
+        effort_override: Option<String>,
+    },
+    /// Send steering text to one live agent generation.
+    SteerAgent {
+        run_id: String,
+        agent_id: String,
+        #[arg(value_parser = parse_generation)]
+        generation: u32,
+        /// Nonempty steering message of at most 8192 UTF-8 bytes.
+        message: String,
+    },
     Resume(ResumeOptions),
     /// Check or apply the patch from a preserved agent worktree.
     Apply(ApplyOptions),
+}
+
+fn parse_generation(value: &str) -> Result<u32, String> {
+    let generation = value
+        .parse::<u32>()
+        .map_err(|_| "generation must be a positive integer".to_owned())?;
+    if generation == 0 {
+        return Err("generation must be at least 1".into());
+    }
+    Ok(generation)
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -189,6 +235,9 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         crate::process_env::prepare()?;
     }
     let root = state_root().map_err(|e| e.to_string())?;
+    if dispatch_agent_control(&root, &cli.command).await? {
+        return Ok(());
+    }
     match cli.command {
         Command::Install { plugin } => install_cli(root, plugin).await?,
         Command::Uninstall { purge } => {
@@ -266,8 +315,87 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         Command::Continue { run_id } => {
             print_control(&root, run_id, ControlCommand::Continue).await?;
         }
+        Command::InspectAgent { .. }
+        | Command::StopAgent { .. }
+        | Command::RestartAgent { .. }
+        | Command::SteerAgent { .. } => {}
     }
     Ok(())
+}
+
+async fn dispatch_agent_control(root: &std::path::Path, command: &Command) -> Result<bool, String> {
+    let (run_id, control_command) = if let Command::InspectAgent {
+        run_id,
+        agent_id,
+        generation,
+    } = command
+    {
+        (
+            run_id,
+            ControlCommand::InspectAgent {
+                id: agent_id.clone(),
+                generation: *generation,
+            },
+        )
+    } else if let Command::StopAgent {
+        run_id,
+        agent_id,
+        generation,
+    } = command
+    {
+        (
+            run_id,
+            ControlCommand::StopAgent {
+                id: agent_id.clone(),
+                generation: *generation,
+            },
+        )
+    } else if let Command::RestartAgent {
+        run_id,
+        agent_id,
+        generation,
+        model_override,
+        effort_override,
+    } = command
+    {
+        (
+            run_id,
+            ControlCommand::RestartAgent {
+                id: agent_id.clone(),
+                generation: *generation,
+                model_override: model_override.clone(),
+                effort_override: effort_override.clone(),
+            },
+        )
+    } else if let Command::SteerAgent {
+        run_id,
+        agent_id,
+        generation,
+        message,
+    } = command
+    {
+        (
+            run_id,
+            ControlCommand::SteerAgent {
+                id: agent_id.clone(),
+                generation: *generation,
+                message: message.clone(),
+            },
+        )
+    } else {
+        return Ok(false);
+    };
+    crate::mcp::validate_agent_command(&control_command)?;
+    if run_id.trim().is_empty() {
+        return Err("run_id must be nonempty".into());
+    }
+    let dir = commands::select_run(root, Some(run_id))?;
+    let value = control::send(&dir, &control_command).await?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+    );
+    Ok(true)
 }
 async fn runner_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> {
     let dir = commands::select_run(root, Some(run_id))?;

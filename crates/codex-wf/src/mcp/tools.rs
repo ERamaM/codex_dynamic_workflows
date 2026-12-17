@@ -1,4 +1,8 @@
-use super::{RunWorkflowRequest, result_envelope};
+use super::{
+    RunWorkflowRequest,
+    agent_control::{validate_agent_id, validate_generation, validate_message, validate_overrides},
+    result_envelope,
+};
 use crate::{
     commands, control,
     runner::{RunConfig, WorkflowOwner},
@@ -55,12 +59,16 @@ struct CapabilitiesRequest {
     client_capabilities: Option<serde_json::Value>,
 }
 
-#[derive(Debug, Deserialize, JsonSchema)]
-#[serde(rename_all = "lowercase")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
 enum WorkflowAction {
     Pause,
     Continue,
     Stop,
+    InspectAgent,
+    StopAgent,
+    RestartAgent,
+    SteerAgent,
 }
 
 #[derive(Debug, Deserialize, JsonSchema)]
@@ -69,6 +77,144 @@ struct ControlRequest {
     #[serde(rename = "runId", alias = "run_id")]
     run_id: String,
     action: WorkflowAction,
+    /// Stable agent identity for `inspect_agent`, `stop_agent`, `restart_agent` and `steer_agent`.
+    #[serde(default)]
+    agent_id: Option<String>,
+    /// Agent attempt generation, starting at 1 and incremented on restart.
+    #[serde(default)]
+    generation: Option<u32>,
+    /// Steering text between 1 and 8192 UTF-8 bytes for `steer_agent` only.
+    #[serde(default)]
+    message: Option<String>,
+    /// Explicit model override for `restart_agent` only.
+    #[serde(default)]
+    model_override: Option<String>,
+    /// Explicit reasoning effort override for `restart_agent` only.
+    #[serde(default)]
+    effort_override: Option<String>,
+}
+
+fn reject_unexpected_fields(
+    request: &ControlRequest,
+    action: &str,
+    allowed: &[&str],
+) -> Result<(), String> {
+    let mut unexpected = Vec::new();
+    for (name, present) in [
+        ("agent_id", request.agent_id.is_some()),
+        ("generation", request.generation.is_some()),
+        ("message", request.message.is_some()),
+        ("model_override", request.model_override.is_some()),
+        ("effort_override", request.effort_override.is_some()),
+    ] {
+        if present && !allowed.contains(&name) {
+            unexpected.push(name);
+        }
+    }
+    if unexpected.is_empty() {
+        Ok(())
+    } else {
+        Err(format!(
+            "{action} does not accept {}",
+            unexpected.join(", ")
+        ))
+    }
+}
+
+fn agent_identity<'a>(request: &'a ControlRequest, action: &str) -> Result<(&'a str, u32), String> {
+    let id = request
+        .agent_id
+        .as_deref()
+        .ok_or_else(|| format!("{action} requires agent_id"))?;
+    validate_agent_id(id)?;
+    let generation = request
+        .generation
+        .ok_or_else(|| format!("{action} requires generation"))?;
+    validate_generation(generation)?;
+    Ok((id, generation))
+}
+
+async fn send_control(
+    id: &str,
+    dir: &wf_store::RunDir,
+    command: &ControlCommand,
+) -> Result<serde_json::Value, String> {
+    let status = control::send(dir, command).await?;
+    Ok(json!({"runId":id,"status":status}))
+}
+
+fn control_command(request: &ControlRequest) -> Result<ControlCommand, String> {
+    match request.action {
+        WorkflowAction::Pause => {
+            reject_unexpected_fields(request, "pause", &[])?;
+            Ok(ControlCommand::Pause)
+        }
+        WorkflowAction::Continue => {
+            reject_unexpected_fields(request, "continue", &[])?;
+            Ok(ControlCommand::Continue)
+        }
+        WorkflowAction::Stop => {
+            reject_unexpected_fields(request, "stop", &[])?;
+            Ok(ControlCommand::Stop)
+        }
+        WorkflowAction::InspectAgent => {
+            reject_unexpected_fields(request, "inspect_agent", &["agent_id", "generation"])?;
+            let (id, generation) = agent_identity(request, "inspect_agent")?;
+            Ok(ControlCommand::InspectAgent {
+                id: id.to_owned(),
+                generation,
+            })
+        }
+        WorkflowAction::StopAgent => {
+            reject_unexpected_fields(request, "stop_agent", &["agent_id", "generation"])?;
+            let (id, generation) = agent_identity(request, "stop_agent")?;
+            Ok(ControlCommand::StopAgent {
+                id: id.to_owned(),
+                generation,
+            })
+        }
+        WorkflowAction::RestartAgent => {
+            reject_unexpected_fields(
+                request,
+                "restart_agent",
+                &[
+                    "agent_id",
+                    "generation",
+                    "model_override",
+                    "effort_override",
+                ],
+            )?;
+            let (id, generation) = agent_identity(request, "restart_agent")?;
+            validate_overrides(
+                request.model_override.as_deref(),
+                request.effort_override.as_deref(),
+            )?;
+            Ok(ControlCommand::RestartAgent {
+                id: id.to_owned(),
+                generation,
+                model_override: request.model_override.clone(),
+                effort_override: request.effort_override.clone(),
+            })
+        }
+        WorkflowAction::SteerAgent => {
+            reject_unexpected_fields(
+                request,
+                "steer_agent",
+                &["agent_id", "generation", "message"],
+            )?;
+            let (id, generation) = agent_identity(request, "steer_agent")?;
+            let message = request
+                .message
+                .as_deref()
+                .ok_or_else(|| "steer_agent requires message".to_owned())?;
+            validate_message(message)?;
+            Ok(ControlCommand::SteerAgent {
+                id: id.to_owned(),
+                generation,
+                message: message.to_owned(),
+            })
+        }
+    }
 }
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -476,19 +622,22 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Control the caller's live workflow. pause stops scheduling, continue lifts a pause, and stop cancels the workflow and its agents."
+        description = "Control the caller's owned live workflow. pause/continue/stop keep run control. Agent actions require agent_id and generation: inspect_agent returns availability and reason; stop_agent stops one agent; restart_agent takes optional validated model_override/effort_override; steer_agent sends 1-8192 UTF-8 bytes. Approvals are never accepted through chat."
     )]
     async fn workflow_control(
         &self,
         Parameters(request): Parameters<ControlRequest>,
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
-        let command = match request.action {
-            WorkflowAction::Pause => ControlCommand::Pause,
-            WorkflowAction::Continue => ControlCommand::Continue,
-            WorkflowAction::Stop => ControlCommand::Stop,
+        let dir = match self.owned_run(&request.run_id, context.meta) {
+            Ok(dir) => dir,
+            Err(error) => return reply(Err(error)),
         };
-        reply(self.control(&request.run_id, command, context.meta).await)
+        let command = match control_command(&request) {
+            Ok(command) => command,
+            Err(error) => return reply(Err(error)),
+        };
+        reply(send_control(&request.run_id, &dir, &command).await)
     }
     #[tool(description = "List runs owned by this MCP caller and their current state.")]
     fn workflow_list(&self, context: RequestContext<RoleServer>) -> CallToolResult {
@@ -645,16 +794,6 @@ impl McpServer {
             ),
         }
     }
-    async fn control(
-        &self,
-        id: &str,
-        command: ControlCommand,
-        meta: rmcp::model::RequestMetaObject,
-    ) -> Result<serde_json::Value, String> {
-        let dir = self.owned_run(id, meta)?;
-        let status = control::send(&dir, &command).await?;
-        Ok(json!({"runId":id,"status":status}))
-    }
     async fn run_workflow(
         &self,
         request: RunWorkflowRequest,
@@ -720,7 +859,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         let mut instructions = String::from(
-            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run. Use workflow_result to read the durable outcome and limitations.",
+            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run, or inspect_agent, stop_agent, restart_agent and steer_agent with agent_id and generation for live agents. Inspect first to see whether steering is available and why; answer approvals only through the interactive owner interface, never chat. Use workflow_result to read the durable outcome and limitations.",
         );
         if self
             .tool_router

@@ -8,6 +8,8 @@ type Socket = WebSocketStream<DuplexStream>;
 
 #[path = "hardening_tests.rs"]
 mod hardening;
+#[path = "steering_tests.rs"]
+mod steering;
 
 async fn recv(ws: &mut Socket, method: &str) -> Value {
     let value: Value =

@@ -128,11 +128,7 @@ async fn handle(
             let state = state.lock().map_err(|_| "state lock poisoned")?;
             return serde_json::to_value(&*state).map_err(|e| e.to_string());
         }
-        tokio::task::spawn_blocking(move || {
-            handle_command(command, &dir, &scheduler, &state, &approvals)
-        })
-        .await
-        .map_err(|error| error.to_string())?
+        handle_command(command, &dir, &scheduler, &state, &approvals).await
     }
     .await;
     let value = result.unwrap_or_else(|error| serde_json::json!({"error":error}));
@@ -141,16 +137,75 @@ async fn handle(
     stream.write_all(&bytes).await.map_err(|e| e.to_string())
 }
 
-fn handle_command(
+async fn handle_command(
     command: ControlCommand,
     dir: &RunDir,
     scheduler: &Scheduler,
     state: &Mutex<RunnerState>,
     approvals: &ApprovalGate,
 ) -> Result<Value, String> {
+    let active = {
+        let state = state.lock().map_err(|_| "state lock poisoned")?;
+        reject_inactive_agent_action(&command, &state)?;
+        matches!(state.status.as_str(), "running" | "paused")
+    };
+    match command {
+        ControlCommand::InspectAgent { id, generation } => {
+            let status = scheduler.inspect_agent(&id, generation)?;
+            serde_json::to_value(status).map_err(|error| error.to_string())
+        }
+        ControlCommand::SteerAgent {
+            id,
+            generation,
+            message,
+        } => {
+            let outcome = scheduler.steer_agent(&id, generation, message).await?;
+            let response = wf_core::SteerResponse {
+                agent: outcome.status,
+                status: outcome.receipt,
+            };
+            serde_json::to_value(response).map_err(|error| error.to_string())
+        }
+        ControlCommand::StopAgent { id, generation } => {
+            scheduler.stop_agent_generation(&id, generation).await?;
+            runner_state_value(state)
+        }
+        ControlCommand::RestartAgent {
+            id,
+            generation,
+            model_override,
+            effort_override,
+        } => {
+            let overrides = wf_core::ModelDefaults {
+                model: model_override,
+                effort: effort_override,
+            };
+            scheduler
+                .restart_agent_generation(&id, generation, overrides)
+                .await?;
+            runner_state_value(state)
+        }
+        ControlCommand::Pause
+        | ControlCommand::Continue
+        | ControlCommand::Stop
+        | ControlCommand::Status
+        | ControlCommand::RegisterInteractive { .. }
+        | ControlCommand::RespondApproval { .. } => {
+            handle_run_command(command, dir, scheduler, state, approvals, active)
+        }
+    }
+}
+
+fn handle_run_command(
+    command: ControlCommand,
+    dir: &RunDir,
+    scheduler: &Scheduler,
+    state: &Mutex<RunnerState>,
+    approvals: &ApprovalGate,
+    active: bool,
+) -> Result<Value, String> {
     let mut state = state.lock().map_err(|_| "state lock poisoned")?;
-    reject_inactive_agent_action(&command, &state)?;
-    if matches!(state.status.as_str(), "running" | "paused") {
+    if active {
         let changed = match command {
             ControlCommand::Pause => {
                 scheduler.pause();
@@ -164,25 +219,6 @@ fn handle_command(
                 scheduler.stop();
                 false
             }
-            ControlCommand::StopAgent { id } => {
-                scheduler.stop_agent(&id)?;
-                false
-            }
-            ControlCommand::RestartAgent {
-                id,
-                model_override,
-                effort_override,
-            } => {
-                scheduler.restart_agent_with(
-                    &id,
-                    wf_core::ModelDefaults {
-                        model: model_override,
-                        effort: effort_override,
-                    },
-                )?;
-                false
-            }
-            ControlCommand::Status => false,
             ControlCommand::RegisterInteractive {
                 client_id,
                 ttl_secs,
@@ -191,12 +227,18 @@ fn handle_command(
                 false
             }
             ControlCommand::RespondApproval {
+                client_id,
                 request_id,
                 decision,
             } => {
-                approvals.respond(&request_id, decision)?;
+                approvals.respond(&client_id, &request_id, decision)?;
                 false
             }
+            ControlCommand::Status
+            | ControlCommand::InspectAgent { .. }
+            | ControlCommand::StopAgent { .. }
+            | ControlCommand::RestartAgent { .. }
+            | ControlCommand::SteerAgent { .. } => false,
         };
         if changed {
             state.paused = scheduler.is_paused();
@@ -207,6 +249,11 @@ fn handle_command(
     serde_json::to_value(&*state).map_err(|error| error.to_string())
 }
 
+fn runner_state_value(state: &Mutex<RunnerState>) -> Result<Value, String> {
+    let state = state.lock().map_err(|_| "state lock poisoned")?;
+    serde_json::to_value(&*state).map_err(|error| error.to_string())
+}
+
 fn reject_inactive_agent_action(
     command: &ControlCommand,
     state: &RunnerState,
@@ -214,8 +261,10 @@ fn reject_inactive_agent_action(
     if !matches!(state.status.as_str(), "running" | "paused")
         && matches!(
             command,
-            ControlCommand::StopAgent { .. }
+            ControlCommand::InspectAgent { .. }
+                | ControlCommand::StopAgent { .. }
                 | ControlCommand::RestartAgent { .. }
+                | ControlCommand::SteerAgent { .. }
                 | ControlCommand::RespondApproval { .. }
         )
     {
@@ -282,8 +331,8 @@ mod tests {
         }
     }
 
-    #[test]
-    fn control_rejects_agent_actions_on_terminal_run() -> Result<(), String> {
+    #[tokio::test]
+    async fn control_rejects_agent_actions_on_terminal_run() -> Result<(), String> {
         let root = tempfile::tempdir().map_err(|error| error.to_string())?;
         let dir =
             RunDir::create(root.path(), "terminal-control").map_err(|error| error.to_string())?;
@@ -301,20 +350,36 @@ mod tests {
         });
         let approvals = ApprovalGate::new(false, Duration::ZERO, Arc::new(Silent));
         for command in [
+            ControlCommand::InspectAgent {
+                id: "agent-1".into(),
+                generation: 1,
+            },
             ControlCommand::StopAgent {
                 id: "agent-1".into(),
+                generation: 1,
             },
             ControlCommand::RestartAgent {
                 id: "agent-1".into(),
+                generation: 1,
                 model_override: None,
                 effort_override: None,
             },
+            ControlCommand::SteerAgent {
+                id: "agent-1".into(),
+                generation: 1,
+                message: "focus".into(),
+            },
             ControlCommand::RespondApproval {
+                client_id: "operator".into(),
                 request_id: "unavailable".into(),
                 decision: wf_core::ApprovalDecision::Deny { reason: None },
             },
         ] {
-            assert!(handle_command(command, &dir, &scheduler, &state, &approvals).is_err());
+            assert!(
+                handle_command(command, &dir, &scheduler, &state, &approvals)
+                    .await
+                    .is_err()
+            );
         }
         Ok(())
     }
@@ -472,6 +537,7 @@ mod tests {
             let request_id = events.1.lock().unwrap().clone().unwrap();
             exchange(
                 ControlCommand::RespondApproval {
+                    client_id: "operator".into(),
                     request_id,
                     decision: ApprovalDecision::ApproveOnce,
                 },

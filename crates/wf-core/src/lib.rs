@@ -2,7 +2,10 @@
 
 mod backend;
 mod control;
-pub use control::{ApprovalDecision, ApprovalHandler, ApprovalRequest, ControlCommand};
+pub use control::{
+    AgentStatus, ApprovalDecision, ApprovalHandler, ApprovalRequest, ControlAudit, ControlCommand,
+    MAX_STEER_MESSAGE_BYTES, SteerReceipt, SteerRequest, SteerResponse, validate_steer_message,
+};
 mod events;
 mod key;
 mod session_lease;

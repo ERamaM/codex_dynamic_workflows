@@ -20,5 +20,5 @@ Selected: no live runner
 │                                                                                                                      │
 └──────────────────────────────────────────────────────────────────────────────────────────────────────────────────────┘
 ↑↓ move  Enter/→ open  Esc/← back  f filter
-p pause  x stop  r restart  s save  q close panel
-l logs  o result  R model/effort  c copy
+p pause  x stop  r restart  s save  q close panel  i inspect
+l logs  o result  R model/effort  c copy  m steer

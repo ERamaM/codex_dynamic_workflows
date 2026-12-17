@@ -71,11 +71,18 @@ impl ApprovalGate {
         let mut state = self.state.lock().map_err(|_| "approval state poisoned")?;
         let now = Instant::now();
         state.leases.retain(|_, expiry| *expiry > now);
+        if state.leases.is_empty() {
+            state.pending.clear();
+            state.granted.clear();
+        }
         if ttl == 0 {
-            state.leases.remove(&client);
+            if state.leases.remove(&client).is_some() {
+                state.pending.clear();
+                state.granted.clear();
+            }
         } else {
-            if state.leases.len() >= 64 && !state.leases.contains_key(&client) {
-                return Err("interactive client lease limit reached".into());
+            if !state.leases.is_empty() && !state.leases.contains_key(&client) {
+                return Err("another interactive client owns approvals".into());
             }
             state.leases.insert(client, now + Duration::from_secs(ttl));
         }
@@ -86,14 +93,19 @@ impl ApprovalGate {
 
     /// # Errors
     /// Reports an expired or unsupported response.
-    pub fn respond(&self, id: &str, decision: ApprovalDecision) -> Result<(), String> {
+    pub fn respond(
+        &self,
+        client: &str,
+        id: &str,
+        decision: ApprovalDecision,
+    ) -> Result<(), String> {
         if matches!(&decision, ApprovalDecision::Deny { reason: Some(reason) } if reason.len() > 512)
         {
             return Err("approval denial reason exceeds 512 bytes".into());
         }
         let mut state = self.state.lock().map_err(|_| "approval state poisoned")?;
         let now = Instant::now();
-        if state.expiry(now).is_none() {
+        if state.leases.get(client).is_none_or(|expiry| *expiry <= now) {
             return Err("interactive client lease expired".into());
         }
         let pending = state
@@ -318,7 +330,13 @@ mod tests {
             RunEvent::ApprovalRequested { request_id, .. } => request_id.clone(),
             other => panic!("unexpected event: {other:?}"),
         };
-        gate.respond(&id, ApprovalDecision::ApproveOnce).unwrap();
+        assert!(gate.register("other".into(), 15).is_err());
+        assert!(
+            gate.respond("other", &id, ApprovalDecision::ApproveOnce)
+                .is_err()
+        );
+        gate.respond("operator", &id, ApprovalDecision::ApproveOnce)
+            .unwrap();
         assert_eq!(awaiting.await.unwrap(), ApprovalDecision::ApproveOnce);
         assert!(matches!(
             events.entries.lock().unwrap().last(),
@@ -327,7 +345,10 @@ mod tests {
                 ..
             })
         ));
-        assert!(gate.respond(&id, ApprovalDecision::ApproveOnce).is_err());
+        assert!(
+            gate.respond("operator", &id, ApprovalDecision::ApproveOnce)
+                .is_err()
+        );
     }
 
     #[tokio::test(start_paused = true)]

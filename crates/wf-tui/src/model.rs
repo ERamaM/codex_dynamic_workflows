@@ -104,6 +104,10 @@ impl AgentModel {
         self.spec.label.as_deref().unwrap_or(&self.id)
     }
     #[must_use]
+    pub fn generation(&self) -> u32 {
+        self.attempt.max(1)
+    }
+    #[must_use]
     pub fn tokens(&self) -> u64 {
         self.usage.gross_total()
     }

@@ -197,6 +197,9 @@ impl EngineHost for ChildHost {
     fn child_event(&self, event: RunEvent) -> wf_core::PersistFuture<'_> {
         self.parent.child_event(event)
     }
+    fn control_audit(&self, audit: wf_core::ControlAudit) -> wf_core::PersistFuture<'_> {
+        self.parent.control_audit(audit)
+    }
     fn start_resolved_report(
         &self,
         spec: AgentSpec,

@@ -120,6 +120,9 @@ guardarse y reanudarse desde un agente fallido o detenido.
 | `p`, `x`, `r`, `R` | Pausar o continuar, detener, reintentar y ajustar modelo o esfuerzo para el reintento. Las acciones de parada y reanudación muestran confirmación cuando procede. |
 | `s`, `1` / `2`, `q` | Guardar en proyecto o personal y cerrar el panel. El runner sigue activo al cerrar. |
 
+Las acciones por agente usan `agent_id` estable y `generation`; la vista muestra
+solo los controles disponibles y su motivo (`canSteer` y `reason`).
+
 ## Agentes desde Codex
 
 Pide explícitamente `$workflow` con alcance y criterio de terminación. Ejemplo:
@@ -143,7 +146,34 @@ Read-only es el techo por defecto; las escrituras requieren autorización y pued
 aislarse en worktrees, que se conservan si tienen cambios y no se fusionan solos.
 
 El lanzamiento devuelve un comando manual si el panel queda cerrado.
-`workflow_control` usa el `runId` y la acción `pause`, `continue` o `stop`.
+`workflow_control` usa el `runId` y conserva `pause`, `continue` y `stop`.
+Para agentes vivos añade `inspect_agent`, `stop_agent`, `restart_agent` y
+`steer_agent`, siempre con `agent_id` estable y `generation` (empieza en 1 y
+sube en cada reintento o reinicio). `inspect_agent` devuelve estado, fase,
+último tipo de actividad, `canSteer` y `reason` para mostrar qué controles hay
+y por qué; `steer_agent` acepta un mensaje de 1 a 8192 bytes UTF-8 y devuelve
+`accepted`, `unsupported`, `uncertain` o `rejected` (no reenvíes `uncertain`).
+Solo `restart_agent` admite `model_override` y `effort_override` explícitos y
+validados. Estas acciones exigen una ejecución viva del llamante propietario;
+las aprobaciones siguen limitadas al propietario interactivo con petición
+vigente y nunca se aprueban por chat ni por el planificador.
+
+También se puede operar desde la CLI con el `runId` explícito:
+
+```powershell
+& $wf inspect-agent $id agent-1 1
+& $wf stop-agent $id agent-1 1
+& $wf restart-agent $id agent-1 1 --model-override gpt-6-luna --effort-override high
+& $wf steer-agent $id agent-1 1 "Revisa solo el borde de error"
+```
+
+```bash
+"$wf" inspect-agent "$id" agent-1 1
+"$wf" stop-agent "$id" agent-1 1
+"$wf" restart-agent "$id" agent-1 1 --model-override gpt-6-luna --effort-override high
+"$wf" steer-agent "$id" agent-1 1 "Revisa solo el borde de error"
+```
+
 En Codex directo, `workflow_wait` recibe el resultado en el turno actual.
 Cada espera dura 45 segundos por defecto. La skill informa tras 20 esperas
 agotadas, y el runner sigue. `codex-wf session` permite avisos a una sesión

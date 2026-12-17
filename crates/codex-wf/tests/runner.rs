@@ -8,7 +8,8 @@ use codex_wf::{
 use std::os::unix::fs::PermissionsExt;
 use std::{sync::Arc, time::Duration};
 use wf_core::{
-    AgentOutcome, RunStatus,
+    AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendFuture, RunStatus, SteerReceipt,
+    SteerRequest,
     fake::{FakeBackend, FakePlan},
 };
 use wf_store::RunDir;
@@ -391,6 +392,7 @@ async fn pause_continue_stop_and_restart_work_over_control_channel() {
                 &dir,
                 &ControlCommand::RestartAgent {
                     id: "agent-1".into(),
+                    generation: 1,
                     model_override: None,
                     effort_override: None,
                 },
@@ -554,6 +556,7 @@ async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
                 &dir,
                 &ControlCommand::RestartAgent {
                     id: "agent-1".into(),
+                    generation: 1,
                     model_override: Some("override-fixture".into()),
                     effort_override: Some("low".into()),
                 },
@@ -574,6 +577,7 @@ async fn stop_agent_does_not_stop_other_agents_and_restart_really_runs_again() {
                 &dir,
                 &ControlCommand::StopAgent {
                     id: "agent-1".into(),
+                    generation: 2,
                 },
             )
             .await
@@ -870,6 +874,179 @@ fn cli_apply_check_and_apply_patches_from_preserved_worktree() {
         std::fs::read_to_string(repo.join("other.txt")).unwrap(),
         "keep"
     );
+}
+
+struct SteeringRunnerBackend {
+    attempts: tokio::sync::watch::Sender<usize>,
+    messages: std::sync::Mutex<Vec<String>>,
+    wait_for_steer: bool,
+    release: tokio::sync::Notify,
+}
+
+impl AgentBackend for SteeringRunnerBackend {
+    fn supports_steer(&self) -> bool {
+        true
+    }
+
+    fn run(
+        &self,
+        _spec: AgentSpec,
+        _events: tokio::sync::mpsc::Sender<AgentEvent>,
+        _cancel: tokio_util::sync::CancellationToken,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        Box::pin(async {
+            AgentOutcome::Completed {
+                text: "direct".into(),
+                value: None,
+                worktree: None,
+            }
+        })
+    }
+
+    fn run_controlled(
+        &self,
+        _spec: AgentSpec,
+        events: tokio::sync::mpsc::Sender<AgentEvent>,
+        cancel: tokio_util::sync::CancellationToken,
+        mut steering: tokio::sync::mpsc::Receiver<SteerRequest>,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        Box::pin(async move {
+            let attempt = (*self.attempts.borrow()).saturating_add(1);
+            self.attempts.send_replace(attempt);
+            let _ = events
+                .send(AgentEvent::Started {
+                    session_id: None,
+                    effective_model: None,
+                    effective_effort: None,
+                })
+                .await;
+            if self.wait_for_steer {
+                tokio::select! {
+                    () = cancel.cancelled() => return AgentOutcome::Stopped,
+                    Some(request) = steering.recv() => {
+                        self.messages.lock().unwrap().push(request.message);
+                        let _ = request.reply.send(SteerReceipt::Accepted);
+                    }
+                }
+                tokio::select! {
+                    () = cancel.cancelled() => return AgentOutcome::Stopped,
+                    () = self.release.notified() => {}
+                }
+            }
+            AgentOutcome::Completed {
+                text: format!("attempt-{attempt}"),
+                value: None,
+                worktree: None,
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn control_steering_is_generation_bound_audited_and_invalidates_resume() {
+    tokio::task::LocalSet::new()
+        .run_until(async {
+            let root = tempfile::tempdir().unwrap();
+            let dir = prepare_run(
+                root.path(),
+                "export const meta={name:'steer',description:'control fixture'}; return await agent('work');",
+                &config(root.path()),
+            )
+            .unwrap();
+            let (attempts, mut attempt_rx) = tokio::sync::watch::channel(0);
+            let backend = Arc::new(SteeringRunnerBackend {
+                attempts,
+                messages: std::sync::Mutex::new(Vec::new()),
+                wait_for_steer: true,
+                release: tokio::sync::Notify::new(),
+            });
+            let task_dir = dir.clone();
+            let task_backend = backend.clone();
+            let task = tokio::task::spawn_local(async move {
+                execute(task_dir, task_backend).await
+            });
+            tokio::time::timeout(Duration::from_secs(5), async {
+                loop {
+                    if *attempt_rx.borrow_and_update() >= 1 {
+                        break;
+                    }
+                    attempt_rx.changed().await.unwrap();
+                }
+            })
+            .await
+            .unwrap();
+            let status = control::send(
+                &dir,
+                &ControlCommand::InspectAgent {
+                    id: "agent-1".into(),
+                    generation: 1,
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(status["id"], "agent-1");
+            assert_eq!(status["generation"], 1);
+            assert_eq!(status["state"], "running");
+            assert_eq!(status["canSteer"], true);
+            assert!(status.get("phase").is_some());
+
+            let secret = "private steering text";
+            let steered = control::send(
+                &dir,
+                &ControlCommand::SteerAgent {
+                    id: "agent-1".into(),
+                    generation: 1,
+                    message: secret.into(),
+                },
+            )
+            .await
+            .unwrap();
+            assert_eq!(steered["status"], "accepted");
+            assert_eq!(steered["generation"], 1);
+            {let messages = backend.messages.lock().unwrap();
+            assert_eq!(messages.len(), 1);
+            assert_eq!(messages[0], secret);
+            }
+            backend.release.notify_one();
+            let first = tokio::time::timeout(Duration::from_secs(5), task)
+                .await
+                .unwrap()
+                .unwrap()
+                .unwrap();
+            assert_eq!(first.status, RunStatus::Completed);
+            assert_eq!(first.result, "attempt-1");
+
+            let events = wf_store::read_events(&dir).unwrap();
+            assert!(!serde_json::to_string(&events).unwrap().contains(secret));
+            let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+            let mut receipts = vec![];
+            for entry in &entries {
+                if let wf_store::JournalEntry::HostRead { read, .. } = entry
+                    && let Some(audit) = wf_core::ControlAudit::from_host_read(read).unwrap()
+                {
+                    receipts.push(audit.receipt.clone());
+                    assert_eq!(audit.action, "steer");
+
+                    assert_eq!(audit.generation, 1);
+                    assert!(audit.message_sha256.as_deref().is_some_and(|hash| hash.len() == 64));
+                }
+            }
+            assert_eq!(receipts, ["uncertain","accepted"]);
+            assert!(!serde_json::to_string(&entries).unwrap().contains(secret));
+
+            let (second_attempts, _second_rx) = tokio::sync::watch::channel(0);
+            let second = Arc::new(SteeringRunnerBackend {
+                attempts: second_attempts,
+                messages: std::sync::Mutex::new(Vec::new()),
+                wait_for_steer: false,
+                release: tokio::sync::Notify::new(),
+            });
+            let resumed = execute(dir, second.clone()).await.unwrap();
+            assert_eq!(resumed.status, RunStatus::Completed);
+            assert_eq!(resumed.result, "attempt-1");
+            assert_eq!(*second.attempts.borrow(), 1);
+        })
+        .await;
 }
 
 #[tokio::test]

@@ -119,6 +119,11 @@ pub trait EngineHost: Send + Sync {
     fn child_event(&self, _event: wf_core::RunEvent) -> wf_core::PersistFuture<'_> {
         Box::pin(async { Ok(()) })
     }
+
+    /// Persist a private, hash-only control audit record through the host.
+    fn control_audit(&self, _audit: wf_core::ControlAudit) -> wf_core::PersistFuture<'_> {
+        Box::pin(async { Ok(()) })
+    }
     fn fatal(&self, _message: &str) {}
     fn phase(&self, title: &str);
     fn log(&self, message: &str);

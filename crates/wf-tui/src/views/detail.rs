@@ -1,5 +1,5 @@
 use super::RenderState;
-use crate::{AgentModel, RunModel, theme};
+use crate::{AgentModel, AgentState, RunModel, theme};
 use ratatui::{Frame, layout::Rect, text::Line, widgets::Paragraph};
 use wf_core::AgentOutcome;
 fn preview(text: &str, expanded: bool) -> String {
@@ -27,10 +27,34 @@ fn confirmed_telemetry(agent: &AgentModel, lines: &mut Vec<Line<'static>>) {
     }
 }
 
-fn content(agent: &AgentModel, expanded: bool, monochrome: bool) -> Vec<Line<'static>> {
+fn controls_line(agent: &AgentModel, read_only: bool) -> &'static str {
+    if read_only {
+        return "Controls unavailable: read-only (no live runner).";
+    }
+    match agent.state {
+        AgentState::Running => "Controls available: inspect, stop, restart, steer.",
+        AgentState::Queued => "Controls available: inspect, stop, restart (steer needs running).",
+        AgentState::Completed => "Controls unavailable: agent is completed.",
+        AgentState::Failed => "Controls unavailable: agent failed; use R to retry.",
+        AgentState::Stopped => "Controls unavailable: agent is stopped; use R to retry.",
+    }
+}
+
+fn content(
+    agent: &AgentModel,
+    expanded: bool,
+    monochrome: bool,
+    read_only: bool,
+) -> Vec<Line<'static>> {
     let mut lines = vec![
         theme::agent_line(agent, monochrome),
-        Line::raw(format!("Attempt {}", agent.attempt)),
+        Line::raw(format!(
+            "Attempt {} · generation {}",
+            agent.attempt,
+            agent.generation()
+        )),
+        Line::raw(theme::line(&format!("Phase: {}", agent.phase))),
+        Line::raw(theme::line(controls_line(agent, read_only))),
         Line::raw(theme::line(&selected_model(agent))),
     ];
     if let Some(effort) = &agent.confirmed_effort {
@@ -184,20 +208,34 @@ fn activity_lines(agent: &AgentModel, expanded: bool) -> Vec<Line<'static>> {
         }
         lines.extend(label.lines().map(|s| Line::raw(s.to_owned())));
     }
-    lines.push(Line::raw(theme::line(&format!(
+    let trace = Line::raw(theme::line(&format!(
         "Full trace [t]: agents/{}.jsonl",
         agent.id
-    ))));
+    )));
+    if expanded {
+        lines.insert(1, trace);
+    } else {
+        lines.push(trace);
+    }
     lines
 }
-fn wrapped(agent: &AgentModel, expanded: bool, monochrome: bool, width: u16) -> Vec<Line<'static>> {
+fn wrapped(
+    agent: &AgentModel,
+    expanded: bool,
+    monochrome: bool,
+    read_only: bool,
+    width: u16,
+) -> Vec<Line<'static>> {
     let mut output = vec![];
     let options = textwrap::Options::new(usize::from(width.max(1)))
         .break_words(true)
         .wrap_algorithm(textwrap::WrapAlgorithm::FirstFit)
         .word_separator(textwrap::WordSeparator::AsciiSpace)
         .word_splitter(textwrap::WordSplitter::NoHyphenation);
-    for (index, line) in content(agent, expanded, monochrome).into_iter().enumerate() {
+    for (index, line) in content(agent, expanded, monochrome, read_only)
+        .into_iter()
+        .enumerate()
+    {
         let text = line.to_string();
         let chunks = textwrap::wrap(&text, &options);
         let style = if index == 0 {
@@ -232,6 +270,7 @@ struct DetailKey {
     agent: String,
     revision: u64,
     expanded: bool,
+    read_only: bool,
     width: u16,
 }
 
@@ -241,6 +280,7 @@ impl DetailCache {
         run: &str,
         agent: &AgentModel,
         expanded: bool,
+        read_only: bool,
         width: u16,
     ) -> std::sync::Arc<[Line<'static>]> {
         let mut cached = self.cached.borrow_mut();
@@ -249,17 +289,20 @@ impl DetailCache {
             && key.agent == agent.id
             && key.revision == agent.revision
             && key.expanded == expanded
+            && key.read_only == read_only
             && key.width == width
         {
             return lines.clone();
         }
-        let lines: std::sync::Arc<[Line<'static>]> = wrapped(agent, expanded, true, width).into();
+        let lines: std::sync::Arc<[Line<'static>]> =
+            wrapped(agent, expanded, true, read_only, width).into();
         *cached = Some((
             DetailKey {
                 run: run.into(),
                 agent: agent.id.clone(),
                 revision: agent.revision,
                 expanded,
+                read_only,
                 width,
             },
             lines.clone(),
@@ -282,9 +325,10 @@ pub(super) fn render(
         return;
     };
     let width = area.width.saturating_sub(2);
+    let read_only = state.read_only();
     let lines = state.detail.map_or_else(
-        || wrapped(agent, state.expanded, true, width).into(),
-        |cache| cache.lines(&model.run_id, agent, state.expanded, width),
+        || wrapped(agent, state.expanded, true, read_only, width).into(),
+        |cache| cache.lines(&model.run_id, agent, state.expanded, read_only, width),
     );
     super::text_view(
         frame,
@@ -312,8 +356,8 @@ mod tests {
             defaults: None,
         });
         let cache = DetailCache::default();
-        let initial = cache.lines("run", &run.agents["a"], false, 58);
-        let redraw = cache.lines("run", &run.agents["a"], false, 58);
+        let initial = cache.lines("run", &run.agents["a"], false, false, 58);
+        let redraw = cache.lines("run", &run.agents["a"], false, false, 58);
         assert!(std::sync::Arc::ptr_eq(&initial, &redraw));
         run.apply(&RunEvent::AgentUpdate {
             id: "a".into(),
@@ -321,7 +365,7 @@ mod tests {
                 message: "changed".into(),
             },
         });
-        let changed = cache.lines("run", &run.agents["a"], false, 58);
+        let changed = cache.lines("run", &run.agents["a"], false, false, 58);
         assert!(!std::sync::Arc::ptr_eq(&initial, &changed));
         assert!(changed.iter().any(|row| row.to_string() == "changed"));
     }

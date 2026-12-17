@@ -165,20 +165,17 @@ async fn web_ui_streams_run_events_over_sse_and_proxies_control_commands() {
             .unwrap();
     outcome.unwrap();
     let seen = controls.0.lock().unwrap();
-    assert!(seen.iter().any(|command| matches!(
-        command,
-        ControlCommand::RegisterInteractive { ttl_secs: 15, .. }
-    )));
+    assert!(
+        !seen
+            .iter()
+            .any(|command| matches!(command, ControlCommand::RegisterInteractive { .. }))
+    );
     assert_eq!(
         seen.iter()
             .filter(|command| **command == ControlCommand::Pause)
             .count(),
         1
     );
-    assert!(seen.iter().any(|command| matches!(
-        command,
-        ControlCommand::RegisterInteractive { ttl_secs: 0, .. }
-    )));
 }
 
 #[tokio::test]
@@ -321,4 +318,173 @@ async fn web_ui_retries_transient_accept_errors_and_clears_state_on_resume() {
     assert!(resume.contains("clearAgents();"));
     assert!(resume.contains("clearRequests();"));
     assert!(PAGE.contains("history.replaceState"));
+}
+
+#[tokio::test]
+async fn web_ui_forwards_agent_controls_with_generation_and_rejects_approval_responses() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-agent-controls").unwrap();
+    let (dashboard, controls) = fixture(dir).await;
+    let cases = [
+        (
+            json!({"command":"inspect_agent","id":"agent-1","generation":2}),
+            ControlCommand::InspectAgent {
+                id: "agent-1".into(),
+                generation: 2,
+            },
+        ),
+        (
+            json!({"command":"stop_agent","id":"agent-1","generation":2}),
+            ControlCommand::StopAgent {
+                id: "agent-1".into(),
+                generation: 2,
+            },
+        ),
+        (
+            json!({"command":"restart_agent","id":"agent-1","generation":2,"model_override":"gpt-test","effort_override":"high"}),
+            ControlCommand::RestartAgent {
+                id: "agent-1".into(),
+                generation: 2,
+                model_override: Some("gpt-test".into()),
+                effort_override: Some("high".into()),
+            },
+        ),
+        (
+            json!({"command":"steer_agent","id":"agent-1","generation":2,"message":"focus on auth"}),
+            ControlCommand::SteerAgent {
+                id: "agent-1".into(),
+                generation: 2,
+                message: "focus on auth".into(),
+            },
+        ),
+    ];
+    for (body, expected) in cases {
+        let raw = body.to_string();
+        let response = request(
+            &dashboard,
+            format!(
+                "POST /control HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nX-Codex-Wf-Token: {}\r\nContent-Length: {}\r\n\r\n{raw}",
+                dashboard.address,
+                dashboard.address,
+                dashboard.token,
+                raw.len()
+            ),
+        )
+        .await;
+        assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+        let seen = controls.0.lock().unwrap();
+        assert_eq!(seen.last(), Some(&expected), "{response}");
+    }
+    let before = controls.0.lock().unwrap().len();
+    for body in [
+        json!({"command":"respond_approval","client_id":"operator","request_id":"approval-1","decision":{"type":"approve_once"}}),
+        json!({"command":"stop_agent","id":"agent-1"}),
+    ] {
+        let raw = body.to_string();
+        let response = request(
+            &dashboard,
+            format!(
+                "POST /control HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nX-Codex-Wf-Token: {}\r\nContent-Length: {}\r\n\r\n{raw}",
+                dashboard.address,
+                dashboard.address,
+                dashboard.token,
+                raw.len()
+            ),
+        )
+        .await;
+        if raw.contains("respond_approval") {
+            assert!(response.starts_with("HTTP/1.1 403"), "{response}");
+            assert!(response.contains("interactive owner"), "{response}");
+        } else {
+            assert!(response.starts_with("HTTP/1.1 400"), "{response}");
+            assert!(response.contains("Invalid control request"), "{response}");
+        }
+    }
+    assert_eq!(controls.0.lock().unwrap().len(), before);
+}
+
+#[tokio::test]
+async fn web_ui_derives_generation_and_has_no_script_injection_or_approval_actions() {
+    for needle in [
+        "inspect_agent",
+        "stop_agent",
+        "restart_agent",
+        "steer_agent",
+        "generation",
+        "canSteer",
+        "reason",
+        "accepted",
+        "unsupported",
+        "uncertain",
+        "rejected",
+        "Controls unavailable",
+        "Steer message",
+    ] {
+        assert!(PAGE.contains(needle), "missing {needle}");
+    }
+    for forbidden in [
+        "respond_approval",
+        "approve_once",
+        "approve_for_agent",
+        "innerHTML",
+        "outerHTML",
+        "insertAdjacentHTML",
+        "document.write",
+        "eval(",
+        "new Function",
+    ] {
+        assert!(!PAGE.contains(forbidden), "forbidden {forbidden}");
+    }
+    let started = PAGE
+        .split_once("case \"agent_started\":")
+        .unwrap()
+        .1
+        .split_once("break;")
+        .unwrap()
+        .0;
+    assert!(started.contains("event.attempt"));
+    assert!(started.contains("generation"));
+    let retry = PAGE
+        .split_once("case \"retry\":")
+        .unwrap()
+        .1
+        .split_once("break;")
+        .unwrap()
+        .0;
+    assert!(retry.contains("event.attempt"));
+    assert!(retry.contains("generation"));
+}
+
+#[tokio::test]
+async fn web_ui_surfaces_explicit_control_errors() {
+    struct FailingControls;
+    impl Controls for FailingControls {
+        fn send(&self, _command: ControlCommand) -> BackendFuture<'_, Result<Value, String>> {
+            Box::pin(async { Err("agent generation is stale".into()) })
+        }
+    }
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-error").unwrap();
+    let bound = bind(0).await.unwrap();
+    let dashboard = Dashboard {
+        address: bound.local_addr().unwrap(),
+        token: "0".repeat(64),
+        dir,
+        controls: Arc::new(FailingControls),
+        streams: Semaphore::new(STREAM_LIMIT),
+    };
+    let action = r#"{"command":"steer_agent","id":"agent-1","generation":1,"message":"go"}"#;
+    let response = request(
+        &dashboard,
+        format!(
+            "POST /control HTTP/1.1\r\nHost: {}\r\nOrigin: http://{}\r\nX-Codex-Wf-Token: {}\r\nContent-Length: {}\r\n\r\n{action}",
+            dashboard.address,
+            dashboard.address,
+            dashboard.token,
+            action.len()
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 409"), "{response}");
+    assert!(response.contains("agent generation is stale"), "{response}");
 }

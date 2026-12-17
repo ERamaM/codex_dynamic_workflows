@@ -23,6 +23,7 @@ struct Entry {
 }
 #[derive(Debug)]
 pub struct WatchState {
+    client_id: String,
     pub app: App,
     root: PathBuf,
     only: Option<String>,
@@ -35,6 +36,7 @@ impl WatchState {
     /// Reports invalid run selection, complete corrupt logs and filesystem failures.
     pub fn open(root: &Path, only: Option<&str>) -> Result<Self, String> {
         let mut state = Self {
+            client_id: uuid::Uuid::new_v4().to_string(),
             app: App::new(vec![]),
             root: root.into(),
             only: only.map(str::to_owned),
@@ -160,7 +162,43 @@ impl WatchState {
             .ok_or("selected execution disappeared")?
             .dir
             .clone();
-        control::send(&dir, command).await?;
+        let bound;
+        let command = if let ControlCommand::RespondApproval {
+            request_id,
+            decision,
+            ..
+        } = command
+        {
+            bound = ControlCommand::RespondApproval {
+                client_id: self.client_id.clone(),
+                request_id: request_id.clone(),
+                decision: decision.clone(),
+            };
+            &bound
+        } else {
+            command
+        };
+        let response = control::send(&dir, command).await?;
+        if matches!(
+            command,
+            ControlCommand::InspectAgent { .. } | ControlCommand::SteerAgent { .. }
+        ) {
+            let agent: wf_core::AgentStatus =
+                serde_json::from_value(response.clone()).map_err(|e| e.to_string())?;
+            self.app.notice = Some(format!(
+                "{} #{}: {} / {} / {}. {}",
+                agent.id,
+                agent.generation,
+                response["status"].as_str().unwrap_or(&agent.state),
+                agent.phase.as_deref().unwrap_or("-"),
+                agent.activity.as_deref().unwrap_or("-"),
+                agent.reason.as_deref().unwrap_or(if agent.can_steer {
+                    "Steer available"
+                } else {
+                    "Steer unavailable"
+                })
+            ));
+        }
         Ok(())
     }
     fn interactive_target(&self) -> Option<RunDir> {
@@ -292,7 +330,7 @@ pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
     let mut watch = WatchState::open(root, only)?;
     let mut session = Session::enter().map_err(|e| e.to_string())?;
     let (target, changes) = tokio::sync::watch::channel(None);
-    let worker = tokio::spawn(keep_interactive(changes));
+    let worker = tokio::spawn(keep_interactive(changes, watch.client_id.clone()));
     let result = watch_loop(&mut watch, &mut session, &target).await;
     drop(target);
     let finished = session.finish().map_err(|error| error.to_string());
@@ -399,8 +437,10 @@ impl Drop for RetryTask {
     }
 }
 
-async fn keep_interactive(mut target: tokio::sync::watch::Receiver<Option<RunDir>>) {
-    let client = uuid::Uuid::new_v4().to_string();
+async fn keep_interactive(
+    mut target: tokio::sync::watch::Receiver<Option<RunDir>>,
+    client: String,
+) {
     let mut expiry = tokio::time::interval(Duration::from_secs(5));
     expiry.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     let mut current: Option<RunDir> = None;

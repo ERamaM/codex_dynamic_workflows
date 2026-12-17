@@ -37,6 +37,8 @@ button:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 button:disabled { color: var(--muted); opacity: .65; cursor: default; }
 #stop, .deny { color: var(--error); }
 .feedback { min-height: 1.5rem; color: var(--warning); font-size: .875rem; margin: .75rem 0; }
+[data-tone="error"].feedback { color: var(--error); }
+[data-tone="success"].feedback { color: var(--success); }
 section { padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; background: var(--surface); min-width: 0; }
 section[hidden] { display: none; }
 #approvals { border-color: #8f6f44; margin-bottom: .85rem; }
@@ -48,11 +50,17 @@ li:first-child { padding-top: 0; border: 0; }
 li:last-child { padding-bottom: 0; }
 .agent { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: .5rem; align-items: start; }
 .agent strong, .agent small { display: block; overflow-wrap: anywhere; }
+.agent-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; max-width: 22rem; }
+.agent-actions input { border: 1px solid var(--border); border-radius: .5rem; min-height: 2.75rem; padding: .45rem .6rem; background: var(--bg); color: var(--text); font: inherit; font-size: .85rem; min-width: 0; flex: 1 1 10rem; }
+.agent-actions input:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+.availability { color: var(--muted); }
 pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83rem/1.55 ui-monospace, monospace; }
 .scroll { max-height: 60vh; overflow: auto; }
 @media (max-width: 48rem) {
   main { padding: 1.25rem 0; }
   .layout { grid-template-columns: minmax(0, 1fr); }
+  .agent { grid-template-columns: minmax(0, 1fr); }
+  .agent-actions { justify-content: flex-start; max-width: none; }
   .scroll { max-height: 45vh; }
 }
 </style>
@@ -82,6 +90,7 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
   </section>
   <section id="approvals" aria-labelledby="approval-title" hidden>
     <h2 id="approval-title">Pending approvals</h2>
+    <p class="subtitle">Approval decisions are accepted only from the current interactive terminal owner. This web view cannot answer them.</p>
     <ul id="requests"></ul>
   </section>
   <div class="layout">
@@ -113,11 +122,18 @@ let ready = false;
 let runStatus = "Loading run";
 let attempt = 0;
 let needsResult = false;
+let currentPhase = "";
 
 function text(tag, value) {
   const node = document.createElement(tag);
   node.textContent = value;
   return node;
+}
+
+function feedback(message, tone = "") {
+  const node = byId("feedback");
+  node.textContent = message;
+  node.dataset.tone = tone;
 }
 
 function badge(id, label, tone = "") {
@@ -126,14 +142,34 @@ function badge(id, label, tone = "") {
   node.dataset.tone = tone;
 }
 
+function availabilityText(entry, live) {
+  if (!ready) return "Controls unavailable: connecting to the run.";
+  if (!live) return "Controls unavailable: the run is not live.";
+  if (!entry.running) {
+    const reason = entry.reason || "agent is not running";
+    return "Available: inspect. Unavailable: stop, restart, steer — " + reason + ".";
+  }
+  if (entry.canSteer === false) {
+    const reason = entry.reason || "backend does not support steering";
+    return "Available: inspect, stop, restart. Steer unavailable: " + reason + ".";
+  }
+  if (entry.reason) return "Available: inspect, stop, restart, steer — " + entry.reason + ".";
+  return "Available: inspect, stop, restart, steer.";
+}
+
 function refreshControls() {
   byId("pause").disabled = !ready || runStatus !== "Running";
   byId("continue").disabled = !ready || runStatus !== "Paused";
   byId("stop").disabled = !ready || !["Running", "Paused"].includes(runStatus);
-  const live = ["Running", "Paused"].includes(runStatus);
-  for (const agent of agents.values()) agent.restart.disabled = !ready || !live || !agent.running;
-  for (const row of requests.values()) {
-    for (const button of row.querySelectorAll("button")) button.disabled = !ready || !live;
+  const live = ready && ["Running", "Paused"].includes(runStatus);
+  for (const entry of agents.values()) {
+    entry.inspect.disabled = !live;
+    entry.stop.disabled = !live || !entry.running;
+    entry.restart.disabled = !live || !entry.running;
+    const steerAllowed = entry.canSteer !== false;
+    entry.steerInput.disabled = !live || !entry.running || !steerAllowed || entry.steerBusy;
+    entry.steer.disabled = !live || !entry.running || !steerAllowed || entry.steerBusy;
+    entry.availability.textContent = availabilityText(entry, live);
   }
 }
 
@@ -144,36 +180,37 @@ function setRunStatus(label, tone) {
 }
 
 async function command(payload) {
-  byId("feedback").textContent = "";
+  feedback("");
   try {
     const response = await fetch("/control", {
       method: "POST",
       headers: {"X-Codex-Wf-Token": token, "Content-Type": "application/json"},
       body: JSON.stringify(payload)
     });
+    const body = await response.json().catch(() => ({}));
     if (!response.ok) {
-      const body = await response.json().catch(() => ({}));
       throw new Error(body.error ?? "Control request failed (" + response.status + ")");
     }
+    return body;
   } catch (error) {
-    byId("feedback").textContent = error.message;
+    feedback(error.message, "error");
+    return null;
   }
 }
 
-function button(label, action) {
-  const node = text("button", label);
-  node.onclick = async () => {
-    node.disabled = true;
-    await command(action);
+byId("pause").onclick = async () => {
+  await command({command: "pause"});
+  refreshControls();
+};
+byId("continue").onclick = async () => {
+  await command({command: "continue"});
+  refreshControls();
+};
+byId("stop").onclick = async () => {
+  if (confirm("Stop this workflow run?")) {
+    await command({command: "stop"});
     refreshControls();
-  };
-  return node;
-}
-
-byId("pause").onclick = () => command({command: "pause"});
-byId("continue").onclick = () => command({command: "continue"});
-byId("stop").onclick = () => {
-  if (confirm("Stop this workflow run?")) command({command: "stop"});
+  }
 };
 byId("detail").onclick = () => {
   const panel = byId("detail-panel");
@@ -201,44 +238,173 @@ function activity(label, detail) {
   byId("activity-empty").hidden = true;
 }
 
+function applyAgentStatus(entry, raw) {
+  const status = raw && typeof raw === "object" && raw.agent && typeof raw.agent === "object"
+    ? raw.agent
+    : raw;
+  if (!status || typeof status !== "object") return;
+  if (typeof status.id === "string") entry.observedId = status.id;
+  if (typeof status.generation === "number") entry.inspectedGeneration = status.generation;
+  if (typeof status.state === "string") entry.observedState = status.state;
+  if (typeof status.phase === "string") {
+    entry.phase = status.phase;
+    entry.phaseLine.textContent = "Phase: " + status.phase;
+  }
+  if (typeof status.activity === "string") entry.activity = status.activity;
+  if (typeof status.canSteer === "boolean") entry.canSteer = status.canSteer;
+  if (typeof status.reason === "string") entry.reason = status.reason;
+  const lines = [
+    "id: " + (typeof status.id === "string" ? status.id : entry.id),
+    "generation: " + (typeof status.generation === "number" ? status.generation : entry.generation),
+    "state: " + (typeof status.state === "string" ? status.state : (entry.running ? "running" : "unknown")),
+    "phase: " + (typeof status.phase === "string" ? status.phase : (entry.phase || "unassigned")),
+    "activity: " + (typeof status.activity === "string" ? status.activity : "none"),
+    "canSteer: " + (typeof status.canSteer === "boolean" ? (status.canSteer ? "yes" : "no") : "unknown"),
+    "reason: " + (typeof status.reason === "string" && status.reason ? status.reason : "none")
+  ];
+  entry.detail.textContent = lines.join("\n");
+  entry.detail.hidden = false;
+  refreshControls();
+}
+
+async function inspectAgent(entry) {
+  const response = await command({
+    command: "inspect_agent",
+    id: entry.id,
+    generation: entry.generation
+  });
+  if (!response) return;
+  applyAgentStatus(entry, response);
+}
+
+function steerStatus(response) {
+  const candidates = [response?.status, response?.steer, response?.receipt?.status];
+  for (const candidate of candidates) {
+    if (["accepted", "unsupported", "uncertain", "rejected"].includes(candidate)) {
+      return candidate;
+    }
+  }
+  return "rejected";
+}
+
+async function steerAgent(entry) {
+  const message = entry.steerInput.value;
+  const bytes = new TextEncoder().encode(message).length;
+  if (bytes < 1 || bytes > 8192) {
+    feedback("Steer message must be 1 to 8192 bytes UTF-8 (received " + bytes + ").", "error");
+    return;
+  }
+  entry.steerBusy = true;
+  refreshControls();
+  try {
+    const response = await command({
+      command: "steer_agent",
+      id: entry.id,
+      generation: entry.generation,
+      message
+    });
+    if (!response) return;
+    const status = steerStatus(response);
+    const reason = typeof response.reason === "string" && response.reason
+      ? ": " + response.reason
+      : "";
+    if (status === "accepted") {
+      feedback("Steer accepted for " + entry.id + " (generation " + entry.generation + ").", "success");
+      entry.steerInput.value = "";
+    } else if (status === "unsupported") {
+      feedback("Steer unsupported" + reason + ". Restart the agent to change direction.", "warning");
+    } else if (status === "uncertain") {
+      feedback("Steer outcome uncertain" + reason + ". Inspect before sending anything else; it is not resent automatically.", "warning");
+    } else {
+      feedback("Steer rejected" + reason + ".", "error");
+    }
+    applyAgentStatus(entry, response.agent ?? response);
+  } finally {
+    entry.steerBusy = false;
+    refreshControls();
+  }
+}
+
 function agent(id) {
   if (agents.has(id)) return agents.get(id);
   const row = document.createElement("li");
   row.className = "agent";
+  row.dataset.agentId = id;
   const info = document.createElement("div");
   const title = text("strong", id);
   const state = text("small", "");
-  const restart = button("Restart", {command: "restart_agent", id});
+  const phaseLine = text("small", "");
+  const availability = text("small", "");
+  availability.className = "availability";
+  const detail = text("pre", "");
+  detail.hidden = true;
+  info.append(title, state, phaseLine, availability, detail);
+
+  const controls = document.createElement("div");
+  controls.className = "agent-actions";
+  const inspect = text("button", "Inspect");
+  inspect.type = "button";
+  inspect.setAttribute("aria-label", "Inspect " + id);
+  const stop = text("button", "Stop");
+  stop.type = "button";
+  stop.className = "deny";
+  stop.setAttribute("aria-label", "Stop " + id);
+  const restart = text("button", "Restart");
+  restart.type = "button";
   restart.setAttribute("aria-label", "Restart " + id);
-  restart.disabled = true;
-  info.append(title, state);
-  row.append(info, restart);
+  const steerInput = document.createElement("input");
+  steerInput.type = "text";
+  steerInput.placeholder = "Steer message (1–8192 UTF-8 bytes)";
+  steerInput.setAttribute("aria-label", "Steer message for " + id);
+  const steer = text("button", "Steer");
+  steer.type = "button";
+  steer.setAttribute("aria-label", "Steer " + id);
+  controls.append(inspect, stop, restart, steerInput, steer);
+  row.append(info, controls);
+
+  const entry = {
+    id, row, title, state, phaseLine, availability, detail,
+    inspect, stop, restart, steerInput, steer,
+    generation: 1, running: false, canSteer: null, reason: "",
+    phase: "", observedState: "", activity: "", observedId: id,
+    inspectedGeneration: 1, steerBusy: false
+  };
+  agents.set(id, entry);
+  inspect.onclick = () => { void inspectAgent(entry); };
+  stop.onclick = async () => {
+    stop.disabled = true;
+    await command({command: "stop_agent", id: entry.id, generation: entry.generation});
+    refreshControls();
+  };
+  restart.onclick = async () => {
+    restart.disabled = true;
+    await command({command: "restart_agent", id: entry.id, generation: entry.generation});
+    refreshControls();
+  };
+  steer.onclick = () => { void steerAgent(entry); };
+  steerInput.addEventListener("keydown", event => {
+    if (event.key === "Enter") {
+      event.preventDefault();
+      void steerAgent(entry);
+    }
+  });
   byId("agents").append(row);
   byId("agents-empty").hidden = true;
-  const entry = {title, state, restart, running: false};
-  agents.set(id, entry);
+  refreshControls();
   return entry;
 }
 
 function approval(event) {
   requests.get(event.request_id)?.remove();
   const row = document.createElement("li");
-  row.append(text("strong", event.agent_id + " · " + event.kind), text("pre", event.summary));
-  const controls = document.createElement("div");
-  controls.className = "actions";
-  const reply = (label, decision) => button(label, {
-    command: "respond_approval", request_id: event.request_id, decision: {type: decision}
-  });
-  controls.append(reply("Approve once", "approve_once"));
-  if (event.allow_for_agent) controls.append(reply("Approve for agent", "approve_for_agent"));
-  const deny = reply("Deny", "deny");
-  deny.className = "deny";
-  controls.append(deny);
-  row.append(controls);
+  row.append(
+    text("strong", event.agent_id + " · " + event.kind),
+    text("pre", event.summary),
+    text("small", "Resolve in the current interactive owner. Approval responses are disabled in this web view.")
+  );
   requests.set(event.request_id, row);
   byId("requests").append(row);
   byId("approvals").hidden = false;
-  refreshControls();
 }
 
 function clearRequests() {
@@ -276,6 +442,7 @@ function observe(event) {
     case "run_started":
       attempt += 1;
       needsResult = true;
+      currentPhase = "";
       clearAgents();
       clearRequests();
       byId("name").textContent = event.name || event.run_id;
@@ -286,15 +453,30 @@ function observe(event) {
       setRunStatus(event.paused ? "Paused" : "Running", event.paused ? "warning" : "active");
       break;
     case "phase":
+      currentPhase = event.title;
       activity("Phase", event.title);
       break;
     case "agent_started": {
       const entry = agent(event.id);
+      entry.generation = Math.max(1, Number(event.attempt) || 1);
+      entry.inspectedGeneration = entry.generation;
       const label = event.spec?.label || event.id;
       entry.title.textContent = label;
       entry.restart.setAttribute("aria-label", "Restart " + label);
-      entry.state.textContent = "Running · attempt " + event.attempt;
+      entry.inspect.setAttribute("aria-label", "Inspect " + label);
+      entry.stop.setAttribute("aria-label", "Stop " + label);
+      entry.steer.setAttribute("aria-label", "Steer " + label);
+      entry.steerInput.setAttribute("aria-label", "Steer message for " + label);
+      entry.phase = typeof event.spec?.phase === "string" && event.spec.phase
+        ? event.spec.phase
+        : (currentPhase || "unassigned");
+      entry.phaseLine.textContent = "Phase: " + entry.phase;
+      entry.state.textContent = "Running · attempt " + entry.generation;
       entry.running = true;
+      entry.canSteer = null;
+      entry.reason = "";
+      entry.detail.hidden = true;
+      entry.detail.textContent = "";
       refreshControls();
       break;
     }
@@ -302,13 +484,26 @@ function observe(event) {
     case "agent_finished": {
       const entry = agent(event.id);
       entry.running = false;
+      entry.canSteer = false;
+      entry.reason = "agent is not running";
       entry.state.textContent = event.outcome.type + (event.outcome.reason ? " · " + event.outcome.reason : "");
       refreshControls();
       break;
     }
-    case "retry":
-      activity("Retry · " + event.id, event.reason);
+    case "retry": {
+      const entry = agent(event.id);
+      entry.generation = Math.max(1, Number(event.attempt) || 1);
+      entry.inspectedGeneration = entry.generation;
+      entry.running = true;
+      entry.canSteer = null;
+      entry.reason = "";
+      entry.state.textContent = "Running · attempt " + entry.generation;
+      entry.detail.hidden = true;
+      entry.detail.textContent = "";
+      activity("Retry · " + event.id + " · attempt " + entry.generation, event.reason);
+      refreshControls();
       break;
+    }
     case "log":
     case "limit":
       activity(event.type === "log" ? "Log" : "Limit", event.message);
@@ -327,6 +522,11 @@ function observe(event) {
     case "run_finished": {
       const type = event.status.type;
       clearRequests();
+      for (const entry of agents.values()) {
+        entry.running = false;
+        entry.canSteer = false;
+        entry.reason = "run finished";
+      }
       setRunStatus(type[0].toUpperCase() + type.slice(1), type === "completed" ? "success" : "warning");
       needsResult = event.result == null;
       showResult(needsResult ?
@@ -340,6 +540,7 @@ stream.addEventListener("open", () => {
   ready = false;
   attempt += 1;
   needsResult = true;
+  currentPhase = "";
   clearAgents();
   clearRequests();
   byId("activity").replaceChildren();
@@ -379,7 +580,7 @@ stream.addEventListener("read-error", message => {
   stream.close();
   ready = false;
   badge("connection", "Event log unavailable", "error");
-  byId("feedback").textContent = JSON.parse(message.data).message;
+  feedback(JSON.parse(message.data).message, "error");
   refreshControls();
 });
 </script>

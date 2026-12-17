@@ -134,6 +134,22 @@ pub trait AgentBackend: Send + Sync {
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
     ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>>;
+
+    /// Whether this backend can receive live steering instructions.
+    fn supports_steer(&self) -> bool {
+        false
+    }
+
+    /// Each invocation receives a fresh channel bound to one run attempt, agent and generation.
+    fn run_controlled(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+        _steering: mpsc::Receiver<crate::SteerRequest>,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        self.run(spec, events, cancel)
+    }
 }
 
 pub trait HostAdminBackend: Send + Sync {

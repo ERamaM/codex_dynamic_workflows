@@ -50,6 +50,35 @@ mod activity_tests {
         assert_eq!(std::fs::read_to_string(raw.path())?, trace);
         Ok(())
     }
+
+    #[tokio::test]
+    async fn exec_controlled_steer_reports_unsupported_without_relaunch()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let dir = tempfile::tempdir()?;
+        let backend = CodexBackend {
+            program: dir.path().join("missing-codex"),
+            cwd: dir.path().to_path_buf(),
+            run_dir: dir.path().to_path_buf(),
+        };
+        let cancel = CancellationToken::new();
+        cancel.cancel();
+        let (events, _received) = mpsc::channel(4);
+        let (steering, steering_rx) = mpsc::channel(4);
+        let (reply, receipt) = tokio::sync::oneshot::channel();
+        steering
+            .send(wf_core::SteerRequest {
+                message: "private steer".into(),
+                reply,
+            })
+            .await?;
+        drop(steering);
+        let outcome = backend
+            .run_controlled(AgentSpec::new("hello"), events, cancel, steering_rx)
+            .await;
+        assert!(matches!(outcome, AgentOutcome::Stopped));
+        assert_eq!(receipt.await?, wf_core::SteerReceipt::Unsupported);
+        Ok(())
+    }
 }
 
 #[derive(Debug, Default)]
@@ -276,6 +305,9 @@ impl AgentBackend for CodexBackend {
     fn model_defaults(&self) -> Option<wf_core::ModelDefaults> {
         crate::defaults::configured()
     }
+    fn supports_steer(&self) -> bool {
+        false
+    }
     fn run(
         &self,
         spec: AgentSpec,
@@ -304,6 +336,36 @@ impl AgentBackend for CodexBackend {
                 kind: wf_core::FailureKind::Generic,
                 retryable: false,
             })
+        })
+    }
+    fn run_controlled(
+        &self,
+        spec: AgentSpec,
+        events: mpsc::Sender<AgentEvent>,
+        cancel: CancellationToken,
+        mut steering: mpsc::Receiver<wf_core::SteerRequest>,
+    ) -> Pin<Box<dyn Future<Output = AgentOutcome> + Send + '_>> {
+        Box::pin(async move {
+            let run = self.run(spec, events, cancel);
+            tokio::pin!(run);
+            loop {
+                tokio::select! {
+                    biased;
+                    outcome = &mut run => {
+                        steering.close();
+                        while let Ok(request) = steering.try_recv() {
+                            let _ = request.reply.send(wf_core::SteerReceipt::Unsupported);
+                        }
+                        return outcome;
+                    }
+                    request = steering.recv() => match request {
+                        Some(request) => {
+                            let _ = request.reply.send(wf_core::SteerReceipt::Unsupported);
+                        }
+                        None => return run.await,
+                    },
+                }
+            }
         })
     }
 }
