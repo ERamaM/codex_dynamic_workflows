@@ -17,6 +17,12 @@ allow = [
     "Zlib",
 ]
 
+# Mozilla public root certificates used by ureq/rustls, data only.
+[[licenses.exceptions]]
+name = "webpki-roots"
+version = "=1.0.12"
+allow = ["CDLA-Permissive-2.0"]
+
 [licenses.private]
 ignore = true
 

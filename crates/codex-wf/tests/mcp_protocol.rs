@@ -403,6 +403,7 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
     assert_eq!(
         tools,
         [
+            "catalog_search",
             "channel_ack",
             "channel_create",
             "channel_delete",
@@ -421,11 +422,85 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
             "workflow_result",
             "workflow_run",
             "workflow_save",
+            "workflow_search",
             "workflow_status",
             "workflow_wait",
         ]
     );
     assert!(tools.iter().all(|name| name != "channel_ingest"));
+}
+
+#[tokio::test]
+async fn catalog_search_lists_workflows_and_qualified_names_run_without_creating_runs() {
+    let state = tempfile::tempdir().unwrap();
+    let project = tempfile::tempdir().unwrap();
+    std::fs::create_dir(project.path().join(".git")).unwrap();
+    let project_dir = project.path().join(".codex-wf/workflows");
+    std::fs::create_dir_all(&project_dir).unwrap();
+    std::fs::write(
+        project_dir.join("audit.js"),
+        "export const meta={name:'audit',description:'Project audit',tags:['security']};return 7;",
+    )
+    .unwrap();
+    let personal_dir = state.path().join("workflows");
+    std::fs::create_dir_all(&personal_dir).unwrap();
+    std::fs::write(
+        personal_dir.join("audit.js"),
+        "export const meta={name:'audit',description:'Personal audit'};return 9;",
+    )
+    .unwrap();
+    let server = codex_wf::mcp::McpServer::with_launcher(state.path().into(), |_| Ok(42));
+    let (mut reader, mut writer, task) = connect_test(server).await;
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"workflow_search","arguments":{"query":"audit","cwd":project.path()}}}),
+    )
+    .await;
+    let search = read(&mut reader).await;
+    assert_ne!(search["result"]["isError"], true, "{search}");
+    let content = &search["result"]["structuredContent"];
+    let qualified: Vec<_> = content["workflows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|entry| entry["qualifiedName"].as_str().unwrap())
+        .collect();
+    assert!(qualified.contains(&"project:audit"));
+    assert!(qualified.contains(&"personal:audit"));
+    assert!(
+        content["collisions"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|collision| collision["name"] == "audit")
+    );
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"catalog_search","arguments":{"tag":"security","cwd":project.path()}}}),
+    )
+    .await;
+    let tagged = read(&mut reader).await;
+    assert_eq!(
+        tagged["result"]["structuredContent"]["workflows"][0]["qualifiedName"],
+        "project:audit"
+    );
+    write(
+        &mut writer,
+        json!({"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"workflow_run","arguments":{"name":"personal:audit","cwd":project.path(),"dry_run":true}}}),
+    )
+    .await;
+    let resolved = read(&mut reader).await;
+    assert_ne!(resolved["result"]["isError"], true, "{resolved}");
+    assert!(
+        resolved["result"]["structuredContent"]["preview"]
+            .as_str()
+            .unwrap()
+            .contains("Personal audit")
+    );
+    assert!(!state.path().join("runs").exists());
+    drop(writer);
+    drop(reader);
+    task.await.unwrap();
 }
 
 #[test]

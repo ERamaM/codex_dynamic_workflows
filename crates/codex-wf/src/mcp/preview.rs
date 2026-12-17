@@ -384,11 +384,7 @@ fn select_source(
         .name
         .take()
         .map(|name| {
-            wf_store::Workflows::new(root.into())
-                .find(cwd)
-                .map_err(|e| e.to_string())?
-                .into_iter()
-                .find(|w| w.name.to_lowercase() == name.to_lowercase())
+            wf_store::discovery::resolve(root, cwd, &name)?
                 .ok_or_else(|| format!("saved workflow not found: {name}"))
         })
         .transpose()?;
@@ -398,23 +394,23 @@ fn select_source(
         .or_else(|| {
             saved
                 .as_ref()
-                .and_then(|workflow| workflow.source.file_path().map(PathBuf::from))
+                .and_then(|workflow| workflow.source_path.clone())
         })
         .map(|p| if p.is_absolute() { p } else { cwd.join(p) })
         .map(|p| canonical_source_path(&p))
         .transpose()?;
     let source = if let Some(script) = request.script.take() {
         script
+    } else if let Some(saved) = &saved {
+        saved.source.clone()
     } else if let Some(path) = &source_path {
         read_source(path)?
-    } else if let Some(saved) = &saved {
-        saved.source.read_text().map_err(|e| e.to_string())?
     } else if let Some(dir) = &resume {
         return resume_source(dir, previous);
     } else {
         return Err("script is required".into());
     };
-    let origin = saved.as_ref().map(wf_store::SavedWorkflow::origin);
+    let origin = saved.as_ref().map(|workflow| workflow.origin.clone());
     Ok(SelectedSource {
         source,
         source_path,

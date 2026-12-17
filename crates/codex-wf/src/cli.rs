@@ -19,6 +19,8 @@ pub struct Cli {
     pub command: Command,
 }
 #[derive(Debug, Subcommand)]
+// Clap builds a single top-level command per process, without per-item allocations.
+#[allow(clippy::large_enum_variant)]
 pub enum Command {
     Install {
         /// Install a local plugin bundle in this explicit directory instead of editing config.toml.
@@ -164,6 +166,11 @@ pub enum Command {
         #[command(subcommand)]
         command: CheckpointCommand,
     },
+    /// Discover, export, verify, install and roll back versioned workflow packages.
+    Catalog {
+        #[command(subcommand)]
+        command: Box<CatalogCommand>,
+    },
     /// Preview or apply a checkpoint using an explicit preview hash.
     Rewind(RewindOptions),
     /// Start a new execution inheriting immutable references and valid results.
@@ -230,6 +237,224 @@ impl From<CliBudgetMode> for wf_core::config::BudgetMode {
             CliBudgetMode::Gross => Self::Gross,
         }
     }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, clap::ValueEnum)]
+pub enum CatalogExportKind {
+    /// Canonical uncompressed deterministic workflow package (.wfpkg).
+    Package,
+    /// M15-compatible local plugin directory.
+    Plugin,
+    /// Self-contained platform distribution with the native binary and plugin.
+    Platform,
+    /// Reproducible local package index with hashes and origin.
+    Index,
+}
+
+#[derive(Debug, Subcommand)]
+#[allow(clippy::large_enum_variant)] // CLI-only parsed once; field names mirror flags for direct callers.
+pub enum CatalogCommand {
+    /// Search local and installed workflows without network access.
+    Search {
+        /// Optional free-text query.
+        #[arg(long = "query", value_name = "TEXT")]
+        query: Option<String>,
+        /// Optional positional query text.
+        #[arg(value_name = "TEXT", conflicts_with = "query")]
+        query_text: Option<String>,
+        /// Required workflow tag; may be repeated or comma-separated.
+        #[arg(long = "tag", value_name = "TAG", value_delimiter = ',')]
+        tag: Vec<String>,
+        /// Filter by workflow origin.
+        #[arg(long, value_name = "ORIGIN")]
+        origin: Option<String>,
+        /// Filter by sandbox permission.
+        #[arg(long, value_name = "SANDBOX")]
+        sandbox: Option<String>,
+        /// Repository directory to search; defaults to the current directory.
+        #[arg(long, value_name = "DIR")]
+        cwd: Option<PathBuf>,
+        /// Accepted for symmetry; output is always JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Export a deterministic package, M15 plugin, platform bundle or local index.
+    Export {
+        /// Local workflow file or directory source.
+        #[arg(value_name = "SOURCE", num_args = 0..=1)]
+        source: Vec<PathBuf>,
+        /// Distribution kind.
+        #[arg(long, value_enum, default_value = "package")]
+        kind: CatalogExportKind,
+        /// Output file or directory.
+        #[arg(long, alias = "out", value_name = "PATH")]
+        output: PathBuf,
+        /// Package namespace.
+        #[arg(long, value_name = "NAMESPACE")]
+        namespace: Option<String>,
+        /// Workflow/package name.
+        #[arg(long, value_name = "NAME")]
+        name: Option<String>,
+        /// Exact package version.
+        #[arg(long, value_name = "SEMVER")]
+        version: Option<String>,
+        /// Minimum compatible engine version.
+        #[arg(long, value_name = "SEMVER")]
+        min_engine: Option<String>,
+        /// Package entry path relative to the package root.
+        #[arg(long, value_name = "RELATIVE")]
+        entry: Option<String>,
+        /// JSON args schema, or @FILE containing JSON.
+        #[arg(long, value_name = "JSON")]
+        args_schema: Option<String>,
+        /// Declared capability; may be repeated.
+        #[arg(long = "capability", value_name = "CAPABILITY")]
+        capability: Vec<String>,
+        /// Declared sandbox permission.
+        #[arg(long, value_name = "SANDBOX")]
+        sandbox: Option<String>,
+        /// Provenance declaration.
+        #[arg(long, value_name = "TEXT")]
+        provenance: Option<String>,
+        /// Exact dependency as namespace/name=version.
+        #[arg(long = "dependency", value_name = "ID=VERSION")]
+        dependency: Vec<String>,
+        /// Declared license.
+        #[arg(long, value_name = "LICENSE")]
+        license: Option<String>,
+        /// Package description.
+        #[arg(long, value_name = "TEXT")]
+        description: Option<String>,
+        /// Package tag; may be repeated.
+        #[arg(long = "tag", value_name = "TAG")]
+        tag: Vec<String>,
+        /// JSON example args, or @FILE containing JSON.
+        #[arg(long, value_name = "JSON")]
+        example: Option<String>,
+        /// Origin recorded in a local index.
+        #[arg(long, value_name = "TEXT")]
+        origin: Option<String>,
+        /// Explicit `CODEX_HOME` used only to render plugin metadata.
+        #[arg(long, value_name = "DIR")]
+        codex_home: Option<PathBuf>,
+        /// Explicit state root used only to render plugin metadata.
+        #[arg(long, value_name = "DIR")]
+        state_root: Option<PathBuf>,
+    },
+    /// Verify and inspect a local or allowlisted remote package.
+    Inspect {
+        /// Local package path or https URL.
+        #[arg(value_name = "SOURCE", num_args = 1..=1)]
+        source: Vec<String>,
+        /// External pinned SHA-256 of the canonical package bytes.
+        #[arg(long, alias = "checksum", value_name = "HEX")]
+        sha256: Option<String>,
+        /// Explicit opt-in required for https remote fetch.
+        #[arg(long)]
+        remote: bool,
+        /// Ed25519 public key as lowercase hexadecimal.
+        #[arg(
+            long = "key-hex",
+            alias = "public-key",
+            alias = "key",
+            value_name = "HEX"
+        )]
+        key_hex: Option<String>,
+        /// Ed25519 signature as lowercase hexadecimal.
+        #[arg(
+            long = "signature-hex",
+            alias = "signature",
+            alias = "sig",
+            value_name = "HEX"
+        )]
+        signature_hex: Option<String>,
+        /// Extra explicitly allowlisted remote host.
+        #[arg(long = "allow-host", value_name = "HOST")]
+        allow_host: Vec<String>,
+        /// Accepted for symmetry; output is always JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Validate and install a verified package.
+    Install {
+        /// Local package path or https URL.
+        #[arg(value_name = "SOURCE", num_args = 1..=1)]
+        source: Vec<String>,
+        /// External pinned SHA-256 of the canonical package bytes.
+        #[arg(long, alias = "checksum", value_name = "HEX")]
+        sha256: Option<String>,
+        /// Explicit opt-in required for https remote fetch.
+        #[arg(long)]
+        remote: bool,
+        /// Ed25519 public key as lowercase hexadecimal.
+        #[arg(
+            long = "key-hex",
+            alias = "public-key",
+            alias = "key",
+            value_name = "HEX"
+        )]
+        key_hex: Option<String>,
+        /// Ed25519 signature as lowercase hexadecimal.
+        #[arg(
+            long = "signature-hex",
+            alias = "signature",
+            alias = "sig",
+            value_name = "HEX"
+        )]
+        signature_hex: Option<String>,
+        /// Extra explicitly allowlisted remote host.
+        #[arg(long = "allow-host", value_name = "HOST")]
+        allow_host: Vec<String>,
+        /// Accepted for symmetry; output is always JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Install a verified newer package without expanding permissions.
+    Update {
+        /// Local package path or https URL.
+        #[arg(value_name = "SOURCE", num_args = 1..=1)]
+        source: Vec<String>,
+        /// External pinned SHA-256 of the canonical package bytes.
+        #[arg(long, alias = "checksum", value_name = "HEX")]
+        sha256: Option<String>,
+        /// Explicit opt-in required for https remote fetch.
+        #[arg(long)]
+        remote: bool,
+        /// Ed25519 public key as lowercase hexadecimal.
+        #[arg(
+            long = "key-hex",
+            alias = "public-key",
+            alias = "key",
+            value_name = "HEX"
+        )]
+        key_hex: Option<String>,
+        /// Ed25519 signature as lowercase hexadecimal.
+        #[arg(
+            long = "signature-hex",
+            alias = "signature",
+            alias = "sig",
+            value_name = "HEX"
+        )]
+        signature_hex: Option<String>,
+        /// Extra explicitly allowlisted remote host.
+        #[arg(long = "allow-host", value_name = "HOST")]
+        allow_host: Vec<String>,
+        /// Accepted for symmetry; output is always JSON.
+        #[arg(long)]
+        json: bool,
+    },
+    /// Restore the previously active version for a qualified workflow id.
+    Rollback {
+        /// Qualified namespace/name identifier.
+        #[arg(value_name = "ID")]
+        id: String,
+    },
+    /// Safely uninstall a qualified workflow id with active references checked.
+    Uninstall {
+        /// Qualified namespace/name identifier.
+        #[arg(value_name = "ID")]
+        id: String,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -492,7 +717,16 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     if dispatch_agent_control(&root, &cli.command).await? {
         return Ok(());
     }
-    dispatch_command(root, cli.command).await
+    // Keep the combined command future off the small Windows main stack.
+    Box::pin(dispatch_command(root, cli.command)).await
+}
+
+fn print_command_json(value: &impl serde::Serialize) -> Result<(), String> {
+    println!(
+        "{}",
+        serde_json::to_string_pretty(value).map_err(|error| error.to_string())?
+    );
+    Ok(())
 }
 
 async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<(), String> {
@@ -501,10 +735,7 @@ async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<
         Command::Uninstall { purge } => {
             let report =
                 commands::uninstall_with_purge(&commands::InstallPaths::current(root)?, purge)?;
-            println!(
-                "{}",
-                serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
-            );
+            print_command_json(&report)?;
         }
         Command::Doctor {
             integration_json,
@@ -567,6 +798,9 @@ async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,
+        Command::Catalog { command } => {
+            print_command_json(&commands::catalog::execute(&root, &command)?)?;
+        }
         Command::Checkpoint {
             command: CheckpointCommand::List { run_id },
         } => checkpoint_list_cli(&root, &run_id)?,

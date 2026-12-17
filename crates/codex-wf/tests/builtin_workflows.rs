@@ -435,6 +435,7 @@ struct CatalogBackend {
     trees: std::path::PathBuf,
     requests: std::sync::Mutex<Vec<wf_core::AgentSpec>>,
     fail: Option<&'static str>,
+    web: Option<serde_json::Value>,
 }
 
 impl wf_core::AgentBackend for CatalogBackend {
@@ -468,6 +469,9 @@ impl wf_core::AgentBackend for CatalogBackend {
                 "explore" => {
                     json!({"citations":[{"file":".\\src\\parse.rs","line":7,"claim":"Parsing starts here."}]})
                 }
+                "web-research" => self.web.clone().unwrap_or_else(
+                    || json!({"citations":[],"contradictions":[],"missingSources":[]}),
+                ),
                 "synthesize" => {
                     json!({"sections":[{"text":"The parser entry point is parse.","citations":[0]}]})
                 }
@@ -528,6 +532,16 @@ async fn run_catalog(
     fixture: &std::path::Path,
     fail: Option<&'static str>,
 ) -> (wf_engine::RunOutput, std::sync::Arc<CatalogBackend>) {
+    run_catalog_with_web(name, args, fixture, fail, None).await
+}
+
+async fn run_catalog_with_web(
+    name: &str,
+    args: serde_json::Value,
+    fixture: &std::path::Path,
+    fail: Option<&'static str>,
+    web: Option<serde_json::Value>,
+) -> (wf_engine::RunOutput, std::sync::Arc<CatalogBackend>) {
     use std::sync::Arc;
     use wf_engine::{RunInput, Scheduler, parse_script, run_workflow};
     let state = fixture.join("state");
@@ -542,6 +556,7 @@ async fn run_catalog(
         trees: fixture.join("trees"),
         requests: std::sync::Mutex::new(vec![]),
         fail,
+        web,
     });
     let limits = wf_core::Limits::default();
     let scheduler = Scheduler::new(backend.clone(), limits.clone(), None)
@@ -806,5 +821,193 @@ async fn test_coverage_generates_and_verifies_scoped_tests_in_isolation() {
             wf_core::SandboxMode::WorkspaceWrite,
             wf_core::SandboxMode::ReadOnly
         ]
+    );
+}
+
+fn catalog_tasks(backend: &CatalogBackend) -> Vec<String> {
+    backend
+        .requests
+        .lock()
+        .unwrap()
+        .iter()
+        .map(|spec| {
+            serde_json::from_str::<serde_json::Value>(&spec.prompt).unwrap()["task"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect()
+}
+
+#[tokio::test]
+async fn deep_research_without_explicit_web_keeps_local_only_behavior() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (out, backend) = run_catalog(
+        "deep-research",
+        serde_json::json!({"question":"Where?","areas":["src"]}),
+        fixture.path(),
+        None,
+    )
+    .await;
+    assert_eq!(out.result["status"], "completed");
+    assert_eq!(
+        catalog_tasks(&backend),
+        vec!["explore".to_owned(), "synthesize".to_owned()]
+    );
+    assert!(out.result.get("externalCitations").is_none());
+}
+
+#[tokio::test]
+async fn deep_research_explicit_web_separates_external_citations_via_capable_agent() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (out, backend) = run_catalog_with_web(
+        "deep-research",
+        serde_json::json!({"question":"Where?","areas":["src"],"web":true}),
+        fixture.path(),
+        None,
+        Some(serde_json::json!({
+            "citations":[{
+                "url":"https://example.invalid/parser-spec",
+                "date":"2026-01-02",
+                "evidence":"The published parser specification names parse as the entry point.",
+                "claim":"parse is the documented parser entry point"
+            }],
+            "contradictions":[],
+            "missingSources":[]
+        })),
+    )
+    .await;
+    assert_eq!(out.result["status"], "completed");
+    assert_eq!(out.result["citations"][0]["reference"], "src/parse.rs:7");
+    assert_eq!(
+        out.result["externalCitations"][0]["url"],
+        "https://example.invalid/parser-spec"
+    );
+    assert_eq!(out.result["externalCitations"][0]["date"], "2026-01-02");
+    assert_eq!(
+        out.result["externalCitations"][0]["claim"],
+        "parse is the documented parser entry point"
+    );
+    assert!(
+        out.result["externalCitations"][0]["evidence"]
+            .as_str()
+            .unwrap()
+            .contains("specification")
+    );
+    assert_eq!(out.result["contradictions"], serde_json::json!([]));
+    assert_eq!(out.result["missingSources"], serde_json::json!([]));
+    assert_eq!(
+        catalog_tasks(&backend),
+        vec![
+            "explore".to_owned(),
+            "web-research".to_owned(),
+            "synthesize".to_owned()
+        ]
+    );
+    let requests = backend.requests.lock().unwrap();
+    let web = requests
+        .iter()
+        .find(|spec| spec.prompt.contains("\"web-research\""))
+        .unwrap();
+    assert_eq!(web.sandbox, wf_core::SandboxMode::ReadOnly);
+    assert_eq!(web.agent_type.as_deref(), Some("general-purpose"));
+    assert!(web.isolation.is_none());
+    assert_strict_output(web.schema.as_ref().unwrap());
+    assert!(web.prompt.contains("web"));
+}
+
+#[tokio::test]
+async fn deep_research_web_contradictions_and_missing_sources_keep_partial_report() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (out, _) = run_catalog_with_web(
+        "deep-research",
+        serde_json::json!({"question":"Where?","areas":["src"],"web":true}),
+        fixture.path(),
+        None,
+        Some(serde_json::json!({
+            "citations":[{
+                "url":"https://example.invalid/entry",
+                "date":"2026-02-03",
+                "evidence":"One page describes a different entry point.",
+                "claim":"Module start differs"
+            }],
+            "contradictions":[{
+                "topic":"Parser entry point",
+                "sources":["https://example.invalid/entry","https://example.invalid/parser-spec"],
+                "detail":"Two external pages disagree about the exported entry point."
+            }],
+            "missingSources":[{
+                "url":"https://example.invalid/offline",
+                "reason":"Connection refused while the host is offline."
+            }]
+        })),
+    )
+    .await;
+    assert_eq!(out.result["status"], "incomplete");
+    assert_eq!(out.result["citations"][0]["reference"], "src/parse.rs:7");
+    assert_eq!(
+        out.result["contradictions"][0]["topic"],
+        "Parser entry point"
+    );
+    assert_eq!(
+        out.result["missingSources"][0]["url"],
+        "https://example.invalid/offline"
+    );
+    assert!(
+        out.result["coverage"]["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| {
+                failure["reason"] == "source"
+                    && failure["scope"] == "https://example.invalid/offline"
+            })
+    );
+}
+
+#[tokio::test]
+async fn deep_research_web_agent_failure_preserves_verified_local_evidence() {
+    let fixture = tempfile::tempdir().unwrap();
+    let (out, _) = run_catalog_with_web(
+        "deep-research",
+        serde_json::json!({"question":"Where?","areas":["src"],"web":true}),
+        fixture.path(),
+        Some("web-research"),
+        None,
+    )
+    .await;
+    assert_eq!(out.result["status"], "incomplete");
+    assert_eq!(out.result["citations"][0]["reference"], "src/parse.rs:7");
+    assert_eq!(out.result["externalCitations"], serde_json::json!([]));
+    assert_eq!(out.result["missingSources"], serde_json::json!([]));
+    assert!(
+        out.result["coverage"]["failures"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|failure| failure["stage"] == "Web")
+    );
+}
+
+#[test]
+fn deep_research_args_schema_requires_boolean_web_flag() {
+    let temp = tempfile::tempdir().unwrap();
+    let workflows = wf_store::Workflows::new(temp.path().join("state"))
+        .find(temp.path())
+        .unwrap();
+    let workflow = workflows
+        .iter()
+        .find(|workflow| workflow.name == "deep-research")
+        .unwrap();
+    let parsed = wf_engine::parse_script(&workflow.source.read_text().unwrap()).unwrap();
+    parsed
+        .meta
+        .validate_args(&serde_json::json!({"question":"Where?","web":true}))
+        .unwrap();
+    assert!(
+        parsed
+            .meta
+            .validate_args(&serde_json::json!({"question":"Where?","web":"yes"}))
+            .is_err()
     );
 }

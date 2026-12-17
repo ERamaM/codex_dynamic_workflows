@@ -1,0 +1,56 @@
+{
+  "argsSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "focus": {
+        "maxLength": 1000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "paths": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 12,
+        "minItems": 1,
+        "type": "array"
+      }
+    },
+    "required": [
+      "paths"
+    ],
+    "type": "object"
+  },
+  "capabilities": [
+    "agents",
+    "repo",
+    "audit"
+  ],
+  "dependencies": {},
+  "description": "Audit repository paths read-only and report explicit inspected-file coverage, findings and omissions",
+  "entry": "coverage-audit.js",
+  "example": {
+    "focus": "error handling",
+    "paths": [
+      "src"
+    ]
+  },
+  "files": {
+    "coverage-audit.js": "51967d878e92c28f157d0618bbf7747a606c0b4f8c406429687a7304f2c4e0ca"
+  },
+  "license": "UNLICENSED",
+  "manifestVersion": 1,
+  "minEngine": "0.1.0",
+  "name": "coverage-audit",
+  "namespace": "codex-wf",
+  "provenance": "examples/coverage-audit.js",
+  "sandbox": "read-only",
+  "tags": [
+    "example",
+    "audit",
+    "coverage"
+  ],
+  "version": "0.1.0"
+}

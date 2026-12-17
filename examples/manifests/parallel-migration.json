@@ -1,0 +1,89 @@
+{
+  "argsSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "goal": {
+        "maxLength": 4000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "groups": {
+        "items": {
+          "additionalProperties": false,
+          "properties": {
+            "name": {
+              "maxLength": 120,
+              "minLength": 1,
+              "type": "string"
+            },
+            "paths": {
+              "items": {
+                "maxLength": 256,
+                "minLength": 1,
+                "type": "string"
+              },
+              "maxItems": 32,
+              "minItems": 1,
+              "type": "array"
+            }
+          },
+          "required": [
+            "name",
+            "paths"
+          ],
+          "type": "object"
+        },
+        "maxItems": 8,
+        "minItems": 1,
+        "type": "array"
+      },
+      "verifyCommand": {
+        "maxLength": 2000,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal",
+      "groups"
+    ],
+    "type": "object"
+  },
+  "capabilities": [
+    "agents",
+    "team",
+    "worktree",
+    "parallel"
+  ],
+  "dependencies": {},
+  "description": "Migrate independent path groups in parallel with an M17 team, isolated worktrees and independent review",
+  "entry": "parallel-migration.js",
+  "example": {
+    "goal": "Move parser modules to the new package layout",
+    "groups": [
+      {
+        "name": "parser",
+        "paths": [
+          "src/parser"
+        ]
+      }
+    ]
+  },
+  "files": {
+    "parallel-migration.js": "fd661e7ff424b3ab17bf35a7b4b449d8eb9ec5662c5a87793daebe0d21f7a121"
+  },
+  "license": "UNLICENSED",
+  "manifestVersion": 1,
+  "minEngine": "0.1.0",
+  "name": "parallel-migration",
+  "namespace": "codex-wf",
+  "provenance": "examples/parallel-migration.js",
+  "sandbox": "workspace-write",
+  "tags": [
+    "example",
+    "migration",
+    "teams",
+    "worktree"
+  ],
+  "version": "0.1.0"
+}

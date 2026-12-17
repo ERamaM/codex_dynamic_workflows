@@ -1,5 +1,9 @@
 # Verificación final
 
+## M22 · Catálogo, distribución y plugins
+
+Catálogo con instalación versionada, firma, ejemplos y exportación portable. CI offline Windows y Ubuntu WSL superada. [Evidencia](evidence/v3/M22.md).
+
 ## M21 · Canales y automatización reactiva
 
 Canales por propietario, cola durable, fuentes y reglas explícitas. Pruebas offline en Windows y WSL superadas. [Evidencia](evidence/v3/M21.md).

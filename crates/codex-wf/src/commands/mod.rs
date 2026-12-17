@@ -1,4 +1,5 @@
 pub(crate) mod apply;
+pub mod catalog;
 pub mod channel_rules;
 pub mod channels;
 pub mod checkpoint;

@@ -271,6 +271,26 @@ struct SaveRequest {
     scope: SaveScope,
 }
 
+#[derive(Debug, Default, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CatalogSearchRequest {
+    /// Optional case-insensitive text matched against names, tags, descriptions and origins.
+    #[serde(default)]
+    query: Option<String>,
+    /// Optional exact tag (case-insensitive).
+    #[serde(default)]
+    tag: Option<String>,
+    /// Optional origin: project, personal, builtin, catalog, namespace or qualified name.
+    #[serde(default)]
+    origin: Option<String>,
+    /// Optional sandbox permission: read-only or workspace-write.
+    #[serde(default)]
+    sandbox: Option<String>,
+    /// Project directory used for project-scope precedence; defaults to the server cwd.
+    #[serde(default)]
+    cwd: Option<PathBuf>,
+}
+
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 struct WatchId {
@@ -559,6 +579,26 @@ impl McpServer {
         context: RequestContext<RoleServer>,
     ) -> CallToolResult {
         self.channel_call(context, |caller, root| caller.ack(root, &request))
+    }
+
+    #[tool(
+        description = "Search local and installed catalog workflows by name, tags, origin and sandbox without downloading or starting anything. Returns safe descriptions, args examples and collisions with qualified names."
+    )]
+    fn catalog_search(
+        &self,
+        Parameters(request): Parameters<CatalogSearchRequest>,
+    ) -> CallToolResult {
+        reply(self.search_workflows(request))
+    }
+
+    #[tool(
+        description = "Alias of catalog_search for workflow discovery across project, personal, builtin and installed catalog origins, including collisions and args examples."
+    )]
+    fn workflow_search(
+        &self,
+        Parameters(request): Parameters<CatalogSearchRequest>,
+    ) -> CallToolResult {
+        reply(self.search_workflows(request))
     }
 
     #[tool(
@@ -859,6 +899,28 @@ impl McpServer {
     }
 }
 impl McpServer {
+    fn search_workflows(&self, request: CatalogSearchRequest) -> Result<serde_json::Value, String> {
+        let cwd = match request.cwd {
+            Some(path) if path.is_absolute() => path,
+            Some(path) => std::env::current_dir()
+                .map_err(|error| error.to_string())?
+                .join(path),
+            None => std::env::current_dir().map_err(|error| error.to_string())?,
+        };
+        let mut filter = serde_json::Map::new();
+        for (key, value) in [
+            ("query", request.query),
+            ("tag", request.tag),
+            ("origin", request.origin),
+            ("sandbox", request.sandbox),
+        ] {
+            if let Some(value) = value {
+                filter.insert(key.to_owned(), serde_json::Value::String(value));
+            }
+        }
+        wf_store::discovery::search(&self.root, &cwd, &serde_json::Value::Object(filter))
+    }
+
     fn channel_call(
         &self,
         context: RequestContext<RoleServer>,
@@ -1066,7 +1128,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         let mut instructions = String::from(
-            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run, or inspect_agent, stop_agent, restart_agent and steer_agent with agent_id and generation for live agents. Inspect first to see whether steering is available and why; answer approvals only through the interactive owner interface, never chat. Use workflow_result to read the durable outcome and limitations. Checkpoints and run comparison are read-only here through workflow_checkpoint_status, workflow_checkpoint_preview and workflow_compare_runs; restoration is CLI-only with codex-wf rewind --preview then --apply with the fresh preview hash.",
+            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Use workflow_search or catalog_search to discover project, personal, builtin and installed catalog workflows, their descriptions, args examples, permissions and collisions; qualified names project:name, personal:name, builtin:name and namespace/name select a specific origin. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run, or inspect_agent, stop_agent, restart_agent and steer_agent with agent_id and generation for live agents. Inspect first to see whether steering is available and why; answer approvals only through the interactive owner interface, never chat. Use workflow_result to read the durable outcome and limitations. Checkpoints and run comparison are read-only here through workflow_checkpoint_status, workflow_checkpoint_preview and workflow_compare_runs; restoration is CLI-only with codex-wf rewind --preview then --apply with the fresh preview hash.",
         );
         if self
             .tool_router

@@ -1,6 +1,6 @@
 # M22 · Catálogo, distribución y plugins
 
-**Plan pendiente** · Requiere M21 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M21 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Descubrir, instalar y actualizar workflows reproducibles con procedencia verificable.
 
@@ -40,10 +40,10 @@ Si falla la verificación no cambiar la versión activa. Retirar staging propio 
 
 ## Aceptación
 
-- [ ] M22-T1 Resolución explicable.
-- [ ] M22-T2 Paquetes y confianza.
-- [ ] M22-T3 Versionado reversible.
-- [ ] M22-T4 Ejemplos y revisión de fuentes.
-- [ ] M22-T5 Distribución local comprobada.
+- [x] M22-T1 Resolución explicable.
+- [x] M22-T2 Paquetes y confianza.
+- [x] M22-T3 Versionado reversible.
+- [x] M22-T4 Ejemplos y revisión de fuentes.
+- [x] M22-T5 Distribución local comprobada.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

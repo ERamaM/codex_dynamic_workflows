@@ -190,49 +190,104 @@ impl Workflows {
     pub fn new(state_root: PathBuf) -> Self {
         Self { root: state_root }
     }
+    /// Effective workflows in v2 precedence order: closest project, personal, then builtin.
+    ///
     /// # Errors
     /// Reports invalid cwd or unreadable directories; linked candidates are refused.
     pub fn find(&self, cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
+        let mut found = BTreeMap::new();
+        for workflow in self.find_all(cwd)? {
+            found
+                .entry(workflow.name.to_lowercase())
+                .or_insert(workflow);
+        }
+        Ok(found.into_values().collect())
+    }
+
+    /// Every visible workflow candidate, including shadowed collisions, in precedence order.
+    ///
+    /// # Errors
+    /// Reports invalid cwd or unreadable directories; linked candidates are refused.
+    pub fn find_all(&self, cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
         refuse_links(cwd)?;
         let cwd = cwd.canonicalize().map_err(|e| io_error(cwd, e))?;
         let boundary = cwd
             .ancestors()
             .find(|p| p.join(".git").exists())
             .unwrap_or(&cwd);
-        let mut found = BTreeMap::new();
+        let mut found = Vec::new();
         for dir in cwd.ancestors() {
-            Self::scan(&dir.join(".codex-wf/workflows"), Scope::Project, &mut found)?;
+            found.extend(Self::scan_entries(
+                &dir.join(".codex-wf/workflows"),
+                Scope::Project,
+            )?);
             if dir == boundary {
                 break;
             }
         }
-        Self::scan(&self.root.join("workflows"), Scope::Personal, &mut found)?;
+        found.extend(Self::scan_entries(
+            &self.root.join("workflows"),
+            Scope::Personal,
+        )?);
         for &(name, source) in BUILTIN_WORKFLOWS {
-            let workflow = SavedWorkflow {
+            found.push(SavedWorkflow {
                 name: name.into(),
                 source: WorkflowSourceRef::Builtin(source),
                 scope: Scope::Builtin,
-            };
-            if is_reserved_workflow_name(name) {
-                found.insert(name.to_lowercase(), workflow);
-            } else {
-                found.entry(name.into()).or_insert(workflow);
-            }
+            });
         }
-        Ok(found.into_values().collect())
+        Ok(found)
     }
-    fn scan(
-        dir: &Path,
-        scope: Scope,
-        found: &mut BTreeMap<String, SavedWorkflow>,
-    ) -> Result<(), StoreError> {
+
+    /// Resolve an unqualified or `project:`/`personal:`/`builtin:` qualified local workflow.
+    ///
+    /// # Errors
+    /// Reports invalid names, unknown qualifiers and unreadable directories.
+    pub fn resolve_local(
+        &self,
+        cwd: &Path,
+        reference: &str,
+    ) -> Result<Option<SavedWorkflow>, StoreError> {
+        if let Some((qualifier, name)) = reference.split_once(':') {
+            let scope = match qualifier.to_ascii_lowercase().as_str() {
+                "project" => Scope::Project,
+                "personal" => Scope::Personal,
+                "builtin" => Scope::Builtin,
+                _ => {
+                    return Err(StoreError::InvalidPath(format!(
+                        "unknown workflow origin: {qualifier}"
+                    )));
+                }
+            };
+            validate_name(name)?;
+            if matches!(scope, Scope::Project | Scope::Personal) && is_reserved_workflow_name(name)
+            {
+                return Ok(None);
+            }
+            return Ok(self
+                .find_all(cwd)?
+                .into_iter()
+                .find(|w| w.scope == scope && w.name.eq_ignore_ascii_case(name)));
+        }
+        if reference.contains('/') {
+            return Ok(None);
+        }
+        let wanted = reference.to_lowercase();
+        Ok(self
+            .find_all(cwd)?
+            .into_iter()
+            .find(|workflow| workflow.name.to_lowercase() == wanted))
+    }
+
+    fn scan_entries(dir: &Path, scope: Scope) -> Result<Vec<SavedWorkflow>, StoreError> {
         refuse_links(dir)?;
         let entries = match fs::read_dir(dir) {
             Ok(entries) => entries,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(Vec::new()),
             Err(e) => return Err(io_error(dir, e)),
         };
         let mut local_names = BTreeSet::new();
+        let mut local = BTreeMap::new();
         for entry in entries {
             let entry = entry.map_err(|e| io_error(dir, e))?;
             let path = entry.path();
@@ -261,11 +316,27 @@ impl Workflows {
                     dir.display()
                 )));
             }
-            found.entry(key).or_insert_with(|| SavedWorkflow {
-                name: name.into(),
-                source: WorkflowSourceRef::File(path.clone()),
-                scope,
-            });
+            local.insert(
+                key,
+                SavedWorkflow {
+                    name: name.into(),
+                    source: WorkflowSourceRef::File(path.clone()),
+                    scope,
+                },
+            );
+        }
+        Ok(local.into_values().collect())
+    }
+
+    fn scan(
+        dir: &Path,
+        scope: Scope,
+        found: &mut BTreeMap<String, SavedWorkflow>,
+    ) -> Result<(), StoreError> {
+        for workflow in Self::scan_entries(dir, scope)? {
+            found
+                .entry(workflow.name.to_lowercase())
+                .or_insert(workflow);
         }
         Ok(())
     }

@@ -1,10 +1,13 @@
 //! Durable per-run data and ownership; no processes or network.
 
 mod agent_types;
+pub mod catalog;
+pub mod discovery;
 mod error;
 mod events;
 mod journal;
 mod lock;
+pub mod package;
 mod paths;
 mod sink;
 mod workflows;

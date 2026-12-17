@@ -158,6 +158,12 @@ pub(crate) fn preview_data(
             ""
         };
         writeln!(text, "Args schema: {}{suffix}", &summary[..end]).map_err(|e| e.to_string())?;
+        writeln!(
+            text,
+            "Args example: {}",
+            wf_store::discovery::args_example(schema)
+        )
+        .map_err(|e| e.to_string())?;
     }
     if meta.cache_by_repo_state || cfg.invalidate_on_git_change {
         text.push_str("Read-only agent cache keys include the current Git state.\n");
@@ -244,6 +250,54 @@ fn reference_preview(
     }
     Ok((text, identities))
 }
+struct ResolvedStoredWorkflows {
+    inner: wf_engine::StoredWorkflows,
+    root: PathBuf,
+    cwd: PathBuf,
+}
+
+impl wf_engine::WorkflowSource for ResolvedStoredWorkflows {
+    fn load(&self, reference: &wf_engine::WorkflowRef) -> Result<wf_engine::LoadedChild, String> {
+        if let wf_engine::WorkflowRef::Name(name) = reference {
+            if name.contains(':') || name.contains('/') {
+                return wf_store::discovery::resolve(&self.root, &self.cwd, name)?.map_or_else(
+                    || Err(format!("saved child workflow not found: {name}")),
+                    resolved_child,
+                );
+            }
+            return match self.inner.load(reference) {
+                Ok(loaded) => Ok(loaded),
+                Err(error) if error.contains("not found") => {
+                    match wf_store::discovery::resolve(&self.root, &self.cwd, name)? {
+                        Some(resolved) => resolved_child(resolved),
+                        None => Err(error),
+                    }
+                }
+                Err(error) => Err(error),
+            };
+        }
+        self.inner.load(reference)
+    }
+}
+
+fn resolved_child(
+    resolved: wf_store::discovery::ResolvedWorkflow,
+) -> Result<wf_engine::LoadedChild, String> {
+    let typescript = resolved
+        .source_path
+        .as_deref()
+        .and_then(Path::extension)
+        .is_some_and(|extension| extension.eq_ignore_ascii_case("ts"));
+    let parsed = wf_engine::parse_script_with_hint(&resolved.source, typescript)
+        .map_err(|error| error.to_string())?;
+    let digest = crate::commands::digest(resolved.source.as_bytes());
+    Ok(wf_engine::LoadedChild {
+        parsed,
+        digest,
+        source: resolved.origin,
+    })
+}
+
 fn child_preview(
     root: &Path,
     cfg: &RunConfig,
@@ -252,10 +306,15 @@ fn child_preview(
     identities: &mut PreparedReferences,
 ) -> Result<String, String> {
     use wf_engine::{WorkflowRef, WorkflowSource};
-    let mut source = wf_engine::StoredWorkflows::new(root.into(), cfg.cwd.clone());
+    let mut stored = wf_engine::StoredWorkflows::new(root.into(), cfg.cwd.clone());
     if let Some(original) = original {
-        source = source.preview_snapshots(original.path().into());
+        stored = stored.preview_snapshots(original.path().into());
     }
+    let source = ResolvedStoredWorkflows {
+        inner: stored,
+        root: root.into(),
+        cwd: cfg.cwd.clone(),
+    };
     let mut text = String::new();
     if !refs.workflows.is_empty() || !refs.workflow_paths.is_empty() || refs.dynamic {
         text.push_str("This script may launch child workflows within the approved sandbox ceiling. Resume uses their saved snapshots.\n");

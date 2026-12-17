@@ -1,0 +1,40 @@
+{
+  "argsSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "topic": {
+        "maxLength": 200,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "type": "object"
+  },
+  "capabilities": [
+    "agents",
+    "team",
+    "worktree"
+  ],
+  "dependencies": {},
+  "description": "Two synthetic producers, one consumer and an independent reviewer",
+  "entry": "teams.js",
+  "example": {
+    "topic": "synthetic team artifact"
+  },
+  "files": {
+    "teams.js": "908422c12f7f15217329717fdbfce0228bc0dad2535a2e275b73e6b242d75bcd"
+  },
+  "license": "UNLICENSED",
+  "manifestVersion": 1,
+  "minEngine": "0.1.0",
+  "name": "teams",
+  "namespace": "codex-wf",
+  "provenance": "examples/teams.js",
+  "sandbox": "workspace-write",
+  "tags": [
+    "example",
+    "teams",
+    "worktree"
+  ],
+  "version": "0.1.0"
+}

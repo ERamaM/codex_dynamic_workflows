@@ -1,0 +1,71 @@
+{
+  "argsSchema": {
+    "additionalProperties": false,
+    "properties": {
+      "goal": {
+        "maxLength": 4000,
+        "minLength": 1,
+        "type": "string"
+      },
+      "maxRounds": {
+        "maximum": 3,
+        "minimum": 1,
+        "type": "integer"
+      },
+      "paths": {
+        "items": {
+          "maxLength": 256,
+          "minLength": 1,
+          "type": "string"
+        },
+        "maxItems": 12,
+        "minItems": 1,
+        "type": "array"
+      },
+      "testCommand": {
+        "maxLength": 2000,
+        "minLength": 1,
+        "type": "string"
+      }
+    },
+    "required": [
+      "goal",
+      "paths"
+    ],
+    "type": "object"
+  },
+  "capabilities": [
+    "agents",
+    "repo",
+    "worktree",
+    "bounded-loop"
+  ],
+  "dependencies": {},
+  "description": "Adjust scoped files in isolated worktrees for a bounded number of test-driven rounds until local tests pass",
+  "entry": "iterative-fix.js",
+  "example": {
+    "goal": "Fix the failing parser test",
+    "maxRounds": 3,
+    "paths": [
+      "src"
+    ],
+    "testCommand": "cargo test --offline -p parser"
+  },
+  "files": {
+    "iterative-fix.js": "33caf23185f184c0d71c4ce4a4cf8a449450151aa40ba8e1890965c1e30105ed"
+  },
+  "license": "UNLICENSED",
+  "manifestVersion": 1,
+  "minEngine": "0.1.0",
+  "name": "iterative-fix",
+  "namespace": "codex-wf",
+  "provenance": "examples/iterative-fix.js",
+  "sandbox": "workspace-write",
+  "tags": [
+    "example",
+    "tests",
+    "worktree",
+    "bounded"
+  ],
+  "version": "0.1.0"
+}
