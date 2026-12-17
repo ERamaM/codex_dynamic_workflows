@@ -39,6 +39,31 @@ struct RunRequest {
 
 #[derive(Debug, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct CheckpointStatusRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CheckpointPreviewRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    #[serde(rename = "checkpointId", alias = "checkpoint_id")]
+    checkpoint_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct CompareRunsRequest {
+    #[serde(rename = "runId", alias = "run_id")]
+    run_id: String,
+    #[serde(rename = "otherRunId", alias = "other_run_id")]
+    other_run_id: String,
+}
+
+#[derive(Debug, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct StatusRequest {
     #[serde(rename = "runId", alias = "run_id")]
     run_id: String,
@@ -643,6 +668,86 @@ impl McpServer {
         };
         reply(send_control(&request.run_id, &dir, &command).await)
     }
+    #[tool(
+        description = "Read-only checkpoint status for a run owned by this caller: checkpoint ids, kinds, coverage and metadata. Never writes files or restores; restoration is CLI-only via codex-wf rewind with a fresh preview hash."
+    )]
+    fn workflow_checkpoint_status(
+        &self,
+        Parameters(request): Parameters<CheckpointStatusRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.workflow_caller(context.meta)?;
+            self.owned_run_for(&request.run_id, &caller)?;
+            let owner = super::checkpoint::owner_id(&caller)?;
+            let value = commands::checkpoint::dispatch(
+                &self.root,
+                &json!({"op":"list","runId":request.run_id.clone()}),
+                &owner,
+            )?;
+            Ok(super::checkpoint::list_response(value, &request.run_id))
+        })())
+    }
+
+    #[tool(
+        description = "Read-only preview of a checkpoint for a run owned by this caller. Returns differences, conflicts and a preview hash bound to the caller and exact state. Never writes files; execute restoration only through the CLI with a fresh preview."
+    )]
+    fn workflow_checkpoint_preview(
+        &self,
+        Parameters(request): Parameters<CheckpointPreviewRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.workflow_caller(context.meta)?;
+            self.owned_run_for(&request.run_id, &caller)?;
+            let owner = super::checkpoint::owner_id(&caller)?;
+            let value = commands::checkpoint::dispatch(
+                &self.root,
+                &json!({
+                    "op":"preview",
+                    "runId":request.run_id.clone(),
+                    "checkpointId":request.checkpoint_id.clone(),
+                }),
+                &owner,
+            )?;
+            Ok(super::checkpoint::preview_response(
+                value,
+                &request.run_id,
+                &request.checkpoint_id,
+            ))
+        })())
+    }
+
+    #[tool(
+        description = "Compare two runs owned by this caller using safe projected evidence, tasks, models, cost and changed paths. Read-only; never starts, resumes or restores anything."
+    )]
+    fn workflow_compare_runs(
+        &self,
+        Parameters(request): Parameters<CompareRunsRequest>,
+        context: RequestContext<RoleServer>,
+    ) -> CallToolResult {
+        reply((|| {
+            let caller = self.workflow_caller(context.meta)?;
+            self.owned_run_for(&request.run_id, &caller)?;
+            self.owned_run_for(&request.other_run_id, &caller)?;
+            let owner = super::checkpoint::owner_id(&caller)?;
+            let value = commands::checkpoint::dispatch(
+                &self.root,
+                &json!({
+                    "op":"compare",
+                    "runId":request.run_id.clone(),
+                    "otherRunId":request.other_run_id.clone(),
+                }),
+                &owner,
+            )?;
+            Ok(super::checkpoint::compare_response(
+                value,
+                &request.run_id,
+                &request.other_run_id,
+            ))
+        })())
+    }
+
     #[tool(description = "List runs owned by this MCP caller and their current state.")]
     fn workflow_list(&self, context: RequestContext<RoleServer>) -> CallToolResult {
         reply((|| {
@@ -701,8 +806,12 @@ impl McpServer {
         meta: rmcp::model::RequestMetaObject,
     ) -> Result<wf_store::RunDir, String> {
         let caller = self.workflow_caller(meta)?;
+        self.owned_run_for(id, &caller)
+    }
+
+    fn owned_run_for(&self, id: &str, caller: &WorkflowOwner) -> Result<wf_store::RunDir, String> {
         let dir = commands::select_run(&self.root, Some(id))?;
-        if !RunConfig::load(&dir)?.is_owned_by(&caller) {
+        if !RunConfig::load(&dir)?.is_owned_by(caller) {
             return Err("workflow is not owned by this MCP caller".into());
         }
         Ok(dir)
@@ -863,7 +972,7 @@ impl ServerHandler for McpServer {
     }
     fn get_info(&self) -> ServerConfig {
         let mut instructions = String::from(
-            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run, or inspect_agent, stop_agent, restart_agent and steer_agent with agent_id and generation for live agents. Inspect first to see whether steering is available and why; answer approvals only through the interactive owner interface, never chat. Use workflow_result to read the durable outcome and limitations.",
+            "An explicit workflow request authorizes workflow_run. Use dry_run to validate and inspect a preview. Budget is disabled unless requested. Call workflow_capabilities to negotiate contract version, operations, surfaces and progress support. Use workflow_status for the shared bounded summary, next action and cursor; pass detail for paginated event detail. Call workflow_wait for completion in the current turn. Clients can provide a progress token for coalesced notifications and waits up to 300 seconds. Waiting does not control the runner. Use workflow_control with pause, continue or stop for a live run, or inspect_agent, stop_agent, restart_agent and steer_agent with agent_id and generation for live agents. Inspect first to see whether steering is available and why; answer approvals only through the interactive owner interface, never chat. Use workflow_result to read the durable outcome and limitations. Checkpoints and run comparison are read-only here through workflow_checkpoint_status, workflow_checkpoint_preview and workflow_compare_runs; restoration is CLI-only with codex-wf rewind --preview then --apply with the fresh preview hash.",
         );
         if self
             .tool_router

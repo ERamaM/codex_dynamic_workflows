@@ -52,7 +52,8 @@ li:last-child { padding-bottom: 0; }
 .agent strong, .agent small { display: block; overflow-wrap: anywhere; }
 .agent-actions { display: flex; flex-wrap: wrap; gap: .5rem; justify-content: flex-end; max-width: 22rem; }
 .agent-actions input { border: 1px solid var(--border); border-radius: .5rem; min-height: 2.75rem; padding: .45rem .6rem; background: var(--bg); color: var(--text); font: inherit; font-size: .85rem; min-width: 0; flex: 1 1 10rem; }
-.agent-actions input:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
+.agent-actions input, #compare-run { border: 1px solid var(--border); border-radius: .5rem; min-height: 2.75rem; padding: .45rem .6rem; background: var(--bg); color: var(--text); font: inherit; font-size: .85rem; min-width: 0; }
+.agent-actions input:focus-visible, #compare-run:focus-visible { outline: 2px solid var(--active); outline-offset: 2px; }
 .availability { color: var(--muted); }
 pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83rem/1.55 ui-monospace, monospace; }
 .scroll { max-height: 60vh; overflow: auto; }
@@ -92,6 +93,25 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
     <h2 id="approval-title">Pending approvals</h2>
     <p class="subtitle">Approval decisions are accepted only from the current interactive terminal owner. This web view cannot answer them.</p>
     <ul id="requests"></ul>
+  </section>
+  <section id="checkpoints" aria-labelledby="checkpoints-title" hidden>
+    <h2 id="checkpoints-title">Checkpoints</h2>
+    <p class="subtitle">Read-only list, preview and comparison. Restoring files requires the CLI with a fresh preview hash.</p>
+    <div class="actions">
+      <button id="checkpoint-refresh" type="button" aria-label="Refresh checkpoints">Refresh checkpoints</button>
+    </div>
+    <p id="checkpoint-empty" class="empty">No checkpoints recorded.</p>
+    <ul id="checkpoint-list" class="scroll"></ul>
+    <p class="subtitle">Preview (read-only)</p>
+    <pre id="checkpoint-preview" class="scroll" hidden></pre>
+    <p class="subtitle">Compare with another run</p>
+    <div class="actions">
+      <input id="compare-run" type="text" placeholder="Other run ID" aria-label="Other run ID to compare">
+      <button id="compare-runs" type="button" aria-label="Compare runs">Compare runs</button>
+    </div>
+    <pre id="checkpoint-compare" class="scroll" hidden></pre>
+    <p class="subtitle">CLI fallback</p>
+    <pre id="checkpoint-fallback" class="scroll" hidden></pre>
   </section>
   <div class="layout">
     <section id="team" aria-labelledby="team-title" hidden>
@@ -231,6 +251,134 @@ byId("detail").onclick = () => {
   byId("detail").setAttribute("aria-expanded", String(!panel.hidden));
   if (!panel.hidden) void refreshSummary();
 };
+byId("checkpoint-refresh").onclick = () => { void refreshCheckpoints(); };
+byId("compare-runs").onclick = () => { void compareRuns(); };
+byId("compare-run").addEventListener("keydown", event => {
+  if (event.key === "Enter") {
+    event.preventDefault();
+    void compareRuns();
+  }
+});
+
+function checkpointId(entry) {
+  if (!entry || typeof entry !== "object") return "";
+  for (const key of ["checkpointId", "id"]) {
+    if (typeof entry[key] === "string" && entry[key]) return entry[key];
+  }
+  return "";
+}
+
+function renderFallback(fallback) {
+  const node = byId("checkpoint-fallback");
+  if (!fallback || typeof fallback !== "object") {
+    node.hidden = true;
+    node.textContent = "";
+    return;
+  }
+  const lines = [];
+  for (const [key, value] of Object.entries(fallback)) {
+    if (typeof value === "string" && value) lines.push(key + ": " + value);
+  }
+  node.textContent = lines.join("\n");
+  node.hidden = lines.length === 0;
+}
+
+function renderCheckpointList(body) {
+  const section = byId("checkpoints");
+  section.hidden = false;
+  renderFallback(body.fallback);
+  const items = Array.isArray(body.checkpoints) ? body.checkpoints : (Array.isArray(body.items) ? body.items : []);
+  const list = byId("checkpoint-list");
+  list.replaceChildren();
+  byId("checkpoint-empty").hidden = items.length > 0;
+  for (const entry of items) {
+    if (!entry || typeof entry !== "object") continue;
+    const id = checkpointId(entry);
+    if (!id) continue;
+    const kind = typeof entry.kind === "string" && entry.kind ? entry.kind : "checkpoint";
+    const partial = entry.partial === true ? " · partial coverage" : "";
+    const row = document.createElement("li");
+    const info = document.createElement("div");
+    info.append(
+      text("strong", id),
+      text("small", "Kind: " + kind + partial)
+    );
+    const button = text("button", "Preview");
+    button.type = "button";
+    button.setAttribute("aria-label", "Preview checkpoint " + id);
+    button.onclick = () => { void previewCheckpoint(id); };
+    row.append(info, button);
+    list.append(row);
+  }
+  if (!items.length) {
+    const row = document.createElement("li");
+    row.textContent = "No checkpoints recorded.";
+    list.append(row);
+  }
+}
+
+async function refreshCheckpoints() {
+  try {
+    const response = await fetch("/checkpoints", {headers: {"X-Codex-Wf-Token": token}});
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      renderFallback(body.fallback);
+      byId("checkpoint-preview").hidden = true;
+      byId("checkpoint-compare").hidden = true;
+      return;
+    }
+    renderCheckpointList(body);
+  } catch (error) {
+    feedback("Checkpoints unavailable: " + error.message, "error");
+  }
+}
+
+async function previewCheckpoint(id) {
+  const node = byId("checkpoint-preview");
+  try {
+    const response = await fetch("/checkpoints/preview?id=" + encodeURIComponent(id), {
+      headers: {"X-Codex-Wf-Token": token}
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      node.hidden = false;
+      node.textContent = body.error ?? "Checkpoint preview unavailable";
+      return;
+    }
+    node.hidden = false;
+    node.textContent = JSON.stringify(body, null, 2);
+    renderFallback(body.fallback);
+  } catch (error) {
+    node.hidden = false;
+    node.textContent = error.message;
+  }
+}
+
+async function compareRuns() {
+  const other = byId("compare-run").value.trim();
+  if (!other) {
+    feedback("Enter another run ID to compare.", "warning");
+    return;
+  }
+  const node = byId("checkpoint-compare");
+  try {
+    const response = await fetch("/checkpoints/compare?otherRunId=" + encodeURIComponent(other), {
+      headers: {"X-Codex-Wf-Token": token}
+    });
+    const body = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      node.hidden = false;
+      node.textContent = body.error ?? "Run comparison unavailable";
+      return;
+    }
+    node.hidden = false;
+    node.textContent = JSON.stringify(body, null, 2);
+    renderFallback(body.fallback);
+  } catch (error) {
+    node.hidden = false;
+    node.textContent = error.message;
+  }
+}
 function renderTeam(team) {
   const section = byId("team");
   if (!team || typeof team !== "object" || (!Array.isArray(team.tasks) && !Array.isArray(team.members))) {
@@ -653,6 +801,7 @@ stream.addEventListener("run", message => observe(JSON.parse(message.data)));
 stream.addEventListener("status", message => {
   const {status} = JSON.parse(message.data);
   void refreshSummary();
+  void refreshCheckpoints();
   const live = status === "running" || status === "paused";
   const label = status === "prepared" ? "Starting" : status[0].toUpperCase() + status.slice(1);
   setRunStatus(label, status === "completed" ? "success" : status === "running" ? "active" : "warning");
@@ -670,6 +819,7 @@ stream.addEventListener("ready", () => {
   badge("connection", "Connected", "success");
   refreshControls();
   void refreshSummary();
+  void refreshCheckpoints();
 });
 stream.addEventListener("error", () => {
   ready = false;

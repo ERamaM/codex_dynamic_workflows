@@ -159,6 +159,23 @@ pub enum Command {
         message: String,
     },
     Resume(ResumeOptions),
+    /// List checkpoints, preview a rewind, start a fork or compare two runs.
+    Checkpoint {
+        #[command(subcommand)]
+        command: CheckpointCommand,
+    },
+    /// Preview or apply a checkpoint using an explicit preview hash.
+    Rewind(RewindOptions),
+    /// Start a new execution inheriting immutable references and valid results.
+    ForkRun {
+        /// Parent run to fork from.
+        run_id: String,
+    },
+    /// Compare two executions by evidence, tasks, models, cost and changes.
+    CompareRuns {
+        run_id: String,
+        other_run_id: String,
+    },
     /// Check or apply the patch from a preserved agent worktree.
     Apply(ApplyOptions),
     /// Stage verified team task worktrees in a private temporary area without touching the user worktree.
@@ -199,6 +216,49 @@ impl From<CliBudgetMode> for wf_core::config::BudgetMode {
             CliBudgetMode::Gross => Self::Gross,
         }
     }
+}
+
+#[derive(Debug, Subcommand)]
+pub enum CheckpointCommand {
+    /// List checkpoints saved for a run.
+    List {
+        /// Run identifier.
+        run_id: String,
+    },
+}
+
+#[derive(Debug, clap::Args)]
+#[command(
+    group(
+        clap::ArgGroup::new("rewind_mode")
+            .required(true)
+            .multiple(false)
+            .args(["preview", "apply"])
+    ),
+    group(
+        clap::ArgGroup::new("rewind_target")
+            .required(true)
+            .multiple(false)
+            .args(["checkpoint", "checkpoint_flag"])
+    )
+)]
+pub struct RewindOptions {
+    /// Run to inspect or restore.
+    pub run_id: String,
+    /// Checkpoint identifier.
+    pub checkpoint: Option<String>,
+    /// Checkpoint identifier, alternative to the positional value.
+    #[arg(long = "checkpoint", value_name = "CHECKPOINT")]
+    pub checkpoint_flag: Option<String>,
+    /// Show the preview and its hash without writing files.
+    #[arg(long)]
+    pub preview: bool,
+    /// Apply a previewed checkpoint with its exact preview hash.
+    #[arg(long, requires = "preview_hash")]
+    pub apply: bool,
+    /// Exact preview hash returned by --preview.
+    #[arg(long = "preview-hash", value_name = "HASH", requires = "apply")]
+    pub preview_hash: Option<String>,
 }
 
 #[derive(Debug, clap::Args)]
@@ -258,7 +318,11 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     if dispatch_agent_control(&root, &cli.command).await? {
         return Ok(());
     }
-    match cli.command {
+    dispatch_command(root, cli.command).await
+}
+
+async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<(), String> {
+    match command {
         Command::Install { plugin } => install_cli(root, plugin).await?,
         Command::Uninstall { purge } => {
             let report =
@@ -329,6 +393,15 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,
+        Command::Checkpoint {
+            command: CheckpointCommand::List { run_id },
+        } => checkpoint_list_cli(&root, &run_id)?,
+        Command::Rewind(options) => rewind_cli(&root, &options)?,
+        Command::ForkRun { run_id } => fork_run_cli(&root, &run_id)?,
+        Command::CompareRuns {
+            run_id,
+            other_run_id,
+        } => compare_runs_cli(&root, &run_id, &other_run_id)?,
         Command::Apply(options) => apply_cli(root, options).await?,
         Command::TeamStage { run_id } => team_stage_cli(root, run_id).await?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
@@ -592,6 +665,77 @@ fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), Str
         ..crate::mcp::RunWorkflowRequest::default()
     };
     launch_workflow_cli(root, request)
+}
+
+fn print_checkpoint_request(
+    root: &std::path::Path,
+    request: &serde_json::Value,
+) -> Result<(), String> {
+    let value = commands::checkpoint::dispatch(root, request, commands::checkpoint::CLI_OWNER)?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
+fn checkpoint_list_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> {
+    print_checkpoint_request(root, &serde_json::json!({"op":"list","runId":run_id}))
+}
+
+fn rewind_cli(root: &std::path::Path, options: &RewindOptions) -> Result<(), String> {
+    let checkpoint = match (&options.checkpoint, &options.checkpoint_flag) {
+        (Some(value), None) | (None, Some(value)) => value.as_str(),
+        _ => return Err("rewind requires exactly one checkpoint identifier".into()),
+    };
+    if options.preview {
+        if options.preview_hash.is_some() {
+            return Err("--preview-hash is only accepted with --apply".into());
+        }
+        print_checkpoint_request(
+            root,
+            &serde_json::json!({
+                "op":"preview",
+                "runId":options.run_id,
+                "checkpointId":checkpoint,
+            }),
+        )
+    } else if options.apply {
+        let hash = options
+            .preview_hash
+            .as_deref()
+            .ok_or("--apply requires --preview-hash")?;
+        print_checkpoint_request(
+            root,
+            &serde_json::json!({
+                "op":"restore",
+                "runId":options.run_id,
+                "checkpointId":checkpoint,
+                "previewHash":hash,
+            }),
+        )
+    } else {
+        Err("rewind requires --preview or --apply".into())
+    }
+}
+
+fn fork_run_cli(root: &std::path::Path, run_id: &str) -> Result<(), String> {
+    print_checkpoint_request(root, &serde_json::json!({"op":"fork","runId":run_id}))
+}
+
+fn compare_runs_cli(
+    root: &std::path::Path,
+    run_id: &str,
+    other_run_id: &str,
+) -> Result<(), String> {
+    print_checkpoint_request(
+        root,
+        &serde_json::json!({
+            "op":"compare",
+            "runId":run_id,
+            "otherRunId":other_run_id,
+        }),
+    )
 }
 
 fn launch_workflow_cli(

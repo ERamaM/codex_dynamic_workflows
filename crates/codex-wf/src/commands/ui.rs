@@ -1,8 +1,8 @@
-use serde_json::{Value, json};
+use serde_json::{Map, Value, json};
 use std::{
     io,
     net::SocketAddr,
-    path::Path,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -225,7 +225,26 @@ enum Route {
     Events,
     Result,
     Summary,
+    Checkpoints,
+    CheckpointPreview(String),
+    CheckpointCompare(String),
     Control(usize),
+}
+
+fn query_param<'a>(query: &'a str, key: &str) -> Option<&'a str> {
+    query
+        .split('&')
+        .filter_map(|pair| pair.split_once('='))
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| value)
+}
+
+fn valid_identifier(value: &str) -> bool {
+    !value.is_empty()
+        && value.len() <= 128
+        && value
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_' | b'.' | b':'))
 }
 
 fn token_matches(received: Option<&[u8]>, token: &str) -> bool {
@@ -269,7 +288,7 @@ fn route(head: &[u8], dashboard: &Dashboard) -> Result<Route, &'static str> {
     let (path, query) = target.split_once('?').unwrap_or((target, ""));
     match request.method {
         Some("GET") if length == 0 => {
-            let token = query.strip_prefix("token=").map(str::as_bytes);
+            let token = query_param(query, "token").map(str::as_bytes);
             if !token_matches(header_token.or(token), &dashboard.token) {
                 return Err(UNAUTHORIZED);
             }
@@ -278,6 +297,18 @@ fn route(head: &[u8], dashboard: &Dashboard) -> Result<Route, &'static str> {
                 "/events" => Ok(Route::Events),
                 "/result" => Ok(Route::Result),
                 "/summary" => Ok(Route::Summary),
+                "/checkpoints" => Ok(Route::Checkpoints),
+                "/checkpoints/preview" => query_param(query, "id")
+                    .or_else(|| query_param(query, "checkpointId"))
+                    .or_else(|| query_param(query, "checkpoint"))
+                    .filter(|id| valid_identifier(id))
+                    .map(|id| Route::CheckpointPreview(id.to_owned()))
+                    .ok_or(BAD_REQUEST),
+                "/checkpoints/compare" => query_param(query, "otherRunId")
+                    .or_else(|| query_param(query, "other"))
+                    .filter(|id| valid_identifier(id))
+                    .map(|id| Route::CheckpointCompare(id.to_owned()))
+                    .ok_or(BAD_REQUEST),
                 _ => Err("404 Not Found"),
             }
         }
@@ -359,6 +390,11 @@ async fn connection(
         },
         Ok(Route::Result) => result(stream, &dashboard.dir).await,
         Ok(Route::Summary) => summary(stream, &dashboard.dir).await,
+        Ok(Route::Checkpoints) => checkpoints(stream, &dashboard.dir).await,
+        Ok(Route::CheckpointPreview(id)) => checkpoint_preview(stream, &dashboard.dir, id).await,
+        Ok(Route::CheckpointCompare(other)) => {
+            checkpoint_compare(stream, &dashboard.dir, other).await
+        }
         Ok(Route::Control(length)) => control(stream, dashboard, length).await,
         Err(status) => {
             reply(
@@ -446,6 +482,264 @@ async fn summary(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()
             reply(output, "409 Conflict", "application/json", &body).await
         }
     }
+}
+
+fn root_of(dir: &RunDir) -> Result<PathBuf, String> {
+    dir.path()
+        .parent()
+        .and_then(Path::parent)
+        .map(Path::to_path_buf)
+        .ok_or_else(|| "run directory has no state root".to_owned())
+}
+
+fn denied_checkpoint_key(key: &str) -> bool {
+    matches!(
+        key.to_ascii_lowercase().as_str(),
+        "before"
+            | "after"
+            | "preimage"
+            | "postimage"
+            | "pre"
+            | "post"
+            | "old"
+            | "new"
+            | "original"
+            | "current"
+            | "content"
+            | "contents"
+            | "bytes"
+            | "data"
+            | "body"
+            | "text"
+            | "prompt"
+            | "prompts"
+            | "message"
+            | "messages"
+            | "result"
+            | "secret"
+            | "secrets"
+            | "password"
+            | "token"
+            | "credential"
+            | "credentials"
+            | "authorization"
+            | "cookie"
+            | "env"
+            | "raw"
+    )
+}
+
+fn truncate_projected(text: &str, limit: usize) -> String {
+    let end = text.floor_char_boundary(text.len().min(limit));
+    text[..end].to_owned()
+}
+
+fn safe_relative_path(path: &str) -> bool {
+    path.starts_with("worktrees/")
+        && !path.contains('\\')
+        && !path.contains('\0')
+        && path
+            .split('/')
+            .all(|segment| !segment.is_empty() && segment != "." && segment != "..")
+}
+
+fn absolute_path_like(text: &str) -> bool {
+    let bytes = text.as_bytes();
+    text.starts_with('/')
+        || text.starts_with("\\\\")
+        || (bytes.len() >= 3
+            && bytes[0].is_ascii_alphabetic()
+            && bytes[1] == b':'
+            && matches!(bytes[2], b'\\' | b'/'))
+}
+
+fn project_string(text: &str) -> Value {
+    if absolute_path_like(text) {
+        Value::String("[redacted-path]".into())
+    } else {
+        Value::String(truncate_projected(text, 512))
+    }
+}
+
+fn project_value(value: &Value, depth: usize) -> Value {
+    if depth > 8 {
+        return Value::Null;
+    }
+    match value {
+        Value::Object(map) => {
+            let mut visible = Map::new();
+            for (key, item) in map.iter().take(256) {
+                if denied_checkpoint_key(key) {
+                    continue;
+                }
+                if key == "path" && item.as_str().is_some_and(|path| !safe_relative_path(path)) {
+                    continue;
+                }
+                if key == "paths" {
+                    if let Some(items) = item.as_array() {
+                        let kept: Vec<Value> = items
+                            .iter()
+                            .filter(|entry| entry.as_str().is_some_and(safe_relative_path))
+                            .take(256)
+                            .map(|entry| project_value(entry, depth + 1))
+                            .collect();
+                        visible.insert(key.clone(), Value::Array(kept));
+                    }
+                    continue;
+                }
+                visible.insert(key.clone(), project_value(item, depth + 1));
+            }
+            Value::Object(visible)
+        }
+        Value::Array(items) => Value::Array(
+            items
+                .iter()
+                .take(256)
+                .map(|item| project_value(item, depth + 1))
+                .collect(),
+        ),
+        Value::String(text) => project_string(text),
+        other => other.clone(),
+    }
+}
+
+fn ensure_object(value: Value, key: &str) -> Map<String, Value> {
+    match value {
+        Value::Object(map) => map,
+        Value::Array(items) => {
+            let mut map = Map::new();
+            map.insert(key.into(), Value::Array(items));
+            map
+        }
+        other => {
+            let mut map = Map::new();
+            map.insert(key.into(), other);
+            map
+        }
+    }
+}
+
+async fn checkpoint_reply(
+    output: impl AsyncWrite + Unpin,
+    built: Result<Value, String>,
+) -> io::Result<()> {
+    match built {
+        Ok(value) => {
+            let body = serde_json::to_vec(&value).map_err(io::Error::other)?;
+            reply(output, OK, "application/json", &body).await
+        }
+        Err(error) => {
+            let body = serde_json::to_vec(&json!({"error": error})).map_err(io::Error::other)?;
+            reply(output, "409 Conflict", "application/json", &body).await
+        }
+    }
+}
+
+async fn checkpoints(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()> {
+    let dir = dir.clone();
+    let built = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let run_id = crate::commands::run_id(&dir)?;
+        let root = root_of(&dir)?;
+        let value = crate::commands::checkpoint::dispatch(
+            &root,
+            &json!({"op":"list","runId":run_id.clone()}),
+            crate::commands::checkpoint::CLI_OWNER,
+        )?;
+        let mut object = ensure_object(project_value(&value, 0), "checkpoints");
+        if !object.contains_key("checkpoints")
+            && let Some(items) = object.get("items").cloned()
+        {
+            object.insert("checkpoints".into(), items);
+        }
+        object.insert("runId".into(), json!(run_id.clone()));
+        object.insert("readOnly".into(), json!(true));
+        object.insert("restoreVia".into(), json!("cli"));
+        object.insert(
+            "fallback".into(),
+            crate::commands::checkpoint::fallback_commands(&run_id, None, None),
+        );
+        Ok(Value::Object(object))
+    })
+    .await
+    .map_err(io::Error::other)?;
+    checkpoint_reply(output, built).await
+}
+
+async fn checkpoint_preview(
+    output: impl AsyncWrite + Unpin,
+    dir: &RunDir,
+    checkpoint_id: String,
+) -> io::Result<()> {
+    let dir = dir.clone();
+    let built = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let run_id = crate::commands::run_id(&dir)?;
+        let root = root_of(&dir)?;
+        let value = crate::commands::checkpoint::dispatch(
+            &root,
+            &json!({
+                "op":"preview",
+                "runId":run_id.clone(),
+                "checkpointId":checkpoint_id.clone(),
+            }),
+            crate::commands::checkpoint::CLI_OWNER,
+        )?;
+        let mut object = ensure_object(project_value(&value, 0), "preview");
+        let preview_hash = object
+            .get("previewHash")
+            .and_then(Value::as_str)
+            .map(str::to_owned);
+        object.insert("runId".into(), json!(run_id.clone()));
+        object.insert("checkpointId".into(), json!(checkpoint_id.clone()));
+        object.insert("readOnly".into(), json!(true));
+        object.insert("restoreVia".into(), json!("cli"));
+        object.insert(
+            "fallback".into(),
+            crate::commands::checkpoint::fallback_commands(
+                &run_id,
+                Some(&checkpoint_id),
+                preview_hash.as_deref(),
+            ),
+        );
+        Ok(Value::Object(object))
+    })
+    .await
+    .map_err(io::Error::other)?;
+    checkpoint_reply(output, built).await
+}
+
+async fn checkpoint_compare(
+    output: impl AsyncWrite + Unpin,
+    dir: &RunDir,
+    other_run_id: String,
+) -> io::Result<()> {
+    let dir = dir.clone();
+    let built = tokio::task::spawn_blocking(move || -> Result<Value, String> {
+        let run_id = crate::commands::run_id(&dir)?;
+        let root = root_of(&dir)?;
+        let value = crate::commands::checkpoint::dispatch(
+            &root,
+            &json!({
+                "op":"compare",
+                "runId":run_id.clone(),
+                "otherRunId":other_run_id.clone(),
+            }),
+            crate::commands::checkpoint::CLI_OWNER,
+        )?;
+        let mut object = ensure_object(project_value(&value, 0), "comparison");
+        let mut fallback = crate::commands::checkpoint::fallback_commands(&run_id, None, None);
+        if let Some(entry) = fallback.as_object_mut() {
+            entry.insert(
+                "compare".into(),
+                json!(format!("codex-wf compare-runs {run_id} {other_run_id}")),
+            );
+        }
+        object.insert("readOnly".into(), json!(true));
+        object.insert("fallback".into(), fallback);
+        Ok(Value::Object(object))
+    })
+    .await
+    .map_err(io::Error::other)?;
+    checkpoint_reply(output, built).await
 }
 
 async fn control(

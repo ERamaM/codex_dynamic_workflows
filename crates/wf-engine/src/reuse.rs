@@ -5,6 +5,14 @@ use wf_core::{
 };
 use wf_store::{JournalEntry, StoredOutcome};
 
+mod graph;
+pub use graph::{
+    PROVENANCE_VERSION, ProvenanceGraph, ProvenanceNode, ProvenanceRead, ProvenanceReads,
+};
+
+#[cfg(test)]
+mod graph_tests;
+
 pub trait WorktreeVerifier: Send + Sync {
     fn unchanged(&self, worktree: &WorktreeInfo) -> bool;
 }
@@ -98,6 +106,7 @@ pub struct ReusePolicy {
     team: Option<crate::team::TeamBoard>,
     team_plan: Option<serde_json::Value>,
     verifier: Arc<dyn WorktreeVerifier>,
+    provenance: Option<ProvenanceGraph>,
 }
 impl fmt::Debug for ReusePolicy {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
@@ -250,6 +259,7 @@ impl ReusePolicy {
             team_plan,
             writing_started: false,
             verifier: Arc::new(NoWorktreeReuse),
+            provenance: None,
         })
     }
 
@@ -296,6 +306,36 @@ impl ReusePolicy {
         self.verifier = verifier;
         self
     }
+
+    /// Attach a proven dependency graph. Nodes covered by the graph follow
+    /// selective invalidation; agents without graph nodes keep v2 suffix safety.
+    /// # Errors
+    /// Rejects an invalid graph before it can authorize selective reuse.
+    pub fn with_provenance(mut self, graph: ProvenanceGraph) -> Result<Self, String> {
+        graph.validate()?;
+        self.provenance = Some(graph);
+        Ok(self)
+    }
+
+    #[must_use]
+    pub fn provenance(&self) -> Option<&ProvenanceGraph> {
+        self.provenance.as_ref()
+    }
+
+    #[must_use]
+    pub fn provenance_mut(&mut self) -> Option<&mut ProvenanceGraph> {
+        self.provenance.as_mut()
+    }
+
+    /// Invalidate a stable task and its proven descendants.
+    /// # Errors
+    /// Reports a missing provenance graph or unknown task id.
+    pub fn invalidate_provenance(&mut self, task_id: &str) -> Result<Vec<String>, String> {
+        self.provenance
+            .as_mut()
+            .ok_or_else(|| "provenance graph is unavailable".to_owned())?
+            .invalidate_task(task_id)
+    }
     #[must_use]
     pub fn spent(&self) -> u64 {
         self.usage.total(wf_core::config::BudgetMode::Gross)
@@ -338,21 +378,68 @@ impl ReusePolicy {
     }
 
     pub(crate) fn reusable(&self, key: &AgentKey, spec: &AgentSpec) -> ReuseDecision {
-        let cached = self.completed.get(key).filter(|entry| {
+        if let Some(graph) = &self.provenance
+            && let Some(node) = graph.node_for_agent(key, spec)
+        {
+            return self.provenance_reuse(node, key, spec, graph);
+        }
+        if let Some(graph) = &self.provenance
+            && graph
+                .nodes()
+                .values()
+                .any(|node| node.agent_key.as_ref() == Some(key))
+        {
+            return ReuseDecision::Run;
+        }
+        self.legacy_reusable(key, spec)
+    }
+
+    fn provenance_reuse(
+        &self,
+        node: &ProvenanceNode,
+        key: &AgentKey,
+        spec: &AgentSpec,
+        graph: &ProvenanceGraph,
+    ) -> ReuseDecision {
+        if !node.matches_agent(key, spec)
+            || !graph.reusable(&node.task_id)
+            || !self.uncertain_writes.is_empty()
+        {
+            return ReuseDecision::Run;
+        }
+        let cached = self.cached_for(key, spec);
+        if spec.isolation.is_some() {
+            return self.isolated_reuse(cached);
+        }
+        cached.map_or(ReuseDecision::Run, |entry| {
+            ReuseDecision::Reuse(entry.outcome.clone())
+        })
+    }
+
+    fn cached_for(&self, key: &AgentKey, spec: &AgentSpec) -> Option<&Completed> {
+        self.completed.get(key).filter(|entry| {
             entry.started.sandbox == spec.sandbox
                 && entry.started.isolated == spec.isolation.is_some()
-        });
+        })
+    }
+
+    fn isolated_reuse(&self, cached: Option<&Completed>) -> ReuseDecision {
+        if let Some(entry) = cached
+            && let AgentOutcome::Completed {
+                worktree: Some(worktree),
+                ..
+            } = &entry.outcome
+            && self.verifier.unchanged(worktree)
+        {
+            return ReuseDecision::Reuse(entry.outcome.clone());
+        }
+        ReuseDecision::Run
+    }
+
+    fn legacy_reusable(&self, key: &AgentKey, spec: &AgentSpec) -> ReuseDecision {
+        let cached = self.cached_for(key, spec);
         if spec.isolation.is_some() {
-            if let Some(entry) = cached
-                && let AgentOutcome::Completed {
-                    worktree: Some(worktree),
-                    ..
-                } = &entry.outcome
-                && self.verifier.unchanged(worktree)
-            {
-                return ReuseDecision::Reuse(entry.outcome.clone());
-            }
-            return ReuseDecision::Run;
+            return self.isolated_reuse(cached);
         }
         if spec.sandbox == SandboxMode::WorkspaceWrite {
             if !self.writing_started

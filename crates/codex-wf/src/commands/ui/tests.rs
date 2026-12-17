@@ -299,6 +299,139 @@ async fn web_ui_serves_authorized_shared_summary_and_accessible_controls() {
 }
 
 #[tokio::test]
+// The fixture follows one authenticated dashboard session from list through compare.
+#[allow(clippy::too_many_lines)]
+async fn web_ui_checkpoints_are_read_only_projected_with_cli_fallback() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-checkpoints").unwrap();
+    crate::runner::RunnerState {
+        status: "prepared".into(),
+        paused: false,
+        pid: None,
+        endpoint: None,
+        updated_at: None,
+    }
+    .save(&dir)
+    .unwrap();
+    crate::runner::write_json(
+        &dir.path().join("run.json"),
+        &crate::runner::RunConfig::new(root.path().into(), json!({}), None),
+    )
+    .unwrap();
+    std::fs::write(dir.script_path(), "return 1;").unwrap();
+    let other = RunDir::create(root.path(), "ui-other").unwrap();
+    crate::runner::RunnerState {
+        status: "prepared".into(),
+        paused: false,
+        pid: None,
+        endpoint: None,
+        updated_at: None,
+    }
+    .save(&other)
+    .unwrap();
+    crate::runner::write_json(
+        &other.path().join("run.json"),
+        &crate::runner::RunConfig::new(root.path().into(), json!({}), None),
+    )
+    .unwrap();
+    std::fs::write(other.script_path(), "return 2;").unwrap();
+    let checkpoint = wf_store::checkpoint::capture(
+        &dir,
+        "phase",
+        0,
+        json!({"partial":true,"secret":"do-not-expose","content":"raw bytes"}),
+        vec![],
+    )
+    .unwrap();
+    let dashboard = fixture(dir).await;
+    let get = |path: &str| {
+        format!(
+            "GET {path} HTTP/1.1\r\nHost: {}\r\nX-Codex-Wf-Token: {}\r\n\r\n",
+            dashboard.0.address, dashboard.0.token
+        )
+    };
+    let unauthorized = format!(
+        "GET /checkpoints HTTP/1.1\r\nHost: {}\r\nX-Codex-Wf-Token: bad\r\n\r\n",
+        dashboard.0.address
+    );
+    assert!(
+        request(&dashboard.0, unauthorized)
+            .await
+            .starts_with("HTTP/1.1 401")
+    );
+    let response = request(&dashboard.0, get("/checkpoints")).await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["readOnly"], true);
+    assert_eq!(body["fallback"]["restoreVia"], "cli");
+    assert!(
+        body["fallback"]["list"]
+            .as_str()
+            .unwrap()
+            .contains("checkpoint list")
+    );
+    assert!(response.contains(&checkpoint), "{response}");
+    assert!(!response.contains("do-not-expose"));
+    assert!(!response.contains("raw bytes"));
+    let response = request(
+        &dashboard.0,
+        get(&format!("/checkpoints/preview?id={checkpoint}")),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["readOnly"], true);
+    assert!(body["previewHash"].as_str().is_some(), "{body}");
+    assert!(
+        body["fallback"]["apply"]
+            .as_str()
+            .unwrap()
+            .contains("--apply --preview-hash")
+    );
+    assert!(
+        request(&dashboard.0, get("/checkpoints/preview"))
+            .await
+            .starts_with("HTTP/1.1 400")
+    );
+    assert!(
+        request(&dashboard.0, get("/checkpoints/compare"))
+            .await
+            .starts_with("HTTP/1.1 400")
+    );
+    let response = request(
+        &dashboard.0,
+        get("/checkpoints/compare?otherRunId=ui-other"),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{response}");
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["readOnly"], true);
+    assert!(
+        body["fallback"]["compare"]
+            .as_str()
+            .unwrap()
+            .contains("compare-runs ui-checkpoints ui-other")
+    );
+    for forbidden in ["/checkpoints/apply", "innerHTML", "eval("] {
+        assert!(!PAGE.contains(forbidden));
+    }
+    for needle in [
+        "id=\"checkpoints\"",
+        "checkpoint-list",
+        "checkpoint-preview",
+        "compare-runs",
+        "refreshCheckpoints",
+        "previewCheckpoint",
+        "compareRuns",
+        "Read-only",
+        "CLI fallback",
+        "textContent",
+    ] {
+        assert!(PAGE.contains(needle), "missing {needle}");
+    }
+}
+
+#[tokio::test]
 async fn web_ui_serves_team_board_summary_without_private_messages_and_dashboard_section() {
     let root = tempfile::tempdir().unwrap();
     let dir = RunDir::create(root.path(), "ui-team").unwrap();

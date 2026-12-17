@@ -1,6 +1,6 @@
 # M19 · Checkpoints y reanudación selectiva
 
-**Plan pendiente** · Requiere M18 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M18 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Restaurar cambios aislados y reutilizar resultados independientes con evidencia.
 
@@ -40,10 +40,10 @@ Reabrir transacción incompleta en modo diagnóstico. No sobrescribir ediciones 
 
 ## Aceptación
 
-- [ ] M19-T1 Manifiestos y ámbito.
-- [ ] M19-T2 Invalidación conservadora y selectiva.
-- [ ] M19-T3 Preview vinculado.
-- [ ] M19-T4 Restauración reversible.
-- [ ] M19-T5 Comparación y GC seguros.
+- [x] M19-T1 Manifiestos y ámbito.
+- [x] M19-T2 Invalidación conservadora y selectiva.
+- [x] M19-T3 Preview vinculado.
+- [x] M19-T4 Restauración reversible.
+- [x] M19-T5 Comparación y GC seguros.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

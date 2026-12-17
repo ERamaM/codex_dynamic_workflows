@@ -35,7 +35,10 @@ pub use team_host::{encode_snapshot as team_snapshot, team_status};
 mod typescript;
 pub use scheduler::{EventSink, Scheduler, SteerOutcome};
 mod reuse;
-pub use reuse::{ReuseDecision, ReusePolicy, WorktreeVerifier};
+pub use reuse::{
+    PROVENANCE_VERSION, ProvenanceGraph, ProvenanceNode, ProvenanceRead, ProvenanceReads,
+    ReuseDecision, ReusePolicy, WorktreeVerifier,
+};
 
 #[cfg(test)]
 mod meta_tests;

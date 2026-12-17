@@ -1,5 +1,9 @@
 # Verificación final
 
+## M19 · Checkpoints y reanudación selectiva
+
+Checkpoints de fase, restauración de worktrees, bifurcación y comparación. CI local en Windows y WSL superada. [Evidencia](evidence/v3/M19.md).
+
 ## M18 · Planificación adaptativa
 
 Planificación explícita, revisión, control y plantillas. CI offline Windows y WSL superada, con una repetición por timeout MCP en WSL. [Evidencia](evidence/v3/M18.md).

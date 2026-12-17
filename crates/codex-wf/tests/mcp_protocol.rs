@@ -404,6 +404,9 @@ fn mcp_direct_mode_hides_hosted_only_watch_tools() {
         tools,
         [
             "workflow_capabilities",
+            "workflow_checkpoint_preview",
+            "workflow_checkpoint_status",
+            "workflow_compare_runs",
             "workflow_control",
             "workflow_list",
             "workflow_open",

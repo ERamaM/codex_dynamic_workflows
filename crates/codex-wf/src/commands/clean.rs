@@ -1,6 +1,7 @@
 use crate::{commands, runner};
 use serde::Serialize;
 use std::{
+    collections::BTreeSet,
     fs,
     path::{Path, PathBuf},
     time::{Duration, SystemTime},
@@ -63,7 +64,52 @@ fn kept_outcome(outcome: &AgentOutcome) -> Result<bool, String> {
     }
     Ok(false)
 }
-fn eligible(dir: &RunDir, options: &CleanOptions) -> Result<(), String> {
+fn fork_ancestors(runs: &[RunDir]) -> Result<BTreeSet<String>, String> {
+    let mut ancestors = BTreeSet::new();
+    for dir in runs {
+        let path = dir.path().join("provenance.json");
+        match fs::symlink_metadata(&path) {
+            Ok(metadata) if metadata.is_file() && !wf_core::is_symlink_metadata(&metadata) => {}
+            Ok(_) => return Err(format!("linked provenance preserved: {}", path.display())),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => continue,
+            Err(error) => return Err(error.to_string()),
+        }
+        wf_store::refuse_links(&path).map_err(|error| error.to_string())?;
+        let bytes = fs::read(&path).map_err(|error| error.to_string())?;
+        let value: serde_json::Value = serde_json::from_slice(&bytes)
+            .map_err(|error| format!("{}: {error}", path.display()))?;
+        if let Some(parent) = value
+            .get("forkedFrom")
+            .or_else(|| value.get("ancestorRunId"))
+            .and_then(serde_json::Value::as_str)
+        {
+            ancestors.insert(parent.to_owned());
+        }
+    }
+    Ok(ancestors)
+}
+
+fn checkpoint_pins(dir: &RunDir, ancestors: &BTreeSet<String>) -> Result<(), String> {
+    if let Some(run_id) = dir.path().file_name().and_then(|name| name.to_str())
+        && ancestors.contains(run_id)
+    {
+        return Err("fork ancestor preserved by provenance".into());
+    }
+    if wf_store::checkpoint::pinned(dir)? {
+        return Err("pinned checkpoint preserved".into());
+    }
+    if wf_store::checkpoint::recovery_pending(dir)? {
+        return Err("pending checkpoint recovery preserved".into());
+    }
+    Ok(())
+}
+
+fn eligible(
+    dir: &RunDir,
+    options: &CleanOptions,
+    ancestors: &BTreeSet<String>,
+) -> Result<(), String> {
+    checkpoint_pins(dir, ancestors)?;
     let state: runner::RunnerState = runner::read_json(&dir.state_path())?;
     if state.status == "prepared" && runner::startup_pending(dir) {
         return Err("runner startup is in progress".into());
@@ -150,8 +196,10 @@ pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, St
     } else {
         None
     };
-    for dir in commands::list_runs(root)? {
-        let check = guard_tree(dir.path()).and_then(|()| eligible(&dir, options));
+    let listed = commands::list_runs(root)?;
+    let ancestors = fork_ancestors(&listed)?;
+    for dir in listed {
+        let check = guard_tree(dir.path()).and_then(|()| eligible(&dir, options, &ancestors));
         let lease = match check.and_then(|()| RunLock::acquire(&dir).map_err(|e| e.to_string())) {
             Ok(lease) => lease,
             Err(reason) => {
@@ -166,7 +214,9 @@ pub fn clean_runs(root: &Path, options: &CleanOptions) -> Result<CleanReport, St
         let (Some(runs), Some(trash)) = (&runs, &trash) else {
             continue;
         };
-        match remove_run(&dir, runs, trash, options, lease) {
+        // A fork can finish after the initial scan but before we acquire its source lease.
+        let current = fork_ancestors(&commands::list_runs(root)?)?;
+        match remove_run(&dir, runs, trash, options, &current, lease) {
             Ok(path) => report.removed.push(path),
             Err(reason) => report.skipped.push(CleanSkip {
                 path: dir.path().into(),
@@ -239,10 +289,11 @@ fn remove_run(
     runs: &Path,
     trash: &Path,
     options: &CleanOptions,
+    ancestors: &BTreeSet<String>,
     lease: RunLock,
 ) -> Result<PathBuf, String> {
     guard_tree(dir.path())?;
-    eligible(dir, options)?;
+    eligible(dir, options, ancestors)?;
     let target = direct_child(dir.path(), runs)?;
     let tombstone = trash.join(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
     let marker = target.join(".cleaning");
@@ -287,7 +338,9 @@ fn recover_claims(
     options: &CleanOptions,
     report: &mut CleanReport,
 ) -> Result<(), String> {
-    for dir in commands::list_runs(root)? {
+    let listed = commands::list_runs(root)?;
+    let ancestors = fork_ancestors(&listed)?;
+    for dir in listed {
         let path = dir.path();
         let marker = path.join(".cleaning");
         match fs::symlink_metadata(&marker) {
@@ -302,7 +355,7 @@ fn recover_claims(
                 return Err("runner still holds the cleanup target".into());
             }
             guard_tree(&target)?;
-            eligible(&dir, options)?;
+            eligible(&dir, options, &ancestors)?;
             let tombstone = trash.join(format!("cleaning-{}", uuid::Uuid::new_v4().simple()));
             move_claim(&target, runs, &tombstone, trash)?;
             remove_tombstone(&tombstone, trash)?;

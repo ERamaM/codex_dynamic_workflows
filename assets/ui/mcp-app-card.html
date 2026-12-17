@@ -23,6 +23,7 @@ button:focus-visible { outline: 2px solid #9dc8ff; outline-offset: 2px; }
   <h1>{{TITLE}}</h1>
   <p class="state">{{STATUS}}</p>
   <p>{{SUMMARY}}</p>
+  <p class="fallback">Checkpoints: read-only list and preview via workflow_checkpoint_status, workflow_checkpoint_preview and workflow_compare_runs; restore only through the CLI codex-wf rewind with a fresh preview hash.</p>
   <p id="fallback" role="status" class="fallback">{{FALLBACK}}</p>
   <div class="actions" role="group" aria-label="Workflow actions">
     <button type="button" data-action="pause" aria-label="Pause workflow">How to pause</button>
