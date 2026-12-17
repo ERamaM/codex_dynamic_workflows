@@ -415,6 +415,38 @@ Para comprobar si un parche conservado se puede aplicar, usa
 `codex-wf apply <runId> <agentId> --check`. La aplicación se hace con
 `codex-wf apply <runId> <agentId>`.
 
+## Equipos (M17)
+
+`codex-wf status <runId>`, `workflow_status` y `GET /summary` del dashboard
+incluyen el campo `team` con el último tablero público del equipo si el run
+tiene journal. La carga es perezosa: sin journal el campo es `null`. El
+tablero muestra miembros, tareas, estados, dependencias, propietario, intento y
+recuentos de mensajes pendientes; nunca publica el cuerpo de mensajes ni datos
+privados. El dashboard muestra ese tablero en la sección «Team» cuando existe.
+
+Para integrar cambios de tareas verificadas sin tocar el árbol de trabajo del
+usuario, ejecuta explícitamente:
+
+```
+codex-wf team-stage <runId>
+```
+
+La orden toma solo tareas `done` de escritura del tablero y sus worktrees
+propios del run. Antes de preparar nada valida que cada tarea tenga un
+propietario miembro del equipo, que el worktree pertenezca al directorio de
+worktrees del run y a una rama `codex-wf/<runId>/...`, que la base registrada
+sea un commit exacto común, que los cambios estén dentro de los `paths`
+declarados (incluidas mayúsculas y alias de ruta) y que no haya enlaces. Ordena
+las tareas topológicamente respetando dependencias y prioridad estable y aplica
+sus parches en un área temporal privada
+`<run>/team-stage/stage-<id>/checkout`. El manifiesto de recuperación se guarda
+en el mismo directorio (`manifest.json`) con las validaciones explícitas, los
+resultados de tests (no se ejecutan comandos de test desde datos de agentes), el
+orden y los conflictos. Si hay validación inválida o conflicto, se detiene y
+devuelve error indicando el manifiesto, sin mutar el árbol del usuario. La
+aplicación posterior al trabajo del usuario sigue siendo una acción explícita
+aparte; `team-stage` nunca modifica el árbol principal.
+
 ## Dashboard local en navegador
 
 `codex-wf ui [runId] --port 0` sirve el dashboard de un run en

@@ -1,5 +1,9 @@
 # Verificación final
 
+## M17 · Equipos y tareas compartidas
+
+Tablero de equipo, mensajes, operaciones con concesión y staging privado de tareas verificadas. `cargo xtask ci` correcto en Windows (721) y Linux (730). Sin ejecutar órdenes del proyecto de destino. [Evidencia](evidence/v3/M17.md).
+
 ## M16 · Control y dirección de agentes
 
 Control por generación y dirección de turnos sobre app-server. Pruebas sin cuota, Windows 674 y Linux 683 con `cargo xtask ci`. Sin prueba de efecto real del modelo. [Evidencia](evidence/v3/M16.md).

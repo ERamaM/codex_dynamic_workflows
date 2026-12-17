@@ -220,6 +220,9 @@ impl EngineHost for ChildHost {
     fn repo_read(&self, request: crate::RepoRequest) -> crate::runtime::HostReadFuture<'_> {
         self.parent.repo_read(request)
     }
+    fn team_request(&self, actor: String, request: Value) -> crate::runtime::HostReadFuture<'_> {
+        self.parent.team_request(actor, request)
+    }
 
     fn open_session(
         self: Arc<Self>,

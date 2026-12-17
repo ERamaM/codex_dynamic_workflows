@@ -95,6 +95,8 @@ pub struct ReusePolicy {
     writing_started: bool,
     pub(crate) usage: UsageTotals,
     next_id: usize,
+    team: Option<crate::team::TeamBoard>,
+    team_plan: Option<serde_json::Value>,
     verifier: Arc<dyn WorktreeVerifier>,
 }
 impl fmt::Debug for ReusePolicy {
@@ -134,6 +136,8 @@ impl ReusePolicy {
         let mut control_cutoffs = Vec::new();
         let mut usage = UsageTotals::default();
         let mut telemetry = observed_usage(events)?;
+        let mut team = None;
+        let mut team_plan = None;
         let mut next_id = 0;
         let mut previous_seq = 0;
         let mut revision = 0;
@@ -203,7 +207,12 @@ impl ReusePolicy {
                     }
                 }
                 JournalEntry::HostRead { read, .. } => {
-                    if let Some(audit) = wf_core::ControlAudit::from_host_read(read)? {
+                    if read.occurrence == crate::team_host::TEAM_OCCURRENCE {
+                        let snapshot = crate::team_host::decode_snapshot(read)?
+                            .ok_or("invalid team snapshot record")?;
+                        team = Some(snapshot.board);
+                        team_plan = Some(snapshot.plan);
+                    } else if let Some(audit) = wf_core::ControlAudit::from_host_read(read)? {
                         if audit.invalidates_reuse() {
                             let agent_id = &audit.agent_id;
                             let started = starts.get(agent_id).ok_or_else(|| {
@@ -226,6 +235,9 @@ impl ReusePolicy {
         }
         recover_interrupted(&mut usage, telemetry, &active, &mut uncertain_writes)?;
         restore_legacy_phases(&mut starts, events);
+        if let Some(board) = team.as_mut() {
+            board.recover();
+        }
         let next_id = next_id.max(starts.len());
         Ok(Self {
             completed,
@@ -234,6 +246,8 @@ impl ReusePolicy {
             repo,
             usage,
             next_id,
+            team,
+            team_plan,
             writing_started: false,
             verifier: Arc::new(NoWorktreeReuse),
         })
@@ -298,6 +312,16 @@ impl ReusePolicy {
     }
     pub(crate) fn source_id(&self, key: &AgentKey) -> Option<String> {
         self.completed.get(key).map(|entry| entry.id.clone())
+    }
+
+    pub(crate) fn take_team(
+        &mut self,
+    ) -> Result<Option<(crate::team::TeamBoard, serde_json::Value)>, String> {
+        match (self.team.take(), self.team_plan.take()) {
+            (None, None) => Ok(None),
+            (Some(board), Some(plan)) => Ok(Some((board, plan))),
+            _ => Err("inconsistent team recovery state".into()),
+        }
     }
 
     pub fn decide(&mut self, key: &AgentKey, spec: &AgentSpec) -> ReuseDecision {

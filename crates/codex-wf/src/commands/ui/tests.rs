@@ -5,6 +5,10 @@ use std::{sync::Mutex, time::Duration};
 use tokio::io::AsyncReadExt;
 use wf_core::RunEvent;
 
+use crate::commands::team_fixture::{
+    MemberSpec, MessageSpec, TaskSpec, append_snapshot, build_team,
+};
+
 #[derive(Default)]
 struct FixtureControls(Mutex<Vec<ControlCommand>>);
 impl Controls for FixtureControls {
@@ -289,6 +293,63 @@ async fn web_ui_serves_authorized_shared_summary_and_accessible_controls() {
         "aria-label=\"Stop workflow\"",
         "aria-label=\"Show workflow detail\"",
         "Detail",
+    ] {
+        assert!(PAGE.contains(needle), "missing {needle}");
+    }
+}
+
+#[tokio::test]
+async fn web_ui_serves_team_board_summary_without_private_messages_and_dashboard_section() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "ui-team").unwrap();
+    crate::runner::RunnerState {
+        status: "running".into(),
+        paused: false,
+        pid: None,
+        endpoint: None,
+        updated_at: None,
+    }
+    .save(&dir)
+    .unwrap();
+    let secret = "private inbox message must not appear in the web summary";
+    let built = build_team(
+        &[
+            MemberSpec::new("m1", "worker"),
+            MemberSpec::new("m2", "worker"),
+        ],
+        &[TaskSpec::new("task-1", "m1", &["src/lib.rs"]).agent_id("agent-1")],
+        &[
+            MessageSpec::new("m2", "m1", secret, "secret-1"),
+            MessageSpec::new("m2", "m1", "second private reminder", "secret-2"),
+        ],
+    )
+    .unwrap();
+    append_snapshot(&dir, 1, built.read).unwrap();
+    let (dashboard, _) = fixture(dir).await;
+    let response = request(
+        &dashboard,
+        format!(
+            "GET /summary HTTP/1.1\r\nHost: {}\r\nX-Codex-Wf-Token: {}\r\n\r\n",
+            dashboard.address, dashboard.token
+        ),
+    )
+    .await;
+    assert!(response.starts_with("HTTP/1.1 200"), "{}", &response[..32]);
+    let body: Value = serde_json::from_str(response.split_once("\r\n\r\n").unwrap().1).unwrap();
+    assert_eq!(body["team"]["tasks"][0]["id"], "task-1");
+    assert_eq!(body["team"]["pending"]["m1"], 2);
+    assert!(!response.contains(secret), "{response}");
+    for needle in [
+        "id=\"team\"",
+        "aria-labelledby=\"team-title\"",
+        "id=\"team-title\"",
+        "Team",
+        "team-tasks",
+        "team-members",
+        "renderTeam",
+        "textContent",
+        "pending",
+        "dependsOn",
     ] {
         assert!(PAGE.contains(needle), "missing {needle}");
     }

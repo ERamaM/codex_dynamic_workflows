@@ -581,7 +581,7 @@ impl McpServer {
         })())
     }
     #[tool(
-        description = "Read the workflow status with the shared bounded summary, next action and opaque cursor without launching or resuming agents. Pass detail=true or cursor to page durable event detail."
+        description = "Read the workflow status with the shared bounded summary, next action, read-only latest public team board when present, and opaque cursor without launching or resuming agents. Pass detail=true or cursor to page durable event detail."
     )]
     fn workflow_status(
         &self,
@@ -602,6 +602,10 @@ impl McpServer {
                     serde_json::to_value(summary).map_err(|e| e.to_string())?,
                 );
             }
+            object.insert(
+                "team".into(),
+                crate::commands::team::latest_board(&dir)?.unwrap_or(serde_json::Value::Null),
+            );
             if request.detail || request.cursor.is_some() {
                 let page = wf_store::summary::detail_page(&dir, request.cursor.as_deref())?;
                 object.insert(

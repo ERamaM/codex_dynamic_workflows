@@ -1,6 +1,6 @@
 # M17 · Equipos y tareas compartidas
 
-**Plan pendiente** · Requiere M16 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M16 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Coordinar agentes mediante tareas reclamables y mensajes persistentes.
 
@@ -40,10 +40,10 @@ Reconstruir tablero y cursores del journal. Una tarea de escritura huérfana que
 
 ## Aceptación
 
-- [ ] M17-T1 DAG validado.
-- [ ] M17-T2 Reclamación exclusiva y recuperable.
-- [ ] M17-T3 Mensajería acotada.
-- [ ] M17-T4 Integración comprobada antes de aplicar.
-- [ ] M17-T5 Ejemplo, UI y rescate tras caída.
+- [x] M17-T1 DAG validado.
+- [x] M17-T2 Reclamación exclusiva y recuperable.
+- [x] M17-T3 Mensajería acotada.
+- [x] M17-T4 Integración comprobada antes de aplicar.
+- [x] M17-T5 Ejemplo, UI y rescate tras caída.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

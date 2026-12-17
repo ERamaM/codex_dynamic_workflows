@@ -43,7 +43,7 @@ section { padding: 1rem; border: 1px solid var(--border); border-radius: .7rem; 
 section[hidden] { display: none; }
 #approvals { border-color: #8f6f44; margin-bottom: .85rem; }
 .layout { display: grid; grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); gap: .85rem; align-items: start; }
-#result { grid-column: 1 / -1; }
+#result, #team { grid-column: 1 / -1; }
 ul { list-style: none; padding: 0; margin: 0; }
 li { padding: .7rem 0; border-top: 1px solid var(--border); }
 li:first-child { padding-top: 0; border: 0; }
@@ -94,6 +94,16 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
     <ul id="requests"></ul>
   </section>
   <div class="layout">
+    <section id="team" aria-labelledby="team-title" hidden>
+      <h2 id="team-title">Team</h2>
+      <p id="team-empty" class="empty">No team board for this run.</p>
+      <div id="team-content" hidden>
+        <p class="subtitle">Members and pending messages</p>
+        <ul id="team-members"></ul>
+        <p class="subtitle">Tasks</p>
+        <ul id="team-tasks" class="scroll"></ul>
+      </div>
+    </section>
     <section aria-labelledby="agents-title">
       <h2 id="agents-title">Agents</h2>
       <p id="agents-empty" class="empty">Waiting for agents.</p>
@@ -218,12 +228,70 @@ byId("detail").onclick = () => {
   byId("detail").setAttribute("aria-expanded", String(!panel.hidden));
   if (!panel.hidden) void refreshSummary();
 };
+function renderTeam(team) {
+  const section = byId("team");
+  if (!team || typeof team !== "object" || (!Array.isArray(team.tasks) && !Array.isArray(team.members))) {
+    section.hidden = true;
+    return;
+  }
+  section.hidden = false;
+  byId("team-empty").hidden = true;
+  byId("team-content").hidden = false;
+  const tasks = Array.isArray(team.tasks) ? team.tasks : [];
+  const members = Array.isArray(team.members) ? team.members : [];
+  const pending = team.pending && typeof team.pending === "object" ? team.pending : {};
+  const memberList = byId("team-members");
+  memberList.replaceChildren();
+  for (const member of members) {
+    if (!member || typeof member !== "object") continue;
+    const id = typeof member.id === "string" ? member.id : "unknown";
+    const count = Number(pending[id]) || 0;
+    const row = document.createElement("li");
+    const type = typeof member.agentType === "string" ? member.agentType : "unknown";
+    row.append(
+      text("strong", id),
+      text("small", "Type: " + type + " · Pending messages: " + count)
+    );
+    memberList.append(row);
+  }
+  if (!members.length) {
+    const row = document.createElement("li");
+    row.textContent = "No team members.";
+    memberList.append(row);
+  }
+  const taskList = byId("team-tasks");
+  taskList.replaceChildren();
+  for (const task of tasks) {
+    if (!task || typeof task !== "object") continue;
+    const id = typeof task.id === "string" ? task.id : "unknown";
+    const state = typeof task.state === "string" ? task.state : "unknown";
+    const owner = typeof task.owner === "string" && task.owner ? task.owner : "unowned";
+    const dependsOn = Array.isArray(task.dependsOn) ? task.dependsOn.join(", ") : "none";
+    const paths = Array.isArray(task.paths) ? task.paths.join(", ") : "none";
+    const version = Number.isInteger(task.version) ? task.version : "?";
+    const attempt = Number.isInteger(task.attempt) ? task.attempt : "?";
+    const row = document.createElement("li");
+    row.append(
+      text("strong", id + " · " + state),
+      text("small", "Owner: " + owner + " · Version: " + version + " · Attempt: " + attempt),
+      text("small", "dependsOn: " + dependsOn + " · paths: " + paths)
+    );
+    taskList.append(row);
+  }
+  if (!tasks.length) {
+    const row = document.createElement("li");
+    row.textContent = "No team tasks.";
+    taskList.append(row);
+  }
+}
+
 async function refreshSummary() {
   try {
     const response = await fetch("/summary", {headers: {"X-Codex-Wf-Token": token}});
     if (!response.ok) return;
     const body = await response.json();
     byId("summary-text").textContent = body.summary?.text ?? "";
+    renderTeam(body.team);
   } catch (error) {
     byId("summary-text").textContent = error.message;
   }

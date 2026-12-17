@@ -15,6 +15,10 @@ pub use doctor::{
 pub use install::{InstallPaths, InstallReport, install, install_plugin};
 pub use uninstall::{uninstall, uninstall_with_purge};
 pub mod session;
+pub mod team;
+#[cfg(test)]
+#[path = "../../tests/support/team_fixture.rs"]
+mod team_fixture;
 pub mod watch;
 pub mod watcher;
 pub use resume::{resume_warning, validate_resume};

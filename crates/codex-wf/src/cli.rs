@@ -157,6 +157,10 @@ pub enum Command {
     Resume(ResumeOptions),
     /// Check or apply the patch from a preserved agent worktree.
     Apply(ApplyOptions),
+    /// Stage verified team task worktrees in a private temporary area without touching the user worktree.
+    TeamStage {
+        run_id: String,
+    },
 }
 
 fn parse_generation(value: &str) -> Result<u32, String> {
@@ -310,6 +314,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,
         Command::Apply(options) => apply_cli(root, options).await?,
+        Command::TeamStage { run_id } => team_stage_cli(root, run_id).await?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
         Command::Pause { run_id } => print_control(&root, run_id, ControlCommand::Pause).await?,
         Command::Continue { run_id } => {
@@ -495,6 +500,17 @@ async fn apply_cli(root: PathBuf, options: ApplyOptions) -> Result<(), String> {
     Ok(())
 }
 
+async fn team_stage_cli(root: PathBuf, run_id: String) -> Result<(), String> {
+    let report = tokio::task::spawn_blocking(move || commands::team::stage(&root, &run_id))
+        .await
+        .map_err(|e| e.to_string())??;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
+    );
+    Ok(())
+}
+
 fn resume_cli(root: &std::path::Path, options: &ResumeOptions) -> Result<(), String> {
     let dir = commands::select_run(root, options.run_id.as_deref())?;
     let request = crate::mcp::RunWorkflowRequest {
@@ -648,6 +664,10 @@ fn print_status(root: &std::path::Path, id: Option<&str>) -> Result<(), String> 
             object.insert(
                 "cursor".into(),
                 serde_json::Value::String(wf_store::summary::current_cursor(&dir)?),
+            );
+            object.insert(
+                "team".into(),
+                crate::commands::team::latest_board(&dir)?.unwrap_or(serde_json::Value::Null),
             );
         }
         value

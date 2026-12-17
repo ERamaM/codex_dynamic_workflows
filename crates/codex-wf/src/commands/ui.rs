@@ -423,6 +423,7 @@ async fn summary(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()
         let state = crate::runner::status(&dir)?;
         let summary = wf_store::summary::build(&dir, &state.status)?;
         let cursor = wf_store::summary::current_cursor(&dir)?;
+        let team = crate::commands::team::latest_board(&dir)?;
         let run_id = summary.run_id.clone();
         Ok(json!({
             "runId": run_id,
@@ -430,6 +431,7 @@ async fn summary(output: impl AsyncWrite + Unpin, dir: &RunDir) -> io::Result<()
             "paused": state.paused,
             "summary": summary,
             "cursor": cursor,
+            "team": team,
         }))
     })
     .await

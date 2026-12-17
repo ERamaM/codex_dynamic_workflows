@@ -522,8 +522,8 @@ pub(crate) struct PreservedPatch {
     pub(crate) bytes: Vec<u8>,
     pub(crate) stat: String,
     pub(crate) truncated: bool,
-    empty: bool,
-    files: Option<BTreeSet<String>>,
+    pub(crate) empty: bool,
+    pub(crate) files: Option<BTreeSet<String>>,
 }
 
 impl PreservedPatch {

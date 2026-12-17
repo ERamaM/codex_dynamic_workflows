@@ -3,6 +3,11 @@
 mod agent_control;
 #[path = "scheduler_session.rs"]
 mod conversation;
+#[path = "team_live.rs"]
+mod team_live;
+#[cfg(test)]
+#[path = "team_live_tests.rs"]
+mod team_live_tests;
 use crate::{
     AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy,
     adaptive::{AdaptiveLimiter, Permit},
@@ -65,6 +70,11 @@ pub struct Scheduler {
     pause_changes: Mutex<()>,
     reuse: Mutex<Option<ReusePolicy>>,
     repo: tokio::sync::Mutex<crate::repo::RepoReads>,
+    team: tokio::sync::Mutex<crate::team::TeamBoard>,
+    team_ops: tokio::sync::Mutex<()>,
+    team_plan: Mutex<Option<Value>>,
+    team_clock: tokio::time::Instant,
+    team_live: Mutex<team_live::LiveState>,
     repo_provider: Option<Arc<dyn crate::RepoProvider>>,
     repository_state: Option<String>,
     rerun_override: Option<(AgentKey, wf_core::ModelDefaults)>,
@@ -462,6 +472,11 @@ impl Scheduler {
             pause_changes: Mutex::new(()),
             reuse: Mutex::new(None),
             repo: tokio::sync::Mutex::default(),
+            team: tokio::sync::Mutex::new(crate::team::TeamBoard::default()),
+            team_ops: tokio::sync::Mutex::new(()),
+            team_plan: Mutex::new(None),
+            team_clock: tokio::time::Instant::now(),
+            team_live: Mutex::new(team_live::LiveState::default()),
             repo_provider: None,
             repository_state: None,
             rerun_override: None,
@@ -480,6 +495,7 @@ impl Scheduler {
     /// # Errors
     /// Reports poisoned scheduler state; callers must configure reuse before running.
     pub fn with_reuse(mut self, mut policy: ReusePolicy) -> Result<Self, String> {
+        let team = policy.take_team()?;
         *self.repo.get_mut() = std::mem::take(&mut policy.repo);
         *self
             .usage
@@ -489,6 +505,13 @@ impl Scheduler {
             .lock()
             .map_err(|_| "scheduler lock poisoned")?
             .next_id = policy.next_agent_id();
+        if let Some((board, plan)) = team {
+            *self.team.get_mut() = board;
+            *self
+                .team_plan
+                .get_mut()
+                .map_err(|_| "team plan lock poisoned")? = Some(plan);
+        }
         *self.reuse.lock().map_err(|_| "reuse lock poisoned")? = Some(policy);
         Ok(self)
     }
@@ -847,6 +870,7 @@ impl Scheduler {
             if let Some(reason) = retry_reason.take() {
                 attempt += 1;
                 self.begin_generation(id, attempt)?;
+                self.team_live_update_generation(id, attempt);
                 self.record(RunEvent::Retry {
                     id: id.into(),
                     attempt,
@@ -1232,6 +1256,81 @@ impl Scheduler {
         record.result.map_err(HostError::Catchable)
     }
 
+    fn team_now_ms(&self) -> u64 {
+        let elapsed = self.team_clock.elapsed().as_millis();
+        u64::try_from(elapsed).unwrap_or(u64::MAX)
+    }
+
+    async fn apply_team(&self, actor: String, request: Value) -> Result<Value, HostError> {
+        let op = request.get("op").and_then(Value::as_str).map(str::to_owned);
+        let mut result = self.apply_team_board(actor, request).await?;
+        if op.as_deref() == Some("send") {
+            team_live::deliver_send(self, &mut result).await?;
+        }
+        Ok(result)
+    }
+
+    async fn apply_team_board(&self, actor: String, request: Value) -> Result<Value, HostError> {
+        crate::team_host::validate_call(&actor, &request).map_err(HostError::Catchable)?;
+        let _serialized = self.team_ops.lock().await;
+        let is_create = request.get("op").and_then(Value::as_str) == Some("create");
+        let existing_plan = {
+            let plan = self
+                .team_plan
+                .lock()
+                .map_err(|_| HostError::Fatal("team plan lock poisoned".into()))?;
+            plan.clone()
+        };
+        let (result, next, snapshot, new_plan, public) = {
+            let board = self.team.lock().await;
+            if is_create && let Some(plan) = existing_plan.as_ref() {
+                return if plan == &request {
+                    Ok(board.public_board())
+                } else {
+                    Err(HostError::Catchable(
+                        "team create plan does not match recovered plan".into(),
+                    ))
+                };
+            }
+            let mut next = board.clone();
+            let result = next
+                .apply(&actor, request.clone(), self.team_now_ms())
+                .map_err(HostError::Catchable)?;
+            let snapshot_plan = if is_create {
+                Some(request.clone())
+            } else {
+                existing_plan
+            };
+            let plan = snapshot_plan
+                .as_ref()
+                .ok_or_else(|| HostError::Catchable("team is not initialized".into()))?;
+            let snapshot =
+                crate::team_host::encode_snapshot(&next, plan).map_err(HostError::Catchable)?;
+            let public = next.public_board();
+            let new_plan = is_create.then_some(request);
+            (result, next, snapshot, new_plan, public)
+        };
+        if let Some(sink) = self.sink.as_deref()
+            && let Err(error) = sink.record_host_read_async(snapshot).await
+        {
+            self.fail(error.clone());
+            return Err(HostError::Fatal(error));
+        }
+        {
+            let mut board = self.team.lock().await;
+            *board = next;
+            if let Some(request) = new_plan {
+                *self
+                    .team_plan
+                    .lock()
+                    .map_err(|_| HostError::Fatal("team plan lock poisoned".into()))? =
+                    Some(request);
+            }
+        }
+        self.team_live_reconcile(&public);
+        Ok(result)
+    }
+
     async fn agent(
         &self,
         spec: AgentSpec,
@@ -1242,9 +1341,19 @@ impl Scheduler {
 
     async fn agent_turn(
         &self,
+        spec: AgentSpec,
+        scope: CancellationToken,
+        conversation: Option<ConversationTurn<'_>>,
+    ) -> Result<AgentReport, String> {
+        self.agent_turn_core(spec, scope, conversation, None).await
+    }
+
+    async fn agent_turn_core(
+        &self,
         mut spec: AgentSpec,
         scope: CancellationToken,
         conversation: Option<ConversationTurn<'_>>,
+        team: Option<&team_live::TeamBinding>,
     ) -> Result<AgentReport, String> {
         crate::runtime::validate_stall_ms(spec.stall_ms)?;
         crate::runtime::validate_timeout_ms(spec.timeout_ms)?;
@@ -1280,7 +1389,14 @@ impl Scheduler {
                     .await?;
                 return Ok(report);
             }
-            Reservation::Started { id, key } => (id, key),
+            Reservation::Started { id, key } => {
+                if let Some(binding) = team
+                    && !self.team_live_bind_agent(&binding.key, &id, 1)?
+                {
+                    return Ok(AgentReport::stopped());
+                }
+                (id, key)
+            }
         };
         if let Some((target, overrides)) = &self.rerun_override
             && *target == key
@@ -1407,6 +1523,10 @@ impl EngineHost for Scheduler {
         Box::pin(self.read_repository(request))
     }
 
+    fn team_request(&self, actor: String, request: Value) -> crate::runtime::HostReadFuture<'_> {
+        Box::pin(self.apply_team(actor, request))
+    }
+
     fn resolve_agent(&self, request: AgentRequest) -> Result<AgentSpec, String> {
         Self::resolve_agent(self, request)
     }
@@ -1488,6 +1608,21 @@ impl EngineHost for Scheduler {
                     Some(message) => HostError::Fatal(message),
                     None => HostError::Catchable(error),
                 })
+        })
+    }
+
+    fn start_team_report(
+        &self,
+        request: AgentRequest,
+        scope: CancellationToken,
+        context: crate::runtime::TeamContext,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        Box::pin(async move {
+            let spec = self
+                .resolve_request(request)
+                .await
+                .map_err(HostError::Catchable)?;
+            team_live::start(self, spec, scope, context).await
         })
     }
 

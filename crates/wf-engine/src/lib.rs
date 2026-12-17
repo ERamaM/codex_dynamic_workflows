@@ -29,6 +29,9 @@ mod scheduler;
 mod sessions;
 pub use sessions::EngineSession;
 mod schema;
+pub mod team;
+mod team_host;
+pub use team_host::{encode_snapshot as team_snapshot, team_status};
 mod typescript;
 pub use scheduler::{EventSink, Scheduler, SteerOutcome};
 mod reuse;
@@ -56,3 +59,6 @@ mod rate_limit_tests;
 
 #[cfg(test)]
 mod control_tests;
+
+#[cfg(test)]
+mod team_host_tests;

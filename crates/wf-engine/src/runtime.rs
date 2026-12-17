@@ -21,6 +21,15 @@ pub struct AgentRequest {
     pub spec: AgentSpec,
     pub sandbox_explicit: bool,
 }
+
+/// Host-trusted team lease context bound to one running agent invocation.
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+pub struct TeamContext {
+    pub(crate) actor: String,
+    pub(crate) task_id: String,
+    pub(crate) fence: u64,
+}
 impl From<AgentSpec> for AgentRequest {
     fn from(spec: AgentSpec) -> Self {
         Self {
@@ -92,6 +101,16 @@ pub trait EngineHost: Send + Sync {
         self.start_report(spec.into(), scope)
     }
 
+    /// Dispatch an agent invocation carrying a host-trusted team lease context.
+    fn start_team_report(
+        &self,
+        request: AgentRequest,
+        scope: CancellationToken,
+        _context: TeamContext,
+    ) -> Pin<Box<dyn Future<Output = Result<AgentReport, HostError>> + Send + '_>> {
+        self.start_report(request, scope)
+    }
+
     fn open_session(
         self: Arc<Self>,
         _request: AgentRequest,
@@ -112,6 +131,11 @@ pub trait EngineHost: Send + Sync {
 
     fn repo_read(&self, _request: crate::RepoRequest) -> HostReadFuture<'_> {
         Box::pin(async { Err(HostError::Catchable("repo provider unavailable".into())) })
+    }
+
+    /// Apply a host-bound team board request for this run.
+    fn team_request(&self, _actor: String, _request: Value) -> HostReadFuture<'_> {
+        Box::pin(async { Err(HostError::Catchable("team service unavailable".into())) })
     }
 
     /// # Errors
@@ -323,6 +347,37 @@ fn bind_repo(
     ctx.globals().set("__wfRepo", function)
 }
 
+fn bind_team(
+    ctx: &rquickjs::Ctx<'_>,
+    host: Arc<dyn EngineHost>,
+    errors: Arc<AtomicUsize>,
+    fatal: Arc<Mutex<Option<String>>>,
+) -> rquickjs::Result<()> {
+    let function = Function::new(
+        ctx.clone(),
+        Async(move |actor: String, encoded: String| {
+            let host = host.clone();
+            let errors = errors.clone();
+            let fatal = fatal.clone();
+            async move {
+                host_call(&errors, async move {
+                    let (actor, request) =
+                        crate::team_host::parse_call(actor, &encoded).map_err(host_error)?;
+                    match host.team_request(actor, request).await {
+                        Ok(value) => Ok((value, true)),
+                        Err(HostError::Catchable(error)) => Err(host_error(error)),
+                        Err(HostError::Fatal(error)) => {
+                            Err(fatal_host_error(host.as_ref(), &fatal, error))
+                        }
+                    }
+                })
+                .await
+            }
+        }),
+    )?;
+    ctx.globals().set("__wfTeam", function)
+}
+
 fn bind_agent(
     ctx: &rquickjs::Ctx<'_>,
     host: Arc<dyn EngineHost>,
@@ -343,36 +398,54 @@ fn bind_agent(
     )?;
     let agent = Function::new(
         ctx.clone(),
-        Async(move |encoded: String, structured: bool, group: u32| {
-            let host = host.clone();
-            let errors = errors.clone();
-            let fatal = fatal.clone();
-            let scope = scopes.enter(group);
-            async move {
-                host_call(&errors, async move {
-                    let scope = scope.map_err(host_error)?;
-                    let result = match script_request(&encoded, ceiling) {
-                        Ok(request) => host.start_report(request, scope.token()).await,
-                        Err(error) => Err(HostError::Catchable(error)),
-                    };
-                    if scope.cancelled() && !matches!(result, Err(HostError::Fatal(_))) {
-                        return Err(host_error("race branch cancelled"));
-                    }
-                    match result {
-                        Ok(report) if structured => Ok((report.into_json(), true)),
-                        Ok(report) => Ok((report.into_legacy(), true)),
-                        Err(HostError::Catchable(error)) if structured => {
-                            Ok((AgentReport::catchable(error).into_json(), false))
+        Async(
+            move |encoded: String, structured: bool, group: u32, team: String| {
+                let host = host.clone();
+                let errors = errors.clone();
+                let fatal = fatal.clone();
+                let scope = scopes.enter(group);
+                async move {
+                    host_call(&errors, async move {
+                        let scope = scope.map_err(host_error)?;
+                        let team = if team.is_empty() {
+                            Ok(None)
+                        } else {
+                            serde_json::from_str::<TeamContext>(&team)
+                                .map(Some)
+                                .map_err(|error| error.to_string())
+                        };
+                        let result = match (script_request(&encoded, ceiling), team) {
+                            (Ok(request), Ok(Some(context))) => {
+                                host.start_team_report(request, scope.token(), context)
+                                    .await
+                            }
+                            (Ok(request), Ok(None)) => {
+                                host.start_report(request, scope.token()).await
+                            }
+                            (Err(error), _) => Err(HostError::Catchable(error)),
+                            (_, Err(error)) => Err(HostError::Catchable(format!(
+                                "invalid team context: {error}"
+                            ))),
+                        };
+                        if scope.cancelled() && !matches!(result, Err(HostError::Fatal(_))) {
+                            return Err(host_error("race branch cancelled"));
                         }
-                        Err(HostError::Catchable(error)) => Err(host_error(error)),
-                        Err(HostError::Fatal(error)) => {
-                            Err(fatal_host_error(host.as_ref(), &fatal, error))
+                        match result {
+                            Ok(report) if structured => Ok((report.into_json(), true)),
+                            Ok(report) => Ok((report.into_legacy(), true)),
+                            Err(HostError::Catchable(error)) if structured => {
+                                Ok((AgentReport::catchable(error).into_json(), false))
+                            }
+                            Err(HostError::Catchable(error)) => Err(host_error(error)),
+                            Err(HostError::Fatal(error)) => {
+                                Err(fatal_host_error(host.as_ref(), &fatal, error))
+                            }
                         }
-                    }
-                })
-                .await
-            }
-        }),
+                    })
+                    .await
+                }
+            },
+        ),
     )?;
     ctx.globals().set("__wfAgent", agent)
 }
@@ -428,6 +501,7 @@ pub(crate) async fn execute(
             let scopes = Arc::new(crate::race::RaceScopes::default());
             bind_race(&ctx, &scopes).map_err(convert)?;
             bind_repo(&ctx, host.clone(), errors.clone(), fatal.clone()).map_err(convert)?;
+            bind_team(&ctx, host.clone(), errors.clone(), fatal.clone()).map_err(convert)?;
             bind_agent(
                 &ctx,
                 host.clone(),
