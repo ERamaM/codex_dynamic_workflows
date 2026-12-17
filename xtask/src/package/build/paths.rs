@@ -106,6 +106,18 @@ pub(super) fn musl_cflags(remaps: &[Remap]) -> String {
     flags.join(" ")
 }
 
+// MSVC expands __FILE__ in native dependencies independently of rustc.
+pub(super) fn msvc_cflags(remaps: &[Remap]) -> String {
+    let mut flags = vec!["/experimental:deterministic".to_string()];
+    for remap in remaps {
+        flags.push(quote_cflag(&format!(
+            "/pathmap:{}={}",
+            remap.from, remap.to
+        )));
+    }
+    flags.join(" ")
+}
+
 fn quote_cflag(flag: &str) -> String {
     if !flag
         .chars()
@@ -135,10 +147,16 @@ pub(super) fn verify_binary(path: &Path, remaps: &[Remap]) -> Result<(), String>
 
 fn leaked_path(binary: &[u8], remaps: &[Remap]) -> bool {
     remaps.iter().any(|remap| {
-        !remap.from.is_empty()
-            && binary
-                .windows(remap.from.len())
-                .any(|window| window == remap.from.as_bytes())
+        let wide: Vec<_> = remap
+            .from
+            .encode_utf16()
+            .flat_map(u16::to_le_bytes)
+            .collect();
+        [remap.from.as_bytes(), wide.as_slice()]
+            .into_iter()
+            .any(|needle| {
+                !needle.is_empty() && binary.windows(needle.len()).any(|window| window == needle)
+            })
     })
 }
 
@@ -221,6 +239,11 @@ mod tests {
             from: r"C:\Users\Test User\source repo".to_string(),
             to: "/codex-wf/source",
         }];
+        let cflags = super::msvc_cflags(&remaps);
+        assert!(cflags.starts_with("/experimental:deterministic "));
+        assert!(
+            cflags.contains(r#""/pathmap:C:\\Users\\Test User\\source repo=/codex-wf/source""#)
+        );
         let flags = encoded_rustflags(&remaps, true);
         let parts: Vec<_> = flags.split('\x1f').collect();
         assert_eq!(
@@ -276,6 +299,8 @@ mod tests {
             binary.extend_from_slice(leaked.as_bytes());
             binary.extend_from_slice(b"suffix");
             assert!(leaked_path(&binary, &remaps), "did not detect {leaked}");
+            let wide: Vec<_> = leaked.encode_utf16().flat_map(u16::to_le_bytes).collect();
+            assert!(leaked_path(&wide, &remaps), "did not detect wide path");
         }
         assert!(!leaked_path(b"clean release binary", &remaps));
     }

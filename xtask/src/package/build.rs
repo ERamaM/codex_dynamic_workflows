@@ -50,10 +50,14 @@ pub(super) fn binary(root: &Path, target: &str) -> Result<PathBuf, String> {
                 paths::musl_cflags(&remaps),
             );
     } else {
-        command.env_remove("RUSTFLAGS").env(
-            "CARGO_ENCODED_RUSTFLAGS",
-            paths::encoded_rustflags(&remaps, true),
-        );
+        command
+            .env_remove("RUSTFLAGS")
+            .env("CC_SHELL_ESCAPED_FLAGS", "1")
+            .env("CFLAGS_x86_64_pc_windows_msvc", paths::msvc_cflags(&remaps))
+            .env(
+                "CARGO_ENCODED_RUSTFLAGS",
+                paths::encoded_rustflags(&remaps, true),
+            );
     }
     let status = command.status().map_err(|e| e.to_string())?;
     if !status.success() {
