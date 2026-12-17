@@ -154,10 +154,13 @@ impl Dispatch<'_> {
         mut spec: AgentSpec,
         events: mpsc::Sender<AgentEvent>,
         cancel: CancellationToken,
-        steering: mpsc::Receiver<wf_core::SteerRequest>,
+        steering: Option<mpsc::Receiver<wf_core::SteerRequest>>,
     ) -> AgentOutcome {
         if !self.enabled {
-            return backend.run_controlled(spec, events, cancel, steering).await;
+            return match steering {
+                Some(steering) => backend.run_controlled(spec, events, cancel, steering).await,
+                None => backend.run(spec, events, cancel).await,
+            };
         }
         drop(steering);
         if self.session.is_none() {
@@ -779,16 +782,14 @@ impl Scheduler {
         let cancel = self.cancel.child_token();
         let _guard = cancel.clone().drop_guard();
         let (tx, mut rx) = mpsc::channel(64);
-        let (steering_tx, steering_rx) = mpsc::channel(16);
         let (can_steer, reason, unsupported) = self.attempt_steering(dispatch.enabled);
-        self.mark_attempt_active(
-            id,
-            generation,
-            can_steer.then_some(steering_tx),
-            can_steer,
-            reason,
-            unsupported,
-        )?;
+        let (steering_tx, steering_rx) = if can_steer {
+            let (tx, rx) = mpsc::channel(16);
+            (Some(tx), Some(rx))
+        } else {
+            (None, None)
+        };
+        self.mark_attempt_active(id, generation, steering_tx, can_steer, reason, unsupported)?;
         let _attempt_lease = AttemptLease::new(self, id, generation);
         let future =
             dispatch.run_controlled(self.backend.as_ref(), spec, tx, cancel.clone(), steering_rx);
@@ -861,13 +862,13 @@ impl Scheduler {
         interrupted
     }
 
-    fn attempt_steering(&self, session_enabled: bool) -> (bool, Option<String>, bool) {
+    fn attempt_steering(&self, session_enabled: bool) -> (bool, Option<&'static str>, bool) {
         let backend_steer = self.backend.supports_steer();
         let can_steer = backend_steer && !session_enabled;
         let reason = if !backend_steer {
-            Some("backend does not support steering".into())
+            Some("backend does not support steering")
         } else if session_enabled {
-            Some("agent session does not support steering".into())
+            Some("agent session does not support steering")
         } else {
             None
         };

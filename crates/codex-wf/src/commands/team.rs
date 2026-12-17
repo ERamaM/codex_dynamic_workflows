@@ -238,8 +238,11 @@ pub fn stage(root: &Path, run_id: &str) -> Result<Value, String> {
 fn create_stage_dir(dir: &RunDir) -> Result<(PathBuf, PathBuf), String> {
     let root = dir.path().join("team-stage");
     wf_store::refuse_links(&root).map_err(|error| error.to_string())?;
-    let stage_dir = root.join(format!("stage-{}", uuid::Uuid::new_v4().simple()));
-    fs::create_dir_all(&stage_dir).map_err(|error| error.to_string())?;
+    // Leave headroom for libgit2's SHA-256 object names on Windows.
+    fs::create_dir_all(&root).map_err(|error| error.to_string())?;
+    let id = uuid::Uuid::new_v4().simple().to_string();
+    let stage_dir = root.join(&id[..16]);
+    fs::create_dir(&stage_dir).map_err(|error| error.to_string())?;
     #[cfg(unix)]
     set_private_dir(&stage_dir)?;
     let manifest = stage_dir.join("manifest.json");
@@ -857,12 +860,9 @@ fn check_base(
         .base_commit
         .as_deref()
         .ok_or("worktree has no recorded base commit")?;
-    if !matches!(raw.len(), 40 | 64) || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err("worktree base commit must be an exact full object id".into());
-    }
-    let oid = git2::Oid::from_str(raw).map_err(|error| format!("invalid base commit: {error}"))?;
     let repo = git2::Repository::discover(&config.cwd)
         .map_err(|error| format!("base repository: {error}"))?;
+    let oid = parse_base_oid(&repo, raw)?;
     repo.find_commit(oid)
         .map_err(|error| format!("base commit {oid} is missing: {error}"))?;
     if let Some(expected) = expected_base
@@ -890,6 +890,19 @@ fn check_base(
         *expected_base = Some(oid);
     }
     Ok(oid)
+}
+
+fn parse_base_oid(repo: &git2::Repository, raw: &str) -> Result<git2::Oid, String> {
+    let expected = if matches!(repo.object_format(), git2::ObjectFormat::Sha256) {
+        64
+    } else {
+        40
+    };
+    if raw.len() != expected || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("worktree base commit must be an exact full object id".into());
+    }
+    git2::Oid::from_str_ext(raw, repo.object_format())
+        .map_err(|error| format!("invalid base commit: {error}"))
 }
 
 fn reject_link_entries(
@@ -1051,8 +1064,7 @@ fn create_staging_repo(
     base: git2::Oid,
     checkout: &Path,
 ) -> Result<git2::Repository, String> {
-    let staging =
-        git2::Repository::init(checkout).map_err(|error| format!("staging repository: {error}"))?;
+    let staging = init_staging_repo(source, checkout)?;
     let commit = source
         .find_commit(base)
         .map_err(|error| format!("base commit: {error}"))?;
@@ -1070,6 +1082,16 @@ fn create_staging_repo(
         .map_err(|error| format!("staging checkout: {error}"))?;
     drop(copied);
     Ok(staging)
+}
+
+fn init_staging_repo(
+    source: &git2::Repository,
+    checkout: &Path,
+) -> Result<git2::Repository, String> {
+    let mut options = git2::RepositoryInitOptions::new();
+    options.object_format(source.object_format());
+    git2::Repository::init_opts(checkout, &options)
+        .map_err(|error| format!("staging repository: {error}"))
 }
 
 fn copy_tree(

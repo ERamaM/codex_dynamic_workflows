@@ -33,7 +33,7 @@ semver = "1"
 cap-std = "4.0.3"
 cap-fs-ext = "4.0.3"
 globset = "0.4"
-git2 = { version = "0.21", default-features = false }
+git2 = { version = "0.21", default-features = false, features = ["unstable-sha256"] }
 httparse = "1"
 subtle = "2.6"
 

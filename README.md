@@ -27,6 +27,18 @@ external operations through Codex under the declared sandbox ceiling. Workflows
 start directly on the user's explicit execution request, without a second
 confirmation. The server validates inputs, caller ownership and sandbox before launch.
 
+## Integrated workflows
+
+Use the [migration guide](docs/migration-v3.md) to switch from v2. The
+[integration checks](docs/client-acceptance.md) distinguish offline protocol
+tests from interactions observed in a native client. The integrated profile
+uses conversation text by default. Live corrections require a backend that
+advertises steering support.
+
+- [Workflow catalog](docs/catalog.md) for local packages, signatures and rollback
+- [Examples](docs/catalog-examples.md) for teams, coverage and parallel migrations
+- [Operator guide](docs/guia.md) for recovery, checkpoints and optional automation
+
 ## Install from the release ZIP
 
 If no [release](https://github.com/ERamaM/codex_dynamic_workflows/releases) is available, [build from source](#build-and-verify).

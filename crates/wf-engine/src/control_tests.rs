@@ -10,7 +10,8 @@ use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
 use wf_core::{
     AgentBackend, AgentEvent, AgentOutcome, AgentSpec, BackendFuture, ControlAudit, ControlCommand,
-    EventSink, HostRead, Limits, ModelDefaults, RunEvent, SteerReceipt, SteerRequest, agent_key,
+    EventSink, FailureKind, HostRead, Limits, ModelDefaults, RunEvent, SteerReceipt, SteerRequest,
+    agent_key,
     fake::{FakeBackend, FakePlan},
 };
 
@@ -435,6 +436,10 @@ struct SiblingBackend {
 }
 
 impl AgentBackend for SiblingBackend {
+    fn supports_steer(&self) -> bool {
+        true
+    }
+
     fn run(
         &self,
         _spec: AgentSpec,
@@ -537,6 +542,59 @@ async fn stopping_one_agent_waits_release_without_cancelling_siblings() -> Resul
             Ok(())
         })
         .await
+}
+
+#[derive(Default)]
+struct PlainRunBackend {
+    runs: AtomicUsize,
+    controlled_calls: AtomicUsize,
+}
+
+impl AgentBackend for PlainRunBackend {
+    fn run(
+        &self,
+        _spec: AgentSpec,
+        _events: mpsc::Sender<AgentEvent>,
+        _cancel: CancellationToken,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        Box::pin(async move {
+            self.runs.fetch_add(1, Ordering::SeqCst);
+            AgentOutcome::Completed {
+                text: "plain".into(),
+                value: None,
+                worktree: None,
+            }
+        })
+    }
+
+    fn run_controlled(
+        &self,
+        _spec: AgentSpec,
+        _events: mpsc::Sender<AgentEvent>,
+        _cancel: CancellationToken,
+        _steering: mpsc::Receiver<SteerRequest>,
+    ) -> BackendFuture<'_, AgentOutcome> {
+        Box::pin(async move {
+            self.controlled_calls.fetch_add(1, Ordering::SeqCst);
+            AgentOutcome::Failed {
+                reason: "run_controlled called for plain backend".into(),
+                kind: FailureKind::Generic,
+                retryable: false,
+            }
+        })
+    }
+}
+
+#[tokio::test]
+async fn plain_backend_without_steer_calls_run_directly() -> Result<(), String> {
+    let backend = Arc::new(PlainRunBackend::default());
+    let scheduler = Scheduler::new(backend.clone(), Limits::default(), None)?;
+    scheduler
+        .start_agent(AgentSpec::new("plain fixture"))
+        .await?;
+    assert_eq!(backend.runs.load(Ordering::SeqCst), 1);
+    assert_eq!(backend.controlled_calls.load(Ordering::SeqCst), 0);
+    Ok(())
 }
 
 #[tokio::test]

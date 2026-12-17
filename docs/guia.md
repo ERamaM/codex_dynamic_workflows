@@ -498,7 +498,7 @@ sea un commit exacto común, que los cambios estén dentro de los `paths`
 declarados (incluidas mayúsculas y alias de ruta) y que no haya enlaces. Ordena
 las tareas topológicamente respetando dependencias y prioridad estable y aplica
 sus parches en un área temporal privada
-`<run>/team-stage/stage-<id>/checkout`. El manifiesto de recuperación se guarda
+`<run>/team-stage/<id>/checkout`. El manifiesto de recuperación se guarda
 en el mismo directorio (`manifest.json`) con las validaciones explícitas, los
 resultados de tests (no se ejecutan comandos de test desde datos de agentes), el
 orden y los conflictos. Si hay validación inválida o conflicto, se detiene y

@@ -17,7 +17,7 @@ pub(super) struct AgentProgress {
 pub(super) struct AgentControl {
     pub(super) generation: u32,
     phase: Option<String>,
-    activity: Option<String>,
+    activity: Option<&'static str>,
     state: &'static str,
     pub(super) directive: watch::Sender<AgentDirective>,
     pub(super) next_overrides: Option<ModelDefaults>,
@@ -26,7 +26,7 @@ pub(super) struct AgentControl {
     attempt_active: bool,
     steer_in_flight: bool,
     can_steer: bool,
-    reason: Option<String>,
+    reason: Option<&'static str>,
     finalizing: bool,
     progress: watch::Sender<AgentProgress>,
 }
@@ -38,9 +38,9 @@ impl AgentControl {
             generation: self.generation,
             state: self.state.into(),
             phase: self.phase.clone(),
-            activity: self.activity.clone(),
+            activity: self.activity.map(str::to_owned),
             can_steer: self.can_steer,
-            reason: self.reason.clone(),
+            reason: self.reason.map(str::to_owned),
         }
     }
 }
@@ -172,7 +172,7 @@ impl Scheduler {
                 control.directive.send_replace(AgentDirective::Stop);
                 control.state = "stopping";
                 control.can_steer = false;
-                control.reason = Some("agent is stopping".into());
+                control.reason = Some("agent is stopping");
                 control.steering = None;
             }
             AgentDirective::Restart => {
@@ -186,7 +186,7 @@ impl Scheduler {
                 control.directive.send_replace(AgentDirective::Restart);
                 control.state = "restarting";
                 control.can_steer = false;
-                control.reason = Some("agent is restarting".into());
+                control.reason = Some("agent is restarting");
                 control.steering = None;
             }
             AgentDirective::None => {}
@@ -221,7 +221,7 @@ impl Scheduler {
                     attempt_active: false,
                     steer_in_flight: false,
                     can_steer: false,
-                    reason: Some("agent is starting".into()),
+                    reason: Some("agent is starting"),
                     finalizing: false,
                     progress,
                 },
@@ -261,7 +261,7 @@ impl Scheduler {
         control.attempt_active = false;
         control.steer_in_flight = false;
         control.can_steer = false;
-        control.reason = Some("agent is starting".into());
+        control.reason = Some("agent is starting");
         control.steering = None;
         Ok(())
     }
@@ -272,7 +272,7 @@ impl Scheduler {
         generation: u32,
         steering: Option<mpsc::Sender<SteerRequest>>,
         can_steer: bool,
-        reason: Option<String>,
+        reason: Option<&'static str>,
         unsupported: bool,
     ) -> Result<(), String> {
         let mut controls = self
@@ -314,7 +314,7 @@ impl Scheduler {
         control.steer_in_flight = false;
         control.can_steer = false;
         if control.state == "running" {
-            control.reason = Some("agent attempt is not active".into());
+            control.reason = Some("agent attempt is not active");
         }
     }
 
@@ -323,7 +323,7 @@ impl Scheduler {
             return;
         };
         if let Some(control) = controls.get_mut(id) {
-            control.activity = Some(activity.into());
+            control.activity = Some(activity);
         }
     }
 
@@ -371,7 +371,7 @@ impl Scheduler {
                 control.attempt_active = false;
                 control.steering = None;
                 control.can_steer = false;
-                control.reason = Some("agent is finishing".into());
+                control.reason = Some("agent is finishing");
                 control.state = "finishing";
                 Ok(None)
             }
@@ -429,7 +429,7 @@ impl Scheduler {
                 control.directive.send_replace(AgentDirective::Stop);
                 control.state = "stopping";
                 control.can_steer = false;
-                control.reason = Some("agent is stopping".into());
+                control.reason = Some("agent is stopping");
                 control.steering = None;
             }
             progress
@@ -477,7 +477,7 @@ impl Scheduler {
             control.directive.send_replace(AgentDirective::Restart);
             control.state = "restarting";
             control.can_steer = false;
-            control.reason = Some("agent is restarting".into());
+            control.reason = Some("agent is restarting");
             control.steering = None;
             progress
         };
@@ -519,7 +519,7 @@ impl Scheduler {
         }
         if !supports {
             control.can_steer = false;
-            control.reason = Some("backend does not support steering".into());
+            control.reason = Some("backend does not support steering");
             return Ok(PreparedSteer::Immediate(
                 SteerReceipt::Unsupported,
                 control.status(id),
@@ -544,21 +544,21 @@ impl Scheduler {
             ));
         }
         if control.steer_in_flight {
-            control.reason = Some("steer already in progress".into());
+            control.reason = Some("steer already in progress");
             return Ok(PreparedSteer::Immediate(
                 SteerReceipt::Rejected,
                 control.status(id),
             ));
         }
         if !control.attempt_active {
-            control.reason = Some("agent attempt is not active".into());
+            control.reason = Some("agent attempt is not active");
             return Ok(PreparedSteer::Immediate(
                 SteerReceipt::Rejected,
                 control.status(id),
             ));
         }
         let Some(sender) = control.steering.clone() else {
-            control.reason = Some("agent attempt is not active".into());
+            control.reason = Some("agent attempt is not active");
             return Ok(PreparedSteer::Immediate(
                 SteerReceipt::Rejected,
                 control.status(id),
@@ -571,7 +571,7 @@ impl Scheduler {
                 Ok(PreparedSteer::Reserved(permit, base))
             }
             Err(mpsc::error::TrySendError::Full(_)) => {
-                control.reason = Some("steer queue is full".into());
+                control.reason = Some("steer queue is full");
                 Ok(PreparedSteer::Immediate(
                     SteerReceipt::Rejected,
                     control.status(id),
@@ -580,7 +580,7 @@ impl Scheduler {
             Err(mpsc::error::TrySendError::Closed(_)) => {
                 control.state = "uncertain";
                 control.can_steer = false;
-                control.reason = Some("steer channel lost".into());
+                control.reason = Some("steer channel lost");
                 Ok(PreparedSteer::Immediate(
                     SteerReceipt::Uncertain,
                     control.status(id),
@@ -615,17 +615,17 @@ impl Scheduler {
             SteerReceipt::Unsupported => {
                 control.steer_unsupported = true;
                 control.can_steer = false;
-                control.reason = Some("steering is unsupported".into());
+                control.reason = Some("steering is unsupported");
             }
             SteerReceipt::Uncertain => {
                 if control.state == "running" {
                     control.state = "uncertain";
                 }
                 control.can_steer = false;
-                control.reason = Some("steer outcome uncertain".into());
+                control.reason = Some("steer outcome uncertain");
             }
             SteerReceipt::Rejected => {
-                control.reason = Some("steering was rejected".into());
+                control.reason = Some("steering was rejected");
             }
         }
         control.status(id)

@@ -443,6 +443,18 @@ fn describe_diff(diff: &Diff<'_>, stat_only: bool, max: usize) -> Result<Preserv
     })
 }
 
+fn preserved_base_oid(repo: &Repository, raw: &str) -> Result<git2::Oid, String> {
+    let expected = if matches!(repo.object_format(), git2::ObjectFormat::Sha256) {
+        64
+    } else {
+        40
+    };
+    if raw.len() != expected || !raw.bytes().all(|byte| byte.is_ascii_hexdigit()) {
+        return Err("preserved worktree base commit must be an exact full object id".into());
+    }
+    git2::Oid::from_str_ext(raw, repo.object_format()).map_err(|e| e.to_string())
+}
+
 fn revision(rev: &str) -> Result<&str, String> {
     if rev.is_empty() || rev.len() > 512 || rev.starts_with('-') || rev.contains([':', '\0', '\\'])
     {
@@ -571,7 +583,7 @@ pub(crate) fn preserved_patch(
         .base_commit
         .as_deref()
         .ok_or("preserved worktree has no recorded base commit")?;
-    let base = git2::Oid::from_str(base).map_err(|e| e.to_string())?;
+    let base = preserved_base_oid(&source.repo, base)?;
     let base = source
         .repo
         .find_commit(base)

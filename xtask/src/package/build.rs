@@ -1,3 +1,4 @@
+mod paths;
 use std::{
     path::{Path, PathBuf},
     process::Command,
@@ -20,6 +21,8 @@ pub(super) fn target_dir(root: &Path) -> Result<PathBuf, String> {
 }
 pub(super) fn binary(root: &Path, target: &str) -> Result<PathBuf, String> {
     println!("Building native static release: {target}");
+    let build_dir = target_dir(root)?;
+    let remaps = paths::build_remaps(root, &build_dir);
     let mut command = Command::new("cargo");
     command.current_dir(root).args([
         "build",
@@ -35,11 +38,22 @@ pub(super) fn binary(root: &Path, target: &str) -> Result<PathBuf, String> {
     if target.ends_with("musl") {
         command
             .env_remove("RUSTFLAGS")
+            .env(
+                "CARGO_ENCODED_RUSTFLAGS",
+                paths::encoded_rustflags(&remaps, false),
+            )
             .env_remove("CFLAGS")
+            .env("CC_SHELL_ESCAPED_FLAGS", "1")
             .env("CC_x86_64_unknown_linux_musl", "musl-gcc")
-            .env("CFLAGS_x86_64_unknown_linux_musl", "");
+            .env(
+                "CFLAGS_x86_64_unknown_linux_musl",
+                paths::musl_cflags(&remaps),
+            );
     } else {
-        command.env("RUSTFLAGS", "-C target-feature=+crt-static");
+        command.env_remove("RUSTFLAGS").env(
+            "CARGO_ENCODED_RUSTFLAGS",
+            paths::encoded_rustflags(&remaps, true),
+        );
     }
     let status = command.status().map_err(|e| e.to_string())?;
     if !status.success() {
@@ -52,5 +66,7 @@ pub(super) fn binary(root: &Path, target: &str) -> Result<PathBuf, String> {
     } else {
         "codex-wf"
     };
-    Ok(target_dir(root)?.join(target).join("release").join(name))
+    let binary = build_dir.join(target).join("release").join(name);
+    paths::verify_binary(&binary, &remaps)?;
+    Ok(binary)
 }

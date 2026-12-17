@@ -29,4 +29,9 @@ jobs:
         with:
           tool: cargo-deny
       - run: cargo metadata --manifest-path spikes/m0/mcp/Cargo.toml --no-deps --format-version 1
+      - run: python scripts/test-publication.py
+      - run: python scripts/test-specs-v3.py
+      - run: python scripts/test-verify-v3.py
+      - run: python scripts/test-accept-package-v3.py
+      - run: cargo test --locked -p codex-wf --example m23_codex_double
       - run: cargo xtask ci

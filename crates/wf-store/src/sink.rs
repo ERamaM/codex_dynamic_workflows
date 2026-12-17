@@ -89,6 +89,10 @@ impl RunSink {
     /// # Errors
     /// Reports unreadable or corrupt journal and event logs under the run lease.
     pub fn open_locked(lock: RunLock) -> Result<Self, StoreError> {
+        Self::open_with_capacity(lock, 20_256)
+    }
+
+    fn open_with_capacity(lock: RunLock, capacity: usize) -> Result<Self, StoreError> {
         let dir = lock.run_dir().clone();
         let journal = Journal::open(dir.journal_path())?;
         let entries = journal.read_all()?;
@@ -102,7 +106,7 @@ impl RunSink {
         let events = EventLog::open(&dir)?;
         let path = dir.path().to_owned();
         // The script's bounded log and notice streams fit without waiting on a journal fsync.
-        let (writer, input) = mpsc::sync_channel(20_256);
+        let (writer, input) = mpsc::sync_channel(capacity);
         let state = SinkState {
             dir,
             journal,
@@ -654,6 +658,40 @@ mod tests {
                 .any(|value| value.as_bool() == Some(false)),
             "{text}"
         );
+    }
+
+    #[tokio::test]
+    async fn saturated_writer_queue_reports_failure_without_losing_acknowledged_events() {
+        let root = tempfile::tempdir().unwrap();
+        let dir = RunDir::create(root.path(), "m23-queue").unwrap();
+        let lock = RunLock::acquire(&dir).unwrap();
+        let sink = Arc::new(RunSink::open_with_capacity(lock, 2).unwrap());
+        let (held, holding) = tokio::sync::oneshot::channel();
+        let (release, released) = mpsc::channel();
+        let worker = tokio::spawn({
+            let sink = sink.clone();
+            async move {
+                sink.persist(move |_| {
+                    held.send(()).unwrap();
+                    released
+                        .recv_timeout(std::time::Duration::from_secs(10))
+                        .map_err(|e| e.to_string())
+                })
+                .await
+            }
+        });
+        holding.await.unwrap();
+        let event = |n| RunEvent::Log {
+            message: format!("queued-{n}"),
+        };
+        sink.emit(&event(1)).unwrap();
+        sink.emit(&event(2)).unwrap();
+        let overflow = sink.emit(&event(3));
+        release.send(()).unwrap();
+        worker.await.unwrap().unwrap();
+        drop(sink);
+        assert_eq!(overflow.unwrap_err(), "run writer queue is full");
+        assert_eq!(read_events(&dir).unwrap(), [event(1), event(2)]);
     }
 
     #[tokio::test]
