@@ -136,24 +136,229 @@ fn retry_after_ms(error: &Value) -> Option<u64> {
         })
 }
 
+const RESET_KEYS: [(&str, bool); 12] = [
+    ("reset_utc_ms", true),
+    ("resetUtcMs", true),
+    ("reset_at_ms", true),
+    ("resetAtMs", true),
+    ("resets_at_ms", true),
+    ("resetsAtMs", true),
+    ("reset_ms", true),
+    ("resetsAt", false),
+    ("resets_at", false),
+    ("resetAt", false),
+    ("reset_at", false),
+    ("reset_utc", false),
+];
+
+fn parse_digits(text: &str) -> Option<u64> {
+    if text.is_empty() || !text.bytes().all(|byte| byte.is_ascii_digit()) {
+        return None;
+    }
+    text.parse().ok()
+}
+
+fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
+    let year = year - i64::from(month <= 2);
+    let era = if year >= 0 { year } else { year - 399 } / 400;
+    let yoe = year - era * 400;
+    let shifted = month + if month > 2 { -3 } else { 9 };
+    let doy = (153 * shifted + 2) / 5 + day - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}
+
+fn fraction_ms(digits: &str) -> Option<u64> {
+    let bytes = digits.as_bytes();
+    let mut value = 0_u64;
+    for index in 0..3 {
+        let digit = bytes.get(index).map_or(0, |byte| u64::from(byte - b'0'));
+        value = value.checked_mul(10)?.checked_add(digit)?;
+    }
+    Some(value)
+}
+
+fn parse_rfc3339_utc_ms(text: &str) -> Option<u64> {
+    let bytes = text.as_bytes();
+    if bytes.len() < 20
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || !matches!(bytes[10], b'T' | b't')
+        || bytes[13] != b':'
+        || bytes[16] != b':'
+    {
+        return None;
+    }
+    let year = i64::try_from(parse_digits(text.get(0..4)?)?).ok()?;
+    let month = i64::try_from(parse_digits(text.get(5..7)?)?).ok()?;
+    let day = i64::try_from(parse_digits(text.get(8..10)?)?).ok()?;
+    let hour = parse_digits(text.get(11..13)?)?;
+    let minute = parse_digits(text.get(14..16)?)?;
+    let second = parse_digits(text.get(17..19)?)?;
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let suffix = text.get(19..)?;
+    let (millis, zone) = if let Some(rest) = suffix.strip_prefix('.') {
+        let digits = rest.bytes().take_while(u8::is_ascii_digit).count();
+        if digits == 0 {
+            return None;
+        }
+        let fraction = fraction_ms(rest.get(..digits)?)?;
+        (fraction, rest.get(digits..)?)
+    } else {
+        (0, suffix)
+    };
+    if !matches!(zone, "Z" | "z" | "+00:00" | "-00:00") {
+        return None;
+    }
+    let days = days_from_civil(year, month, day);
+    let seconds = days
+        .checked_mul(86_400)?
+        .checked_add(i64::try_from(hour * 3600 + minute * 60 + second).ok()?)?;
+    u64::try_from(seconds)
+        .ok()?
+        .checked_mul(1000)?
+        .checked_add(millis)
+}
+
+fn numeric_reset_ms(value: u64, explicit_ms: bool) -> Option<u64> {
+    if explicit_ms {
+        return Some(value);
+    }
+    if value >= 100_000_000_000 {
+        Some(value)
+    } else if value >= 100_000_000 {
+        value.checked_mul(1000)
+    } else {
+        None
+    }
+}
+
+fn reset_value_ms(value: &Value, explicit_ms: bool) -> Option<u64> {
+    if let Some(number) = value.as_u64() {
+        return numeric_reset_ms(number, explicit_ms);
+    }
+    let text = value.as_str()?.trim();
+    if let Ok(number) = text.parse::<u64>() {
+        return numeric_reset_ms(number, explicit_ms);
+    }
+    parse_rfc3339_utc_ms(text)
+}
+
+fn find_reset_ms(value: &Value, depth: u8) -> Option<u64> {
+    const NESTED: [&str; 5] = ["details", "data", "error", "metadata", "additionalDetails"];
+    if depth == 0 {
+        return None;
+    }
+    let object = value.as_object()?;
+    for (key, explicit_ms) in RESET_KEYS {
+        if let Some(found) = object
+            .get(key)
+            .and_then(|value| reset_value_ms(value, explicit_ms))
+        {
+            return Some(found);
+        }
+    }
+    NESTED.iter().find_map(|key| {
+        object
+            .get(*key)
+            .and_then(|value| find_reset_ms(value, depth - 1))
+    })
+}
+
+fn structured_reset_utc_ms(error: &Value) -> Option<u64> {
+    find_reset_ms(error, 5)
+}
+
+fn status_code(error: &Value) -> Option<u64> {
+    error
+        .get("status")
+        .or_else(|| error.get("status_code"))
+        .and_then(|status| status.as_u64().or_else(|| status.as_str()?.parse().ok()))
+}
+
+fn is_authentication(code: Option<&str>, status: Option<u64>, reason: &str) -> bool {
+    status == Some(401)
+        || matches!(
+            code,
+            Some(
+                "authentication_error"
+                    | "authentication_failed"
+                    | "invalid_api_key"
+                    | "invalid_authentication"
+                    | "unauthenticated"
+                    | "unauthorized"
+            )
+        )
+        || reason.contains("authentication failed")
+        || reason.contains("invalid api key")
+        || reason.contains("unauthorized")
+        || reason.contains("http 401")
+}
+
+fn is_balance_exhausted(code: Option<&str>, status: Option<u64>, reason: &str) -> bool {
+    status == Some(402)
+        || matches!(
+            code,
+            Some(
+                "insufficient_balance"
+                    | "balance_exhausted"
+                    | "insufficient_funds"
+                    | "billing_hard_limit_reached"
+                    | "billing_not_active"
+                    | "payment_required"
+            )
+        )
+        || reason.contains("insufficient balance")
+        || reason.contains("balance exhausted")
+        || reason.contains("insufficient funds")
+        || reason.contains("payment required")
+        || reason.contains("billing hard limit")
+        || reason.contains("credit balance")
+}
+
+fn is_usage_limit(code: Option<&str>, reason: &str) -> bool {
+    matches!(
+        code,
+        Some("usage_limit_reached" | "usage_limit_exceeded" | "usageLimitExceeded")
+    ) || reason.contains("usage limit")
+        || reason.contains("usage_limit")
+}
+
+fn is_quota_exhausted(code: Option<&str>, reason: &str) -> bool {
+    matches!(
+        code,
+        Some("insufficient_quota" | "quota_exhausted" | "quota_exceeded")
+    ) || reason.contains("insufficient_quota")
+        || reason.contains("quota exhausted")
+        || reason.contains("quota exceeded")
+        || reason.contains("exceeded your current quota")
+}
+
 pub(crate) fn failure_kind(error: &Value, reason: &str) -> FailureKind {
     let code = error
         .get("code")
         .and_then(Value::as_str)
         .or_else(|| error.get("type").and_then(Value::as_str));
-    let status = error
-        .get("status")
-        .or_else(|| error.get("status_code"))
-        .and_then(|status| status.as_u64().or_else(|| status.as_str()?.parse().ok()));
+    let status = status_code(error);
     let reason = reason.to_ascii_lowercase();
-    if matches!(
-        code,
-        Some("insufficient_quota" | "quota_exhausted" | "usage_limit_reached")
-    ) || reason.contains("insufficient_quota")
-        || reason.contains("quota exhausted")
-        || reason.contains("exceeded your current quota")
-    {
-        return FailureKind::QuotaExhausted;
+    let reset = structured_reset_utc_ms(error);
+    if is_authentication(code, status, &reason) {
+        return FailureKind::Authentication;
+    }
+    if is_balance_exhausted(code, status, &reason) {
+        return FailureKind::BalanceExhausted;
+    }
+    if is_usage_limit(code, &reason) || is_quota_exhausted(code, &reason) {
+        return reset.map_or(FailureKind::QuotaExhausted, |reset_utc_ms| {
+            FailureKind::UsageLimit { reset_utc_ms }
+        });
     }
     if status == Some(429)
         || code == Some("rate_limit_exceeded")
@@ -177,6 +382,9 @@ pub(crate) fn retryable(error: &Value, reason: &str, kind: FailureKind) -> bool 
     match kind {
         FailureKind::Budget
         | FailureKind::QuotaExhausted
+        | FailureKind::UsageLimit { .. }
+        | FailureKind::Authentication
+        | FailureKind::BalanceExhausted
         | FailureKind::SandboxDenied
         | FailureKind::SchemaInvalid => {
             return false;

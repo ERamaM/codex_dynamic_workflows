@@ -176,6 +176,11 @@ pub enum Command {
         run_id: String,
         other_run_id: String,
     },
+    /// Inspect local efficiency, compare A/B fixtures and manage opt-in history.
+    Efficiency {
+        #[command(subcommand)]
+        command: EfficiencyCommand,
+    },
     /// Check or apply the patch from a preserved agent worktree.
     Apply(ApplyOptions),
     /// Stage verified team task worktrees in a private temporary area without touching the user worktree.
@@ -225,6 +230,45 @@ pub enum CheckpointCommand {
         /// Run identifier.
         run_id: String,
     },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EfficiencyCommand {
+    /// Inspect one local run's events and usage without raw content.
+    Inspect { run_id: Option<String> },
+    /// Compare base and candidate policies on paired fixture snapshots.
+    Experiment {
+        /// Experiment input JSON file.
+        input: PathBuf,
+    },
+    /// Manage explicit opt-in local experiment history.
+    History {
+        #[command(subcommand)]
+        command: EfficiencyHistoryCommand,
+    },
+}
+
+#[derive(Debug, Subcommand)]
+pub enum EfficiencyHistoryCommand {
+    /// Append aggregate metrics only after explicit opt-in.
+    Record {
+        /// Experiment input JSON file.
+        input: PathBuf,
+        /// Explicitly opt in to local history recording.
+        #[arg(long)]
+        opt_in: bool,
+    },
+    /// List local opt-in history entries.
+    List,
+    /// Print local history recommendations without changing preferences.
+    Recommend {
+        /// Restrict recommendations to one role label.
+        #[arg(long)]
+        role: Option<String>,
+    },
+    /// Delete all local efficiency history explicitly.
+    #[command(alias = "clear")]
+    Delete,
 }
 
 #[derive(Debug, clap::Args)]
@@ -402,6 +446,7 @@ async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<
             run_id,
             other_run_id,
         } => compare_runs_cli(&root, &run_id, &other_run_id)?,
+        Command::Efficiency { command } => efficiency_cli(&root, &command)?,
         Command::Apply(options) => apply_cli(root, options).await?,
         Command::TeamStage { run_id } => team_stage_cli(root, run_id).await?,
         Command::Stop { run_id } => print_control(&root, run_id, ControlCommand::Stop).await?,
@@ -736,6 +781,45 @@ fn compare_runs_cli(
             "otherRunId":other_run_id,
         }),
     )
+}
+
+fn efficiency_cli(root: &Path, command: &EfficiencyCommand) -> Result<(), String> {
+    let value = match command {
+        EfficiencyCommand::Inspect { run_id } => {
+            let dir = commands::select_run(root, run_id.as_deref())?;
+            let report = commands::efficiency::inspect_run(&dir)?;
+            serde_json::to_value(report)
+        }
+        EfficiencyCommand::Experiment { input } => {
+            let report = commands::efficiency::evaluate_experiment_file(input)?;
+            serde_json::to_value(report)
+        }
+        EfficiencyCommand::History { command } => match command {
+            EfficiencyHistoryCommand::Record { input, opt_in } => {
+                let report = commands::efficiency::evaluate_experiment_file(input)?;
+                let entry = commands::efficiency::record_history(root, &report, *opt_in)?;
+                serde_json::to_value(entry)
+            }
+            EfficiencyHistoryCommand::List => {
+                let report = commands::efficiency::list_history(root)?;
+                serde_json::to_value(report)
+            }
+            EfficiencyHistoryCommand::Recommend { role } => {
+                let report = commands::efficiency::recommend_history(root, role.as_deref())?;
+                serde_json::to_value(report)
+            }
+            EfficiencyHistoryCommand::Delete => {
+                let report = commands::efficiency::delete_history(root)?;
+                serde_json::to_value(report)
+            }
+        },
+    }
+    .map_err(|error| error.to_string())?;
+    println!(
+        "{}",
+        serde_json::to_string_pretty(&value).map_err(|error| error.to_string())?
+    );
+    Ok(())
 }
 
 fn launch_workflow_cli(

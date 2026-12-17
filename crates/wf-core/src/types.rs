@@ -294,6 +294,12 @@ pub enum FailureKind {
         retry_after_ms: Option<u64>,
     },
     QuotaExhausted,
+    /// Provider-confirmed usage limit with an absolute UTC reset timestamp.
+    UsageLimit {
+        reset_utc_ms: u64,
+    },
+    Authentication,
+    BalanceExhausted,
     SandboxDenied,
     Timeout,
     SchemaInvalid,

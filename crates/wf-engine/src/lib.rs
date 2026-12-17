@@ -3,6 +3,8 @@
 mod adaptive;
 mod approvals;
 pub use approvals::ApprovalGate;
+mod quota;
+pub use quota::QuotaWake;
 mod agent_result;
 pub use agent_result::{AgentReport, HostError};
 mod meta;

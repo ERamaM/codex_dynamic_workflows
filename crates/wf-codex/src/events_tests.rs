@@ -138,6 +138,70 @@ fn insufficient_quota_takes_precedence_over_transient_429() {
 }
 
 #[test]
+fn usage_limit_uses_only_structured_absolute_utc_reset() {
+    let line = r#"{"type":"turn.failed","error":{"code":"usage_limit_reached","message":"usage limit reached","reset_utc_ms":1790000000000}}"#;
+    assert!(matches!(
+        parse_event_line(line),
+        ParsedLine::Failure {
+            retryable: false,
+            kind: wf_core::FailureKind::UsageLimit {
+                reset_utc_ms: 1_790_000_000_000
+            },
+            ..
+        }
+    ));
+    let seconds = r#"{"type":"turn.failed","error":{"code":"usage_limit_reached","details":{"resets_at":1790000000}}}"#;
+    assert!(matches!(
+        parse_event_line(seconds),
+        ParsedLine::Failure {
+            kind: wf_core::FailureKind::UsageLimit {
+                reset_utc_ms: 1_790_000_000_000
+            },
+            ..
+        }
+    ));
+    let message_only = r#"{"type":"turn.failed","error":{"code":"usage_limit_reached","message":"resets at 2026-12-18T00:00:00Z (1790000000000)"}}"#;
+    assert!(matches!(
+        parse_event_line(message_only),
+        ParsedLine::Failure {
+            retryable: false,
+            kind: wf_core::FailureKind::QuotaExhausted,
+            ..
+        }
+    ));
+}
+
+#[test]
+fn authentication_and_balance_exhaustion_are_distinct() {
+    let auth = r#"{"type":"turn.failed","error":{"status":401,"message":"Unauthorized"}}"#;
+    assert!(matches!(
+        parse_event_line(auth),
+        ParsedLine::Failure {
+            retryable: false,
+            kind: wf_core::FailureKind::Authentication,
+            ..
+        }
+    ));
+    let balance = r#"{"type":"turn.failed","error":{"code":"insufficient_balance","message":"Insufficient balance"}}"#;
+    assert!(matches!(
+        parse_event_line(balance),
+        ParsedLine::Failure {
+            retryable: false,
+            kind: wf_core::FailureKind::BalanceExhausted,
+            ..
+        }
+    ));
+    let unknown = r#"{"type":"turn.failed","error":{"message":"unexpected provider response"}}"#;
+    assert!(matches!(
+        parse_event_line(unknown),
+        ParsedLine::Failure {
+            kind: wf_core::FailureKind::Generic,
+            ..
+        }
+    ));
+}
+
+#[test]
 fn events_parser_extracts_cached_and_reasoning_tokens_from_real_fixtures() {
     let source = include_str!("../tests/fixtures/windows/exec-tool.jsonl");
     let parsed = source

@@ -1,5 +1,7 @@
 #[path = "runner_backend.rs"]
 mod backend_choice;
+#[path = "runner/quota.rs"]
+mod quota;
 use crate::control;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
@@ -285,12 +287,16 @@ fn reuse_policy(
         .with_verifier(Arc::new(GitVerifier(config.cwd.clone()))))
 }
 
+// Keep the borrowed run inputs separate from the owned backend and wake handles.
+#[allow(clippy::too_many_arguments)]
 async fn prepare_scheduler(
     dir: &RunDir,
     backend: Arc<dyn AgentBackend>,
     config: &RunConfig,
     limits: wf_core::Limits,
-    (meta, defaults): (&wf_engine::WorkflowMeta, wf_core::config::AgentDefaults),
+    meta: &wf_engine::WorkflowMeta,
+    settings: &wf_core::config::WorkflowConfig,
+    quota_wake: Arc<dyn wf_engine::QuotaWake>,
     entries: &[JournalEntry],
     sink: &Arc<RunSink>,
 ) -> Result<Scheduler, String> {
@@ -299,11 +305,14 @@ async fn prepare_scheduler(
     );
     let mut scheduler = Scheduler::new(backend, limits, config.budget)?
         .with_budget_mode(config.budget_mode())
-        .with_configured_defaults(defaults)
+        .with_configured_defaults(settings.defaults.clone())
         .with_sink(sink.clone())
         .with_agent_types(agent_registry(dir, config)?, meta.sandbox)
         .with_workflows(child_source(dir, config)?)
-        .with_repo_provider(repo.clone());
+        .with_repo_provider(repo.clone())
+        .with_cache_warmup(settings.cache_warmup)
+        .with_routing_policy(settings.routing_policy.clone())
+        .with_quota_wake(quota_wake);
     if config.invalidate_on_git_change || meta.cache_by_repo_state {
         scheduler = scheduler.with_repository_state(repo.fingerprint().await?);
     }
@@ -419,6 +428,8 @@ pub(crate) async fn execute_native(
     .await
 }
 
+// One lease covers preparation, execution, alarm teardown and terminal persistence.
+#[allow(clippy::too_many_lines)]
 async fn execute_inner(
     dir: RunDir,
     backend: backend_choice::Backend,
@@ -436,6 +447,13 @@ async fn execute_inner(
     let limits = run_limits(&settings, config.max_concurrent)?;
     let root_identity = workflow_identity(&config, &source);
     let approvals = backend_choice::approval_gate(&settings.approvals, sink.clone());
+    let quota = Arc::new(quota::RunnerQuotaWake::new(
+        &dir,
+        &config,
+        &settings,
+        &entries,
+        sink.clone(),
+    ));
     let backend = backend
         .activate(settings.backend.mode, sink.as_ref(), approvals.clone())
         .await?;
@@ -445,7 +463,9 @@ async fn execute_inner(
             backend.agent.clone(),
             &config,
             limits.clone(),
-            (&script.meta, settings.defaults),
+            &script.meta,
+            &settings,
+            quota.clone(),
             &entries,
             &sink,
         )
@@ -518,6 +538,9 @@ async fn execute_inner(
     let (revision, state, output) = run?;
     cleanup?;
     let output = persist_result(dir.clone(), revision, output, sink.clone()).await?;
+    if matches!(output.status, RunStatus::Completed | RunStatus::Stopped) {
+        wf_engine::QuotaWake::cancel(quota.as_ref());
+    }
     save_terminal_state(&dir, &state, &output.status)?;
     crate::notify::finish(&dir, &output.status, notifier);
     Ok(output)

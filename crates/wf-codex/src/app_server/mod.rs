@@ -719,19 +719,22 @@ fn upstream_error(error: &Value) -> Value {
         .as_str()
         .or_else(|| tagged.map(|(name, _)| name.as_str()));
     let code = match name {
+        Some("usageLimitExceeded") => Some("usage_limit_reached"),
         Some(
-            "usageLimitExceeded"
-            | "sessionBudgetExceeded"
+            "sessionBudgetExceeded"
             | "apiKeySpendLimitExceeded"
             | "projectSpendLimitExceeded"
             | "organizationSpendLimitExceeded",
-        ) => Some("quota_exhausted"),
+        ) => Some("balance_exhausted"),
         Some("rateLimitExceeded") => Some("rate_limit_exceeded"),
         Some("sandboxError" | "tooManyDenials") => Some("sandbox_denied"),
         Some("serverOverloaded" | "internalServerError" | "flexUnavailable") => {
             Some("server_error")
         }
         Some("timeout" | "requestTimeout") => Some("timeout"),
+        Some("unauthorized" | "authenticationError" | "invalidApiKey") => {
+            Some("authentication_failed")
+        }
         _ => None,
     };
     let mut normalized = error.as_object().cloned().unwrap_or_default();
@@ -746,6 +749,22 @@ fn upstream_error(error: &Value) -> Value {
         ] {
             if let Some(value) = details.get(source).filter(|value| !value.is_null()) {
                 normalized.entry(target).or_insert_with(|| value.clone());
+            }
+        }
+        for key in [
+            "resetUtcMs",
+            "reset_utc_ms",
+            "resetAtMs",
+            "reset_at_ms",
+            "resetsAtMs",
+            "resets_at_ms",
+            "resetAt",
+            "reset_at",
+            "resetsAt",
+            "resets_at",
+        ] {
+            if let Some(value) = details.get(key).filter(|value| !value.is_null()) {
+                normalized.entry(key).or_insert_with(|| value.clone());
             }
         }
     }

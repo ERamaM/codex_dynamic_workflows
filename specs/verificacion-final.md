@@ -1,5 +1,9 @@
 # Verificación final
 
+## M20 · Cuota, caché y selección de modelos
+
+Alarmas de cuota, agrupamiento, selección declarativa e inspector local. Las políticas permanecen apagadas por defecto. CI Windows y WSL superada. [Evidencia](evidence/v3/M20.md).
+
 ## M19 · Checkpoints y reanudación selectiva
 
 Checkpoints de fase, restauración de worktrees, bifurcación y comparación. CI local en Windows y WSL superada. [Evidencia](evidence/v3/M19.md).

@@ -3,11 +3,15 @@
 mod agent_control;
 #[path = "scheduler_session.rs"]
 mod conversation;
+#[path = "scheduler/routing.rs"]
+mod routing;
 #[path = "team_live.rs"]
 mod team_live;
 #[cfg(test)]
 #[path = "team_live_tests.rs"]
 mod team_live_tests;
+mod warmup;
+use crate::quota::{ArmedQuota, PauseReason, PauseState};
 use crate::{
     AgentReport, AgentRequest, EngineHost, HostError, ReuseDecision, ReusePolicy,
     adaptive::{AdaptiveLimiter, Permit},
@@ -29,7 +33,7 @@ use std::{
     hash::{DefaultHasher, Hash, Hasher},
     pin::Pin,
     sync::{Arc, Mutex},
-    time::Duration,
+    time::{Duration, SystemTime, UNIX_EPOCH},
 };
 use tokio::sync::{mpsc, watch};
 use tokio_util::sync::CancellationToken;
@@ -67,7 +71,9 @@ pub struct Scheduler {
     events: Mutex<Vec<RunEvent>>,
     sink: Option<Arc<dyn EventSink>>,
     failure: Mutex<Option<String>>,
-    pause_changes: Mutex<()>,
+    pause_changes: Mutex<PauseState>,
+    pause_epoch: watch::Sender<u64>,
+    quota_epoch_ms: u64,
     reuse: Mutex<Option<ReusePolicy>>,
     repo: tokio::sync::Mutex<crate::repo::RepoReads>,
     team: tokio::sync::Mutex<crate::team::TeamBoard>,
@@ -81,6 +87,10 @@ pub struct Scheduler {
     worktrees: Mutex<BTreeMap<std::path::PathBuf, wf_core::WorktreeInfo>>,
     controls: Mutex<BTreeMap<String, agent_control::AgentControl>>,
     audits: Mutex<Vec<wf_core::ControlAudit>>,
+    cache_warmup: bool,
+    warmups: Arc<warmup::WarmupGroups>,
+    routing_policy: Option<wf_core::config::RoutingPolicy>,
+    quota_wake: Option<Arc<dyn crate::QuotaWake>>,
 }
 
 enum Attempt {
@@ -127,6 +137,8 @@ struct AgentExecution {
     deadline: Option<tokio::time::Instant>,
     tokens: Option<u64>,
     first_permit: Option<Permit>,
+    quota_safe: bool,
+    warmup: Option<warmup::WarmupGuard>,
 }
 
 struct Dispatch<'a> {
@@ -203,6 +215,10 @@ struct ConversationTurn<'a> {
 }
 
 impl AgentExecution {
+    fn release_warmup(&mut self) {
+        self.warmup = None;
+    }
+
     async fn deadline(deadline: Option<tokio::time::Instant>) {
         if let Some(deadline) = deadline {
             tokio::time::sleep_until(deadline).await;
@@ -228,10 +244,61 @@ struct RetryCounts {
 
 enum AttemptResult {
     Finish(AgentOutcome),
-    Retry { reason: String, delay: Duration },
+    Retry {
+        reason: String,
+        delay: Duration,
+    },
+    Quota {
+        outcome: AgentOutcome,
+        reset_utc_ms: u64,
+    },
 }
 
+enum AttemptFlow {
+    Complete(AgentOutcome),
+    Stop,
+    Restart,
+    Retry(String),
+    Timeout,
+}
+
+enum QuotaOutcome {
+    Retry(String),
+    Finish(AgentOutcome),
+    Stop,
+    Restart,
+    Timeout,
+}
+
+enum QuotaArm {
+    Armed,
+    Manual,
+    NotArmed,
+}
+
+enum QuotaWaitState {
+    Armed,
+    Manual,
+    Resumed,
+    Cancelled,
+}
+
+struct QuotaFailure {
+    outcome: AgentOutcome,
+    reset_utc_ms: u64,
+}
+
+const MAX_QUOTA_RESET_MS: u64 = 24 * 60 * 60 * 1000;
+const QUOTA_POLL_INTERVAL: Duration = Duration::from_millis(100);
 const RATE_LIMIT_DELAYS: [u64; 5] = [2000, 4000, 8000, 16000, 30000];
+
+fn utc_now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map_or(0, |elapsed| {
+            u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX)
+        })
+}
 
 fn rate_delay(id: &str, index: usize, retry_after_ms: Option<u64>) -> Duration {
     if let Some(ms) = retry_after_ms {
@@ -261,6 +328,9 @@ impl fmt::Debug for Scheduler {
             .field("limits", &self.limits)
             .field("budget", &self.budget)
             .field("spent", &self.spent())
+            .field("cache_warmup", &self.cache_warmup)
+            .field("routing_policy_configured", &self.routing_policy.is_some())
+            .field("quota_wake_configured", &self.quota_wake.is_some())
             .finish_non_exhaustive()
     }
 }
@@ -286,6 +356,24 @@ impl Scheduler {
     #[must_use]
     pub fn with_budget_mode(mut self, mode: wf_core::config::BudgetMode) -> Self {
         self.budget_mode = mode;
+        self
+    }
+
+    #[must_use]
+    pub fn with_cache_warmup(mut self, enabled: bool) -> Self {
+        self.cache_warmup = enabled;
+        self
+    }
+
+    #[must_use]
+    pub fn with_routing_policy(mut self, policy: Option<wf_core::config::RoutingPolicy>) -> Self {
+        self.routing_policy = policy;
+        self
+    }
+
+    #[must_use]
+    pub fn with_quota_wake(mut self, wake: Arc<dyn crate::QuotaWake>) -> Self {
+        self.quota_wake = Some(wake);
         self
     }
 
@@ -401,6 +489,10 @@ impl Scheduler {
         def: Option<wf_core::AgentTypeDef>,
     ) -> Result<AgentSpec, String> {
         let mut spec = request.spec;
+        let role = def
+            .as_ref()
+            .map(|def| def.name.clone())
+            .or_else(|| spec.agent_type.clone());
         if let Some(def) = def {
             if !request.sandbox_explicit {
                 spec.sandbox = def.sandbox.unwrap_or_default();
@@ -429,6 +521,7 @@ impl Scheduler {
         {
             return Err("agent type exceeds approved meta.sandbox".into());
         }
+        routing::apply(self.routing_policy.as_ref(), &mut spec, role.as_deref())?;
         if spec.model.is_none() {
             spec.model.clone_from(&self.configured_defaults.model);
         }
@@ -451,6 +544,7 @@ impl Scheduler {
             return Err("invalid limits: concurrency 1..16, agents <=1000, items <=4096".into());
         }
         let (paused, _) = watch::channel(false);
+        let (pause_epoch, _) = watch::channel(0_u64);
         Ok(Self {
             defaults: backend.model_defaults(),
             configured_defaults: wf_core::config::AgentDefaults::default(),
@@ -469,7 +563,9 @@ impl Scheduler {
             events: Mutex::new(vec![]),
             sink: None,
             failure: Mutex::new(None),
-            pause_changes: Mutex::new(()),
+            pause_changes: Mutex::new(PauseState::default()),
+            pause_epoch,
+            quota_epoch_ms: utc_now_ms(),
             reuse: Mutex::new(None),
             repo: tokio::sync::Mutex::default(),
             team: tokio::sync::Mutex::new(crate::team::TeamBoard::default()),
@@ -483,6 +579,10 @@ impl Scheduler {
             worktrees: Mutex::new(BTreeMap::new()),
             controls: Mutex::new(BTreeMap::new()),
             audits: Mutex::new(Vec::new()),
+            cache_warmup: false,
+            warmups: Arc::new(warmup::WarmupGroups::new()),
+            routing_policy: None,
+            quota_wake: None,
         })
     }
 
@@ -534,18 +634,30 @@ impl Scheduler {
     }
 
     pub fn pause(&self) {
-        self.set_paused(true);
+        self.set_pause(true, PauseReason::Manual);
     }
     pub fn continue_run(&self) {
-        self.set_paused(false);
+        self.set_pause(false, PauseReason::Running);
     }
-    fn set_paused(&self, paused: bool) {
-        let Ok(_change) = self.pause_changes.lock() else {
+    fn set_pause(&self, paused: bool, reason: PauseReason) {
+        let Ok(mut state) = self.pause_changes.lock() else {
             self.fail("pause lock poisoned".into());
             return;
         };
+        if paused && reason == PauseReason::Quota && state.reason == PauseReason::Manual {
+            return;
+        }
+        state.reason = if paused { reason } else { PauseReason::Running };
+        if !paused || reason == PauseReason::Manual {
+            state.armed = None;
+            if let Some(wake) = &self.quota_wake {
+                wake.cancel();
+            }
+        }
         if self.record(RunEvent::Paused { paused }).is_ok() {
             self.paused.send_replace(paused);
+            self.pause_epoch
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
         }
     }
     #[must_use]
@@ -553,7 +665,18 @@ impl Scheduler {
         *self.paused.borrow()
     }
     pub fn stop(&self) {
-        self.cancel.cancel();
+        if let Ok(mut state) = self.pause_changes.lock() {
+            state.armed = None;
+            if let Some(wake) = &self.quota_wake {
+                wake.cancel();
+            }
+            self.cancel.cancel();
+        } else {
+            if let Some(wake) = &self.quota_wake {
+                wake.cancel();
+            }
+            self.cancel.cancel();
+        }
     }
     #[must_use]
     pub fn cancellation(&self) -> CancellationToken {
@@ -690,6 +813,9 @@ impl Scheduler {
                 },
                 event=rx.recv(),if receiving=>match event {
                     Some(event)=>{
+                        if warmup::is_response_event(&event) {
+                            execution.release_warmup();
+                        }
                         if let AgentEvent::ApprovalWait { pending } = &event {
                             approval_pending = *pending;
                         }
@@ -700,6 +826,7 @@ impl Scheduler {
                     None=>receiving=false,
                 },
                 outcome=&mut future=>{
+                    execution.release_warmup();
                     while let Ok(event)=rx.try_recv(){self.observe(id,event,&mut execution.tokens).await?;}
                     return Ok(Attempt::Outcome(outcome));
                 },
@@ -730,6 +857,7 @@ impl Scheduler {
         if !cleaned {
             return self.fail_cleanup(id, generation);
         }
+        execution.release_warmup();
         interrupted
     }
 
@@ -856,14 +984,19 @@ impl Scheduler {
         Ok(loop {
             let permit = match self.permit_for_attempt(execution, &mut directive).await? {
                 PermitWait::Acquired(permit) => permit,
-                PermitWait::Outcome(outcome) => break outcome,
+                PermitWait::Outcome(outcome) => {
+                    execution.release_warmup();
+                    break outcome;
+                }
                 PermitWait::Restart => {
+                    execution.release_warmup();
                     self.clear_restart(id, attempt);
                     retry_reason = Some(RESTART_REASON.into());
                     continue;
                 }
             };
             if let Some(outcome) = self.exhausted_attempt()? {
+                execution.release_warmup();
                 break outcome;
             }
             self.apply_pending_overrides(id, &mut spec).await?;
@@ -877,7 +1010,7 @@ impl Scheduler {
                     reason,
                 })?;
             }
-            let outcome = match self
+            let attempted = match self
                 .attempt(
                     id,
                     attempt,
@@ -886,8 +1019,16 @@ impl Scheduler {
                     execution,
                     dispatch,
                 )
-                .await?
+                .await
             {
+                Ok(attempted) => attempted,
+                Err(error) => {
+                    execution.release_warmup();
+                    return Err(error);
+                }
+            };
+            execution.release_warmup();
+            let outcome = match attempted {
                 Attempt::Outcome(outcome) => outcome,
                 Attempt::Restart => {
                     self.clear_restart(id, attempt);
@@ -914,37 +1055,405 @@ impl Scheduler {
                 validator,
                 &mut retries,
             )?;
-            let (reason, delay) = match step {
-                AttemptResult::Finish(outcome) => {
-                    drop(permit);
-                    match self.finish_action(id, attempt, outcome)? {
-                        FinishAction::Complete(outcome) => break outcome,
-                        FinishAction::Stop => break AgentOutcome::Stopped,
-                        FinishAction::Restart => {
-                            self.clear_restart(id, attempt);
-                            retry_reason = Some(RESTART_REASON.into());
-                            continue;
-                        }
-                    }
-                }
-                AttemptResult::Retry { reason, delay } => {
-                    drop(permit);
-                    (reason, delay)
-                }
-            };
-            if delay.is_zero() || self.budget_exhausted() {
-                retry_reason = Some(reason);
-                continue;
-            }
             match self
-                .wait_for_retry(id, attempt, reason, delay, &mut directive, execution)
+                .advance_attempt(id, attempt, permit, step, &mut directive, execution)
                 .await?
             {
-                RetryWait::Retry(reason) => retry_reason = Some(reason),
-                RetryWait::Stop => break AgentOutcome::Stopped,
-                RetryWait::Timeout => break AgentExecution::timeout(),
+                AttemptFlow::Complete(outcome) => break outcome,
+                AttemptFlow::Stop => break AgentOutcome::Stopped,
+                AttemptFlow::Restart => {
+                    self.clear_restart(id, attempt);
+                    retry_reason = Some(RESTART_REASON.into());
+                }
+                AttemptFlow::Retry(reason) => retry_reason = Some(reason),
+                AttemptFlow::Timeout => break AgentExecution::timeout(),
             }
         })
+    }
+
+    async fn advance_attempt(
+        &self,
+        id: &str,
+        generation: u32,
+        permit: Permit,
+        step: AttemptResult,
+        directive: &mut watch::Receiver<AgentDirective>,
+        execution: &AgentExecution,
+    ) -> Result<AttemptFlow, String> {
+        match step {
+            AttemptResult::Finish(outcome) => {
+                drop(permit);
+                Ok(match self.finish_action(id, generation, outcome)? {
+                    FinishAction::Complete(outcome) => AttemptFlow::Complete(outcome),
+                    FinishAction::Stop => AttemptFlow::Stop,
+                    FinishAction::Restart => AttemptFlow::Restart,
+                })
+            }
+            AttemptResult::Retry { reason, delay } => {
+                drop(permit);
+                if delay.is_zero() || self.budget_exhausted() {
+                    return Ok(AttemptFlow::Retry(reason));
+                }
+                Ok(
+                    match self
+                        .wait_for_retry(id, generation, reason, delay, directive, execution)
+                        .await?
+                    {
+                        RetryWait::Retry(reason) => AttemptFlow::Retry(reason),
+                        RetryWait::Stop => AttemptFlow::Stop,
+                        RetryWait::Timeout => AttemptFlow::Timeout,
+                    },
+                )
+            }
+            AttemptResult::Quota {
+                outcome,
+                reset_utc_ms,
+            } => {
+                drop(permit);
+                let failure = QuotaFailure {
+                    outcome,
+                    reset_utc_ms,
+                };
+                match self
+                    .handle_usage_limit(id, generation, failure, directive, execution)
+                    .await?
+                {
+                    QuotaOutcome::Retry(reason) => Ok(AttemptFlow::Retry(reason)),
+                    QuotaOutcome::Finish(outcome) => {
+                        Ok(match self.finish_action(id, generation, outcome)? {
+                            FinishAction::Complete(outcome) => AttemptFlow::Complete(outcome),
+                            FinishAction::Stop => AttemptFlow::Stop,
+                            FinishAction::Restart => AttemptFlow::Restart,
+                        })
+                    }
+                    QuotaOutcome::Stop => Ok(AttemptFlow::Stop),
+                    QuotaOutcome::Restart => Ok(AttemptFlow::Restart),
+                    QuotaOutcome::Timeout => Ok(AttemptFlow::Timeout),
+                }
+            }
+        }
+    }
+
+    fn quota_now_ms(&self) -> u64 {
+        self.quota_epoch_ms.saturating_add(
+            u64::try_from(self.team_clock.elapsed().as_millis()).unwrap_or(u64::MAX),
+        )
+    }
+
+    fn quota_owner_valid(&self, id: &str, generation: u32) -> bool {
+        match self.inspect_agent(id, generation) {
+            Ok(status) => !matches!(
+                status.state.as_str(),
+                "stopping" | "restarting" | "finishing"
+            ),
+            Err(_) => false,
+        }
+    }
+
+    fn cancel_armed_quota(&self) {
+        let mut armed = false;
+        if let Ok(mut state) = self.pause_changes.lock() {
+            armed = state.armed.take().is_some();
+        }
+        if armed && let Some(wake) = &self.quota_wake {
+            wake.cancel();
+        }
+    }
+
+    fn note_progress(&self) {
+        if let Ok(mut state) = self.pause_changes.lock() {
+            state.resets_without_progress = 0;
+        }
+        if let Some(wake) = &self.quota_wake {
+            wake.progress();
+        }
+    }
+
+    fn quota_wait_state(
+        &self,
+        id: &str,
+        generation: u32,
+        reset_utc_ms: u64,
+    ) -> Result<QuotaWaitState, String> {
+        let state = self
+            .pause_changes
+            .lock()
+            .map_err(|_| "pause lock poisoned".to_string())?;
+        Ok(match state.reason {
+            PauseReason::Manual => QuotaWaitState::Manual,
+            PauseReason::Running => QuotaWaitState::Resumed,
+            PauseReason::Quota => match &state.armed {
+                Some(armed)
+                    if armed.agent_id == id
+                        && armed.generation == generation
+                        && armed.reset_utc_ms == reset_utc_ms =>
+                {
+                    QuotaWaitState::Armed
+                }
+                _ => QuotaWaitState::Cancelled,
+            },
+        })
+    }
+
+    fn quota_pause_without_arm(
+        &self,
+        id: &str,
+        reset_utc_ms: u64,
+        detail: &str,
+    ) -> Result<(), String> {
+        self.set_pause(true, PauseReason::Quota);
+        self.record(RunEvent::Limit {
+            message: format!(
+                "API usage limit reached; run paused automatically; {detail} ({id}, provider reset_utc_ms={reset_utc_ms})"
+            ),
+        })
+    }
+
+    fn arm_quota_wake(
+        &self,
+        wake: &Arc<dyn crate::QuotaWake>,
+        id: &str,
+        generation: u32,
+        reset_utc_ms: u64,
+    ) -> Result<QuotaArm, String> {
+        let mut state = self
+            .pause_changes
+            .lock()
+            .map_err(|_| "pause lock poisoned".to_string())?;
+        if state.reason == PauseReason::Manual {
+            return Ok(QuotaArm::Manual);
+        }
+        if self.cancel.is_cancelled() {
+            return Ok(QuotaArm::NotArmed);
+        }
+        if state.resets_without_progress >= 1 {
+            state.resets_without_progress = 2;
+            state.armed = None;
+            state.reason = PauseReason::Manual;
+            wake.cancel();
+            self.record(RunEvent::Limit {
+                message: format!(
+                    "{id}: quota auto-resume requires manual control after two consecutive resets without progress"
+                ),
+            })?;
+            if self.record(RunEvent::Paused { paused: true }).is_ok() {
+                self.paused.send_replace(true);
+                self.pause_epoch
+                    .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+            }
+            return Ok(QuotaArm::Manual);
+        }
+        state.resets_without_progress = state.resets_without_progress.saturating_add(1);
+        state.reason = PauseReason::Quota;
+        if self.record(RunEvent::Paused { paused: true }).is_ok() {
+            self.paused.send_replace(true);
+            self.pause_epoch
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        }
+        self.record(RunEvent::Limit {
+            message: format!(
+                "API usage limit reached; quota pause armed at {reset_utc_ms} ms UTC from structured provider reset ({id})"
+            ),
+        })?;
+        match wake.arm(reset_utc_ms, id) {
+            Ok(true) => {
+                state.armed = Some(ArmedQuota {
+                    agent_id: id.into(),
+                    generation,
+                    reset_utc_ms,
+                });
+                if let Err(error) = self.record(RunEvent::Limit {
+                    message: format!("quota wake armed for {id} at {reset_utc_ms} ms UTC"),
+                }) {
+                    state.armed = None;
+                    wake.cancel();
+                    return Err(error);
+                }
+                Ok(QuotaArm::Armed)
+            }
+            Ok(false) => {
+                self.record(RunEvent::Limit {
+                    message: format!("{id}: quota wake was not armed; resume manually"),
+                })?;
+                Ok(QuotaArm::NotArmed)
+            }
+            Err(error) => {
+                self.record(RunEvent::Limit {
+                    message: format!("{id}: quota wake arming failed: {error}; resume manually"),
+                })?;
+                Ok(QuotaArm::NotArmed)
+            }
+        }
+    }
+
+    fn complete_quota_due(
+        &self,
+        id: &str,
+        generation: u32,
+        reset_utc_ms: u64,
+    ) -> Result<bool, String> {
+        let mut state = self
+            .pause_changes
+            .lock()
+            .map_err(|_| "pause lock poisoned".to_string())?;
+        let matches = state.reason == PauseReason::Quota
+            && state.armed.as_ref().is_some_and(|armed| {
+                armed.agent_id == id
+                    && armed.generation == generation
+                    && armed.reset_utc_ms == reset_utc_ms
+            });
+        if !matches {
+            return Ok(false);
+        }
+        state.armed = None;
+        state.reason = PauseReason::Running;
+        drop(state);
+        self.record(RunEvent::Limit {
+            message: format!("quota reset reached at {reset_utc_ms} ms UTC; resuming {id}"),
+        })?;
+        if self.record(RunEvent::Paused { paused: false }).is_ok() {
+            self.paused.send_replace(false);
+            self.pause_epoch
+                .send_modify(|epoch| *epoch = epoch.wrapping_add(1));
+        }
+        Ok(true)
+    }
+
+    async fn handle_usage_limit(
+        &self,
+        id: &str,
+        generation: u32,
+        failure: QuotaFailure,
+        directive: &mut watch::Receiver<AgentDirective>,
+        execution: &AgentExecution,
+    ) -> Result<QuotaOutcome, String> {
+        if self.cancel.is_cancelled() || execution.scope.is_cancelled() {
+            return Ok(QuotaOutcome::Stop);
+        }
+        let reset_utc_ms = failure.reset_utc_ms;
+        let Some(wake) = self.quota_wake.clone() else {
+            self.quota_pause_without_arm(id, reset_utc_ms, "auto-resume is not opted in")?;
+            return Ok(QuotaOutcome::Finish(failure.outcome));
+        };
+        if !execution.quota_safe {
+            self.quota_pause_without_arm(
+                id,
+                reset_utc_ms,
+                "attempt is not read-only without a session; resume manually",
+            )?;
+            return Ok(QuotaOutcome::Finish(failure.outcome));
+        }
+        if !self.quota_owner_valid(id, generation) {
+            self.cancel_armed_quota();
+            self.record(RunEvent::Limit {
+                message: format!("{id}: quota auto-resume discarded for stale owner or attempt"),
+            })?;
+            return Ok(QuotaOutcome::Finish(failure.outcome));
+        }
+        let now = self.quota_now_ms();
+        let reset_ok = reset_utc_ms > now && reset_utc_ms.saturating_sub(now) <= MAX_QUOTA_RESET_MS;
+        if !reset_ok {
+            self.quota_pause_without_arm(
+                id,
+                reset_utc_ms,
+                "reset is unavailable, past, or more than 24 hours away; resume manually",
+            )?;
+            return Ok(QuotaOutcome::Finish(failure.outcome));
+        }
+        match self.arm_quota_wake(&wake, id, generation, reset_utc_ms)? {
+            QuotaArm::Armed => {
+                self.wait_for_quota_wake(id, generation, &failure, directive, execution)
+                    .await
+            }
+            QuotaArm::NotArmed if self.cancel.is_cancelled() || execution.scope.is_cancelled() => {
+                Ok(QuotaOutcome::Stop)
+            }
+            QuotaArm::Manual | QuotaArm::NotArmed => Ok(QuotaOutcome::Finish(failure.outcome)),
+        }
+    }
+
+    async fn wait_for_quota_wake(
+        &self,
+        id: &str,
+        generation: u32,
+        failure: &QuotaFailure,
+        directive: &mut watch::Receiver<AgentDirective>,
+        execution: &AgentExecution,
+    ) -> Result<QuotaOutcome, String> {
+        let reset_utc_ms = failure.reset_utc_ms;
+        let mut pause_epoch = self.pause_epoch.subscribe();
+        loop {
+            if self.cancel.is_cancelled() || execution.scope.is_cancelled() {
+                self.cancel_armed_quota();
+                return Ok(QuotaOutcome::Stop);
+            }
+            match *directive.borrow_and_update() {
+                AgentDirective::Stop => {
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Stop);
+                }
+                AgentDirective::Restart => {
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Restart);
+                }
+                AgentDirective::None => {}
+            }
+            if !self.quota_owner_valid(id, generation) {
+                self.cancel_armed_quota();
+                self.record(RunEvent::Limit {
+                    message: format!("{id}: quota owner changed; auto-resume cancelled"),
+                })?;
+                return Ok(QuotaOutcome::Finish(failure.outcome.clone()));
+            }
+            match self.quota_wait_state(id, generation, reset_utc_ms)? {
+                QuotaWaitState::Manual | QuotaWaitState::Cancelled => {
+                    return Ok(QuotaOutcome::Finish(failure.outcome.clone()));
+                }
+                QuotaWaitState::Resumed => {
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Retry("quota pause resumed manually".into()));
+                }
+                QuotaWaitState::Armed => {}
+            }
+            if self.quota_now_ms() > reset_utc_ms.saturating_add(60_000) {
+                self.cancel_armed_quota();
+                self.record(RunEvent::Limit {
+                    message: "Quota alarm was not confirmed in time. Resume manually.".into(),
+                })?;
+                return Ok(QuotaOutcome::Finish(failure.outcome.clone()));
+            }
+            if self.quota_wake.as_ref().is_some_and(|wake| wake.due()) {
+                if self.complete_quota_due(id, generation, reset_utc_ms)? {
+                    return Ok(QuotaOutcome::Retry("API usage limit reset reached".into()));
+                }
+                continue;
+            }
+            tokio::select! {
+                biased;
+                ()=AgentExecution::deadline(execution.deadline)=>{
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Timeout);
+                }
+                ()=execution.scope.cancelled()=>{
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Stop);
+                }
+                ()=self.cancel.cancelled()=>{
+                    self.cancel_armed_quota();
+                    return Ok(QuotaOutcome::Stop);
+                }
+                changed=directive.changed()=>{
+                    changed.map_err(|_| "agent control closed".to_string())?;
+                }
+                changed=pause_epoch.changed()=>{
+                    if changed.is_err() {
+                        self.cancel_armed_quota();
+                        return Ok(QuotaOutcome::Finish(failure.outcome.clone()));
+                    }
+                }
+                ()=tokio::time::sleep(QUOTA_POLL_INTERVAL)=>{}
+            }
+        }
     }
 
     async fn apply_pending_overrides(&self, id: &str, spec: &mut AgentSpec) -> Result<(), String> {
@@ -994,6 +1503,18 @@ impl Scheduler {
         )
     }
 
+    fn reduce_after_rate_limit(&self) -> Result<(), String> {
+        if let Some((from, to)) = self.permits.reduce()? {
+            let message = if from == to {
+                format!("AIMD concurrency remains at {to} after rate limit")
+            } else {
+                format!("AIMD concurrency reduced from {from} to {to} after rate limit")
+            };
+            self.record(RunEvent::Limit { message })?;
+        }
+        Ok(())
+    }
+
     fn next_attempt(
         &self,
         id: &str,
@@ -1014,6 +1535,7 @@ impl Scheduler {
                     .transpose()
                 {
                     Ok(value) => {
+                        self.note_progress();
                         if let Some((from, to)) = self.permits.complete()? {
                             self.record(RunEvent::Limit {
                                 message: format!("AIMD concurrency increased from {from} to {to}"),
@@ -1054,14 +1576,7 @@ impl Scheduler {
                 kind: FailureKind::RateLimit { retry_after_ms },
                 retryable,
             } => {
-                if let Some((from, to)) = self.permits.reduce()? {
-                    let message = if from == to {
-                        format!("AIMD concurrency remains at {to} after rate limit")
-                    } else {
-                        format!("AIMD concurrency reduced from {from} to {to} after rate limit")
-                    };
-                    self.record(RunEvent::Limit { message })?;
-                }
+                self.reduce_after_rate_limit()?;
                 if retryable && retries.rate_limit < RATE_LIMIT_DELAYS.len() {
                     let delay = rate_delay(id, retries.rate_limit, retry_after_ms);
                     retries.rate_limit += 1;
@@ -1072,12 +1587,26 @@ impl Scheduler {
                 }
             }
             AgentOutcome::Failed {
-                kind: FailureKind::QuotaExhausted,
+                kind: FailureKind::UsageLimit { reset_utc_ms },
                 ..
             } => {
-                self.pause();
+                return Ok(AttemptResult::Quota {
+                    outcome,
+                    reset_utc_ms,
+                });
+            }
+            AgentOutcome::Failed {
+                kind: kind @ (FailureKind::QuotaExhausted | FailureKind::BalanceExhausted),
+                ..
+            } => {
+                self.set_pause(true, PauseReason::Quota);
+                let limit = if kind == FailureKind::BalanceExhausted {
+                    "balance"
+                } else {
+                    "quota"
+                };
                 self.record(RunEvent::Limit {
-                    message: "API quota exhausted; run paused automatically".into(),
+                    message: format!("API {limit} exhausted; run paused automatically"),
                 })?;
             }
             AgentOutcome::Failed {
@@ -1375,6 +1904,28 @@ impl Scheduler {
         self.agent_turn_core(spec, scope, conversation, None).await
     }
 
+    async fn admit_warmup(
+        &self,
+        spec: &mut AgentSpec,
+        scope: &CancellationToken,
+        session_key: Option<&str>,
+    ) -> Result<warmup::Admission, String> {
+        if spec.phase.is_none() {
+            spec.phase.clone_from(
+                &self
+                    .state
+                    .lock()
+                    .map_err(|_| "scheduler lock poisoned")?
+                    .phase,
+            );
+        }
+        if self.cache_warmup {
+            let session = session_key;
+            let key = warmup::compatibility_key(spec, self.repository_state.as_deref(), session)?;
+            return self.warmups.acquire(key, &self.cancel, scope).await;
+        }
+        Ok(warmup::Admission::Proceed)
+    }
     async fn agent_turn_core(
         &self,
         mut spec: AgentSpec,
@@ -1392,15 +1943,18 @@ impl Scheduler {
             .as_ref()
             .map(crate::schema::compile)
             .transpose()?;
-        if spec.phase.is_none() {
-            spec.phase.clone_from(
-                &self
-                    .state
-                    .lock()
-                    .map_err(|_| "scheduler lock poisoned")?
-                    .phase,
-            );
-        }
+        let warmup_guard = match self
+            .admit_warmup(
+                &mut spec,
+                &scope,
+                conversation.as_ref().map(|turn| turn.key),
+            )
+            .await?
+        {
+            warmup::Admission::Guard(guard) => Some(guard),
+            warmup::Admission::Proceed => None,
+            warmup::Admission::Stopped => return Ok(AgentReport::stopped()),
+        };
         let Some(permit) = self.acquire_allowed(&scope).await? else {
             return Ok(AgentReport::stopped());
         };
@@ -1439,6 +1993,13 @@ impl Scheduler {
             defaults: self.defaults.clone(),
         })
         .await?;
+        let mut standalone = None;
+        let supports_sessions = self.backend.capabilities().sessions;
+        let enabled = supports_sessions && (conversation.is_some() || validator.is_some());
+        let quota_safe = spec.sandbox == wf_core::SandboxMode::ReadOnly
+            && spec.isolation.is_none()
+            && conversation.is_none()
+            && !enabled;
         let mut execution = AgentExecution {
             scope,
             deadline: spec
@@ -1446,10 +2007,9 @@ impl Scheduler {
                 .and_then(|ms| tokio::time::Instant::now().checked_add(Duration::from_millis(ms))),
             tokens: None,
             first_permit: Some(permit),
+            quota_safe,
+            warmup: warmup_guard,
         };
-        let mut standalone = None;
-        let supports_sessions = self.backend.capabilities().sessions;
-        let enabled = supports_sessions && (conversation.is_some() || validator.is_some());
         let mut dispatch = match conversation {
             Some(turn) => Dispatch {
                 session: turn.session,
@@ -1465,10 +2025,18 @@ impl Scheduler {
         let outcome = self
             .run_attempts(&id, spec, validator.as_ref(), &mut execution, &mut dispatch)
             .await;
+        execution.release_warmup();
         let final_outcome = self.finish_standalone(&id, standalone, outcome).await?;
+        self.finish_turn(id, final_outcome, execution.tokens).await
+    }
+    async fn finish_turn(
+        &self,
+        id: String,
+        final_outcome: AgentOutcome,
+        tokens: Option<u64>,
+    ) -> Result<AgentReport, String> {
         self.remember_worktree(&final_outcome)?;
-        let report =
-            AgentReport::from_outcome(&final_outcome, Some(id.clone()), execution.tokens, false);
+        let report = AgentReport::from_outcome(&final_outcome, Some(id.clone()), tokens, false);
         self.persist_event(RunEvent::AgentFinished {
             id,
             outcome: final_outcome,

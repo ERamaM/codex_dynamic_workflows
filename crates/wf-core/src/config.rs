@@ -1,5 +1,6 @@
 use crate::Limits;
 use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
 
 #[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, deny_unknown_fields)]
@@ -11,6 +12,182 @@ pub struct WorkflowConfig {
     pub approvals: ApprovalConfig,
     pub panel: PanelConfig,
     pub retention: RetentionConfig,
+    pub auto_resume_quota: bool,
+    pub cache_warmup: bool,
+    pub routing_policy: Option<RoutingPolicy>,
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RoutingComplexity {
+    #[default]
+    Low,
+    Medium,
+    High,
+}
+
+#[derive(Debug, Default, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoutingRule {
+    pub role: Option<String>,
+    pub complexity: Option<RoutingComplexity>,
+    pub model: String,
+    pub effort: Option<String>,
+}
+
+impl RoutingRule {
+    fn matches(&self, role: Option<&str>, complexity: RoutingComplexity) -> bool {
+        let role_matches = match &self.role {
+            Some(expected) => role.is_some_and(|actual| actual.eq_ignore_ascii_case(expected)),
+            None => true,
+        };
+        role_matches
+            && self
+                .complexity
+                .is_none_or(|expected| expected == complexity)
+    }
+
+    fn specificity(&self) -> u8 {
+        u8::from(self.role.is_some()) * 2 + u8::from(self.complexity.is_some())
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct RoutingPolicy {
+    pub allowed_models: Vec<String>,
+    pub rules: Vec<RoutingRule>,
+    pub medium_complexity_bytes: usize,
+    pub high_complexity_bytes: usize,
+}
+
+impl Default for RoutingPolicy {
+    fn default() -> Self {
+        Self {
+            allowed_models: Vec::new(),
+            rules: Vec::new(),
+            medium_complexity_bytes: 512,
+            high_complexity_bytes: 4096,
+        }
+    }
+}
+
+impl RoutingPolicy {
+    /// # Errors
+    /// Rejects empty or duplicate allowlists, unsupported models, invalid
+    /// selectors, non-monotonic complexity thresholds and duplicate rules.
+    pub fn validate(&self) -> Result<(), String> {
+        if self.allowed_models.is_empty() {
+            return Err("routing_policy.allowed_models must not be empty".into());
+        }
+        let mut allowed = BTreeSet::new();
+        for model in &self.allowed_models {
+            if !valid_model_name(model) {
+                return Err(
+                    "routing_policy.allowed_models entries must be valid model names".into(),
+                );
+            }
+            if !allowed.insert(model.as_str()) {
+                return Err(format!("routing_policy.allowed_models duplicates {model}"));
+            }
+        }
+        if self.medium_complexity_bytes == 0
+            || self.high_complexity_bytes <= self.medium_complexity_bytes
+        {
+            return Err(
+                "routing_policy complexity thresholds must be positive and high must exceed medium"
+                    .into(),
+            );
+        }
+        if self.rules.is_empty() {
+            return Err("routing_policy.rules must not be empty".into());
+        }
+        let mut seen = BTreeSet::new();
+        for rule in &self.rules {
+            validate_rule(rule, &allowed, &mut seen)?;
+        }
+        Ok(())
+    }
+
+    #[must_use]
+    pub fn classify(&self, prompt: &str, has_schema: bool) -> RoutingComplexity {
+        if has_schema || prompt.len() >= self.high_complexity_bytes {
+            RoutingComplexity::High
+        } else if prompt.len() >= self.medium_complexity_bytes {
+            RoutingComplexity::Medium
+        } else {
+            RoutingComplexity::Low
+        }
+    }
+
+    #[must_use]
+    pub fn resolve(
+        &self,
+        role: Option<&str>,
+        complexity: RoutingComplexity,
+    ) -> Option<&RoutingRule> {
+        let mut selected: Option<(u8, &RoutingRule)> = None;
+        for rule in &self.rules {
+            if !rule.matches(role, complexity) {
+                continue;
+            }
+            let score = rule.specificity();
+            if selected.is_none_or(|(best, _)| score > best) {
+                selected = Some((score, rule));
+            }
+        }
+        selected.map(|(_, rule)| rule)
+    }
+}
+
+fn validate_rule(
+    rule: &RoutingRule,
+    allowed: &BTreeSet<&str>,
+    seen: &mut BTreeSet<(Option<String>, Option<RoutingComplexity>)>,
+) -> Result<(), String> {
+    if let Some(role) = &rule.role
+        && (role.trim().is_empty()
+            || role != role.trim()
+            || role.len() > 128
+            || role.chars().any(char::is_control))
+    {
+        return Err("routing_policy rule role must be a nonempty name of at most 128 bytes".into());
+    }
+    if !valid_model_name(&rule.model) {
+        return Err("routing_policy rule model must be a valid model name".into());
+    }
+    if !allowed.contains(rule.model.as_str()) {
+        return Err(format!(
+            "routing_policy rule model is not allowed: {}",
+            rule.model
+        ));
+    }
+    if rule
+        .effort
+        .as_deref()
+        .is_some_and(|effort| !valid_effort(effort))
+    {
+        return Err("routing_policy rule effort is invalid".into());
+    }
+    let selector = (
+        rule.role.as_ref().map(|role| role.to_ascii_lowercase()),
+        rule.complexity,
+    );
+    if !seen.insert(selector) {
+        return Err("routing_policy has duplicate rule selectors".into());
+    }
+    Ok(())
+}
+
+fn valid_model_name(model: &str) -> bool {
+    !model.trim().is_empty() && model.len() <= 128 && !model.chars().any(char::is_control)
+}
+
+fn valid_effort(effort: &str) -> bool {
+    matches!(
+        effort,
+        "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
+    )
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -235,18 +412,24 @@ impl WorkflowConfig {
         {
             return Err("retention.auto_clean_days overflows".into());
         }
-        if self.defaults.model.as_ref().is_some_and(|model| {
-            model.trim().is_empty() || model.len() > 128 || model.chars().any(char::is_control)
-        }) {
+        if self
+            .defaults
+            .model
+            .as_deref()
+            .is_some_and(|model| !valid_model_name(model))
+        {
             return Err("defaults.model must be a nonempty model name of at most 128 bytes".into());
         }
-        if self.defaults.effort.as_deref().is_some_and(|effort| {
-            !matches!(
-                effort,
-                "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max"
-            )
-        }) {
+        if self
+            .defaults
+            .effort
+            .as_deref()
+            .is_some_and(|effort| !valid_effort(effort))
+        {
             return Err("defaults.effort is invalid".into());
+        }
+        if let Some(policy) = &self.routing_policy {
+            policy.validate()?;
         }
         Ok(())
     }

@@ -30,6 +30,15 @@ pub fn load(root: &Path, cwd: &Path) -> Result<WorkflowConfig, String> {
         return Ok(global);
     }
     let effective = decode(settings, &path)?;
+    if effective.auto_resume_quota && !global.auto_resume_quota
+        || effective.cache_warmup && !global.cache_warmup
+        || effective.routing_policy != global.routing_policy
+    {
+        return Err(
+            "project cannot enable quota recovery or cache warmup, or change global model routing"
+                .into(),
+        );
+    }
     if effective.approvals.interactive && !global.approvals.interactive {
         return Err(format!(
             "{}: project cannot enable interactive approvals",
@@ -163,6 +172,8 @@ mod tests {
         .unwrap();
         let path = repo.join(".codex-wf/config.toml");
         for (text, expected) in [
+            ("auto_resume_quota=true", "cannot enable"),
+            ("cache_warmup=true", "cannot enable"),
             ("[limits]\nmax_concurrent=17", "max_concurrent"),
             ("[approvals]\ninteractive=true", "cannot enable"),
             ("[retention]\nauto_clean_days=29", "more aggressive"),

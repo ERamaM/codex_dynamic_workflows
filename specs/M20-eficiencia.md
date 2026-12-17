@@ -1,6 +1,6 @@
 # M20 · Cuota, caché y selección de modelos
 
-**Plan pendiente** · Requiere M19 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M19 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Recuperarse de límites y medir coste y calidad sin cambiar la autorización.
 
@@ -40,10 +40,10 @@ Deshabilitar políticas restaura comportamiento v2. Los timers huérfanos se des
 
 ## Aceptación
 
-- [ ] M20-T1 Clasificación verificable.
-- [ ] M20-T2 Despertar único y cancelable.
-- [ ] M20-T3 Agrupación aislada.
-- [ ] M20-T4 Selección explicable.
-- [ ] M20-T5 Informe A/B reproducible.
+- [x] M20-T1 Clasificación verificable.
+- [x] M20-T2 Despertar único y cancelable.
+- [x] M20-T3 Agrupación aislada.
+- [x] M20-T4 Selección explicable.
+- [x] M20-T5 Informe A/B reproducible.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

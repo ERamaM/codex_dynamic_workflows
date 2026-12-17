@@ -190,6 +190,27 @@ async fn app_server_interrupts_turn_on_cancel_and_cleans_up_on_drop() {
     fixture.await.unwrap();
 }
 
+#[test]
+fn upstream_usage_limit_preserves_structured_absolute_reset() {
+    let normalized = upstream_error(&json!({
+        "codexErrorInfo": {"usageLimitExceeded": {"resetsAt": 1_790_000_000_000u64}},
+        "message": "usage limit reached"
+    }));
+    assert!(matches!(
+        crate::events::failure_kind(&normalized, "usage limit reached"),
+        FailureKind::UsageLimit {
+            reset_utc_ms: 1_790_000_000_000
+        }
+    ));
+    assert!(matches!(
+        crate::events::failure_kind(
+            &upstream_error(&json!({"codexErrorInfo": "authenticationError"})),
+            "failed"
+        ),
+        FailureKind::Authentication
+    ));
+}
+
 #[tokio::test]
 async fn app_server_captures_confirmed_effective_model_and_effort() {
     let (transport, peer) = tokio::io::duplex(64 * 1024);

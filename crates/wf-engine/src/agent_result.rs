@@ -33,7 +33,11 @@ impl FailureReason {
             FailureKind::SchemaInvalid => Self::Schema,
             FailureKind::Budget => Self::Budget,
             FailureKind::Generic => Self::from_message(message),
-            FailureKind::RateLimit { .. } | FailureKind::QuotaExhausted => Self::Failed,
+            FailureKind::RateLimit { .. }
+            | FailureKind::QuotaExhausted
+            | FailureKind::UsageLimit { .. }
+            | FailureKind::Authentication
+            | FailureKind::BalanceExhausted => Self::Failed,
         }
     }
 
