@@ -27,7 +27,7 @@ pub(super) fn render(frame: &mut Frame<'_>, area: Rect, state: &RenderState<'_>)
                     "  {} · {} agents · {} known tokens",
                     theme::line(&model.run_id),
                     model.agents.len(),
-                    model.tokens()
+                    theme::compact(model.usage().effective_total())
                 )),
             ])
         })

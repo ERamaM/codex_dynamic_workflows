@@ -7,9 +7,9 @@ Selected: no live runner
 
 ┌Runs──────────────────────────────────────────────────────┐
 │› ✗ interrupted audit-endpoints                           │
-│    run-audit · 4 agents · 7290 known tokens              │
+│    run-audit · 4 agents · 7.29K known tokens             │
 │  ✗ interrupted second workflow                           │
-│    run-second · 4 agents · 7290 known tokens             │
+│    run-second · 4 agents · 7.29K known tokens            │
 │                                                          │
 │                                                          │
 │                                                          │

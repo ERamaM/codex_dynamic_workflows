@@ -235,7 +235,28 @@ fn model_tracks_phase_counts_tokens_tools_and_retries() {
     assert_eq!(model.tokens(), 15);
     let counts = model.phase_counts("Scan");
     assert_eq!((counts.total, counts.finished, counts.running), (1, 1, 0));
+    assert_eq!(counts.tokens, 15);
     assert_eq!(model.terminal, Some(RunStatus::Completed));
+}
+
+#[test]
+fn phase_distinguishes_queue_pending_usage_and_reuse() {
+    let mut model = RunModel::default();
+    for event in fixture() {
+        model.apply(&event);
+    }
+    let agent = model.agents.get_mut("agent-1").unwrap();
+    agent.state = AgentState::Queued;
+    agent.pending_usage = Some(wf_core::TokenUsage {
+        input: 500,
+        cached_input: 500,
+        output: 1000,
+        ..Default::default()
+    });
+    let counts = model.phase_counts("Scan");
+    assert_eq!((counts.queued, counts.running, counts.tokens), (1, 0, 1015));
+    model.agents.get_mut("agent-1").unwrap().reused = true;
+    assert_eq!(model.phase_counts("Scan").tokens, 0);
 }
 
 #[test]

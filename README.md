@@ -16,10 +16,13 @@ open native acceptance checks.
 
 ## Features
 
+- Optional [in-terminal workflow picker](docs/guia.md#panel-con-f8) with `codex-wf shell`. Press F8 to inspect a run and q to return to Codex.
+
 - JavaScript and TypeScript workflows with parallel agents, pipelines and execution phases.
 - Agent types and child workflows with model, effort and sandbox selection.
 - Durable journals, result reuse and preservation of worktrees with changes.
 - Terminal and local web dashboards showing activity and execution controls.
+- Optional [Codex CLI status line](docs/guia.md#barra-de-estado-de-codex-cli) for the current thread. Tested on Windows with Codex CLI 0.178.0. Requires Python 3.11+ and installation from this checkout.
 - MCP integration and the `workflow`, `ultracode`, `code-review`, `monitor` and `loop` skills.
 
 QuickJS scripts have no direct file, network or process access. Agents perform

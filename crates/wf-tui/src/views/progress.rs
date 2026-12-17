@@ -7,6 +7,7 @@ use ratatui::{
     text::{Line, Span},
     widgets::{Block, Borders, ListItem, Paragraph},
 };
+use std::fmt::Write as _;
 use wf_core::RunStatus;
 fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
     let counts = model.phase_counts(phase);
@@ -18,7 +19,7 @@ fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
         };
         return ListItem::new(Line::raw(format!("○ {} · {state}", theme::line(phase))));
     }
-    let symbol = if counts.running > 0 {
+    let symbol = if counts.running + counts.queued > 0 {
         "●"
     } else if counts.failed > 0 {
         "✗"
@@ -38,12 +39,19 @@ fn phase_item(model: &RunModel, phase: &str) -> ListItem<'static> {
         .finished
         .saturating_sub(counts.failed + counts.stopped);
     let mut tally = format!(
-        "{completed}/{total} · ✓ {completed}  ● {}  ✗ {}",
-        counts.running, counts.failed
+        "{}/{total} · ✓ {completed}  ● {}  ✗ {}",
+        counts.finished, counts.running, counts.failed
     );
+    if counts.queued > 0 {
+        let _ = write!(tally, "  ◷ {}", counts.queued);
+    }
     if counts.stopped > 0 {
-        use std::fmt::Write as _;
         let _ = write!(tally, "  ○ {}", counts.stopped);
+    }
+    if counts.total > 0 {
+        let tokens = theme::compact(counts.tokens);
+        let partial = if counts.unknown_usage { " + ?" } else { "" };
+        let _ = write!(tally, " · {tokens}{partial} tok");
     }
     ListItem::new(Line::raw(format!(
         "{symbol} {} {tally}",

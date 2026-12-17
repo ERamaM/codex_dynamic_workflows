@@ -271,6 +271,9 @@ impl AgentModel {
 
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub struct PhaseCounts {
+    pub queued: usize,
+    pub tokens: u64,
+    pub unknown_usage: bool,
     pub total: usize,
     pub finished: usize,
     pub running: usize,
@@ -615,7 +618,15 @@ impl RunModel {
         let mut counts = PhaseCounts::default();
         for agent in self.agents.values().filter(|a| a.phase == phase) {
             counts.total += 1;
-            if matches!(agent.state, AgentState::Running | AgentState::Queued) {
+            if !agent.reused {
+                counts.tokens = counts
+                    .tokens
+                    .saturating_add(agent.live_usage().effective_total());
+                counts.unknown_usage |= !agent.usage_known && agent.pending_usage.is_none();
+            }
+            if agent.state == AgentState::Queued {
+                counts.queued += 1;
+            } else if agent.state == AgentState::Running {
                 counts.running += 1;
             } else {
                 counts.finished += 1;

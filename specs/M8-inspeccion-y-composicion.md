@@ -625,3 +625,11 @@ el smoke histórico M7 a este paquete ni se repiten los tres workflows M8.
 
 - [x] Vincular al arranque el origen y SHA-256 de los hijos y tipos estáticos mostrados en la vista previa. Rechazar cambios al arrancar y al resolverlos. El arranque CLI comparte el mecanismo.
 - [x] Mantener los snapshots previos al reanudar y resolver las referencias dinámicas en ejecución bajo el techo existente.
+
+## Revisión del 2026-11-17
+
+- [x] Revisar la persistencia terminal, la reanudación, las notificaciones y
+  el estado del panel y de los loops. [Hallazgos de la revisión](verificacion-final.md#revisión-de-defectos-del-2026-11-17).
+- [ ] Corregir los hallazgos de persistencia y reanudación y añadir sus
+  regresiones a la suite del workspace.
+- [ ] Resolver el rechazo de `chrono` en `cargo deny` y volver a ejecutar CI.

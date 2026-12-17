@@ -1,5 +1,91 @@
 # Guía de uso
 
+## Panel con F8
+
+Ejecuta `codex-wf shell` desde el directorio de trabajo. Para continuar una
+conversación usa `codex-wf shell --resume <UUID>`. Requiere una compilación
+que incluya este comando y Python 3.11 o posterior. En Linux usa `python3`.
+En Windows prepara el entorno una vez en PowerShell (ajusta la ruta si
+usas otro `CODEX_WF_HOME`).
+
+```powershell
+python -m venv "$HOME\.codex-wf\shell-env"
+& "$HOME\.codex-wf\shell-env\Scripts\python.exe" -m pip install --only-binary=:all: pywinpty==3.1.2
+```
+
+Puedes indicar otro intérprete con `shell --python <ruta-absoluta>`.
+F8 abre `watch --project` en la misma terminal. Incluye ejecuciones directas
+de otras conversaciones del mismo directorio y perfil de Codex. Usa las
+flechas y Enter para inspeccionar. Esc o ← retroceden un nivel y, en la
+pantalla inicial, cierran el panel y vuelven al borrador. Con una sola
+ejecución la pantalla inicial es la de progreso. Con varias es la lista.
+También puedes usar q para salir directamente desde una vista de navegación.
+Cerrar el panel deja los workflows en marcha.
+
+Por ejemplo, `Review 1/3 · ✓ 0  ● 1  ✗ 1  ◷ 1 · 6.06K + ? tok`
+indica que terminó uno de tres agentes. Uno falló, otro trabaja y otro
+espera en cola. ✓ cuenta los éxitos y ○ los detenidos. El consumo efectivo
+suma la entrada sin caché y la salida de los agentes de esa fase, excluyendo
+resultados reutilizados. `+ ?` indica que falta telemetría.
+
+El lanzador ejecuta Codex en una pseudoterminal y reserva F8 y Ctrl+]
+fuera del pegado delimitado. El terminal debe entregar la tecla al proceso.
+Mientras el panel está abierto, la salida de Codex se acumula en una cola
+limitada que puede bloquear la escritura hasta volver. El lanzador no cambia
+la configuración, ni se puede adjuntar a un Codex que ya esté abierto.
+La barra de estado es opcional e independiente.
+
+## Barra de estado de Codex CLI
+
+Con `codex-wf` ya registrado como servidor MCP directo, ejecuta desde el repositorio
+`python scripts/install-statusline.py` (en WSL, `python3 scripts/install-statusline.py`).
+Requiere Python 3.11 o posterior y una CLI compatible con
+[proveedores de estado](https://github.com/openai/codex/blob/rust-v0.178.0/codex-rs/skills/src/assets/samples/create-statusline/SKILL.md).
+La instalación es opcional e independiente del ZIP. Respeta `CODEX_HOME` y
+`CODEX_WF_HOME`. Guarda una copia de la configuración antes de seleccionar
+`Codex Workflows`. Reinicia Codex CLI para cargar el servidor.
+
+La barra se actualiza en la propia terminal. Por ejemplo, en
+`WF 2/3 Revisar · ●1 ✓1 · 12.5K tok · [✓●]` trabaja un agente y otro ha
+terminado bien en la segunda de tres fases. Los tokens efectivos de esa fase
+suman la entrada sin caché y la salida. El signo `~` indica datos provisionales
+o parciales y `—` indica consumo desconocido. El total de agentes puede crecer. Hasta
+ocho agentes se muestra un símbolo por cada uno en orden de inicio. Un signo
+`!` indica fallo y `×` indica parada. Cuando termina el workflow se recupera el
+pie habitual en la siguiente actualización. En Codex CLI 0.178.0 el pie solo
+muestra una fila. Pide en la conversación el desglose por fases de una ejecución
+para consultar sus contadores y tokens con `phase_report`, incluso tras el cierre.
+Se da prioridad a la ejecución directa más reciente en marcha del hilo visible.
+La barra es de lectura. Para evitar una ventana adicional, usa
+`surface = "auto"` y `auto_open = false` en la sección `[panel]` de la configuración
+de codex-wf.
+
+Escribe `$workflow` sin argumentos para pedir a Codex que ofrezca las ejecuciones
+del hilo y las plantillas disponibles. La skill utiliza una pregunta de selección
+si el cliente lo permite o una lista numerada en el chat. Elegir un elemento
+permite inspeccionarlo. Pide explícitamente ejecutar, pausar, continuar o parar
+para realizar la acción. La selección no cambia el hilo ni fija la barra.
+Para seguir una ejecución específica pide «fija esta ejecución en la barra».
+El proveedor ofrece `focus_run` con el identificador de `workflow_list` y valida
+el hilo y perfil. Pide «vuelve al seguimiento automático» para usar `auto`.
+La preferencia dura hasta que termina la ejecución o se reinicia el proveedor.
+Solo se pueden fijar ejecuciones activas o pausadas.
+Repite el comando de instalación para actualizar el proveedor. Se conserva
+el script sustituido y se rechazan cambios locales en la instalación anterior.
+
+El proveedor sustituye el pie predeterminado. Los tokens usan el formato
+compacto de Codex, por ejemplo `42.2K used · 1.23M in · 7.65K out`. El uso
+acumulado suma entrada sin caché y salida. Reproduce los indicadores
+compatibles de modelo, directorio, rama en repositorios con directorio .git,
+aprobación, límites y uso según los datos disponibles y el ancho de la terminal.
+No envía datos a la red. Lee archivos locales de ejecución y recibe de Codex
+el estado del hilo. No incluye prompts ni respuestas de los agentes en la barra.
+
+Para volver al pie original, elige el proveedor predeterminado en `/statusline`.
+Para desinstalarlo por completo, quita también la sección
+`[mcp_servers.codex-wf-status]` de `config.toml` y el archivo
+`statusline-<hash>.py` indicado en sus argumentos. Conserva el servidor principal.
+
 ## Instalar el ZIP
 
 Extrae todo `codex-wf-0.1.0.zip`. Desde la carpeta extraída, ejecuta

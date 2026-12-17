@@ -4,9 +4,9 @@ expression: "draw(data, &view, width, 20, false)"
 ---
 ✗ interrupted · no live runner · audit-endpoints
 time ? · 1/? slots · 2/4 done · ! 1 warning
-7200 fresh · 0 cached · 90 out + ?
+7.2K fresh · 0 cached · 90 out + ?
 ┌auth.ts───────────────────────────────────────────────────┐
-│✓ completed auth.ts · default · 0 tools · tokens 1230     │
+│✓ completed auth.ts · default · 0 tools · tokens 1.23K    │
 │Attempt 1 · generation 1                                  │
 │Phase: Scan                                               │
 │Controls unavailable: read-only (no live runner).         │

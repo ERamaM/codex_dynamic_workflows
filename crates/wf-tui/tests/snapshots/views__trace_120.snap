@@ -4,7 +4,7 @@ expression: "draw(&models, &view, width, 20, false)"
 ---
 ✗ interrupted · no live runner · audit-endpoints
 time ? · 1/? slots · 2/4 done · ! 1 warning
-7200 fresh · 0 cached · 90 out + ?
+7.2K fresh · 0 cached · 90 out + ?
 ┌Full trace · byte 0 · PgDn next page──────────────────────────────────────────────────────────────────────────────────┐
 │{"method":"item/agentMessage/delta","delta":"Inspection in progress"}                                                 │
 │                                                                                                                      │

@@ -467,6 +467,13 @@ impl App {
                 self.scroll_by(true);
             }
             Action::Enter => self.enter(),
+            Action::Back
+                if self.history.is_empty()
+                    && (matches!(self.view, View::Runs)
+                        || (matches!(self.view, View::Progress) && self.models.len() == 1)) =>
+            {
+                self.quit = true;
+            }
             Action::Back => self.back(),
             Action::Filter => {
                 if matches!(self.view, View::Detail { .. }) {

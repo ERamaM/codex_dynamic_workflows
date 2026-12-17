@@ -174,9 +174,45 @@ pub(crate) fn run_tag(model: &RunModel) -> (&'static str, Color) {
         None => ("● running", Color::Cyan),
     }
 }
+pub(crate) fn compact(value: u64) -> String {
+    for (unit, suffix) in [
+        (1_000_000_000_000, "T"),
+        (1_000_000_000, "B"),
+        (1_000_000, "M"),
+        (1_000, "K"),
+    ] {
+        if value >= unit - unit / 2000 {
+            let (scale, digits) = match value / unit {
+                0..=9 => (100, 2),
+                10..=99 => (10, 1),
+                _ => (1, 0),
+            };
+            let step = unit / scale;
+            let rounded = value / step + u64::from(value % step >= step / 2);
+            let whole = rounded / scale;
+            let fraction = rounded % scale;
+            if fraction == 0 {
+                return format!("{whole}{suffix}");
+            }
+            let tail = format!("{fraction:0digits$}");
+            return format!("{whole}.{}{suffix}", tail.trim_end_matches('0'));
+        }
+    }
+    value.to_string()
+}
+
+#[test]
+fn compact_handles_unit_boundaries() {
+    assert_eq!(compact(999), "999");
+    assert_eq!(compact(1000), "1K");
+    assert_eq!(compact(12_300), "12.3K");
+    assert_eq!(compact(999_500), "1M");
+    assert_eq!(compact(u64::MAX), "18446744T");
+}
+
 pub(crate) fn tokens(agent: &AgentModel) -> String {
-    if agent.usage_known {
-        agent.tokens().to_string()
+    if agent.usage_known || agent.pending_usage.is_some() {
+        compact(agent.live_usage().effective_total())
     } else {
         "?".into()
     }

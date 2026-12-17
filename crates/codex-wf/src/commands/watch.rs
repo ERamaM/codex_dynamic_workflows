@@ -27,6 +27,7 @@ pub struct WatchState {
     pub app: App,
     root: PathBuf,
     only: Option<String>,
+    project: Option<(PathBuf, PathBuf)>,
     entries: Vec<Entry>,
     watches: Vec<watches::WatchEntry>,
     last_discovery: Option<Instant>,
@@ -35,11 +36,20 @@ impl WatchState {
     /// # Errors
     /// Reports invalid run selection, complete corrupt logs and filesystem failures.
     pub fn open(root: &Path, only: Option<&str>) -> Result<Self, String> {
+        Self::open_scoped(root, only, None)
+    }
+
+    fn open_scoped(
+        root: &Path,
+        only: Option<&str>,
+        project: Option<(PathBuf, PathBuf)>,
+    ) -> Result<Self, String> {
         let mut state = Self {
             client_id: uuid::Uuid::new_v4().to_string(),
             app: App::new(vec![]),
             root: root.into(),
             only: only.map(str::to_owned),
+            project,
             entries: vec![],
             watches: vec![],
             last_discovery: None,
@@ -65,6 +75,14 @@ impl WatchState {
         for dir in dirs {
             let id = commands::run_id(&dir)?;
             if self.entries.iter().any(|entry| entry.id == id) {
+                continue;
+            }
+            if let Some((cwd, home)) = &self.project
+                && !runner::RunConfig::load(&dir).is_ok_and(|config| {
+                    matches!(config.owner, Some(runner::WorkflowOwner::DirectThread { codex_home, .. })
+                        if codex_home == *home && config.cwd == *cwd)
+                })
+            {
                 continue;
             }
             let mut model = RunModel {
@@ -99,7 +117,9 @@ impl WatchState {
             });
             models.push(model);
         }
-        self.discover_watches(&mut models)?;
+        if self.project.is_none() {
+            self.discover_watches(&mut models)?;
+        }
         self.app.extend_runs(models);
         Ok(())
     }
@@ -109,7 +129,7 @@ impl WatchState {
         let discover = self
             .last_discovery
             .is_none_or(|last| last.elapsed() >= Duration::from_secs(1))
-            || (self.entries.is_empty() && self.watches.is_empty());
+            || (self.project.is_none() && self.entries.is_empty() && self.watches.is_empty());
         if discover {
             self.discover()?;
             self.last_discovery = Some(Instant::now());
@@ -327,7 +347,23 @@ fn poll_entry(entry: &mut Entry, model: &mut RunModel) -> Result<Option<bool>, S
 /// # Errors
 /// Reports terminal and state failures; dropping the panel never stops the runner.
 pub async fn run(root: &Path, only: Option<&str>) -> Result<(), String> {
-    let mut watch = WatchState::open(root, only)?;
+    show(WatchState::open(root, only)?).await
+}
+
+/// Open the interactive project list without including unrelated monitors or profiles.
+/// # Errors
+/// Returns directory, configuration and terminal errors.
+pub async fn run_project(root: &Path) -> Result<(), String> {
+    let cwd = std::env::current_dir().map_err(|e| e.to_string())?;
+    let home = commands::InstallPaths::current(root.into())?.codex_home;
+    let project = (
+        wf_store::canonicalize_display(&cwd).map_err(|e| e.to_string())?,
+        wf_store::canonicalize_display(&home).map_err(|e| e.to_string())?,
+    );
+    show(WatchState::open_scoped(root, None, Some(project))?).await
+}
+
+async fn show(mut watch: WatchState) -> Result<(), String> {
     let mut session = Session::enter().map_err(|e| e.to_string())?;
     let (target, changes) = tokio::sync::watch::channel(None);
     let worker = tokio::spawn(keep_interactive(changes, watch.client_id.clone()));
@@ -462,5 +498,44 @@ async fn keep_interactive(
                 }
             },
         }
+    }
+}
+
+#[cfg(test)]
+mod project_tests {
+    use super::*;
+
+    #[test]
+    fn project_picker_excludes_foreign_profiles_and_directories() -> Result<(), String> {
+        let temp = tempfile::tempdir().map_err(|e| e.to_string())?;
+        let root = temp.path();
+        let cwd = root.join("project");
+        let home = root.join("profile");
+        let mut wanted = String::new();
+        for (dir, profile) in [
+            (cwd.clone(), Some(home.clone())),
+            (cwd.clone(), Some(root.join("other"))),
+            (root.join("elsewhere"), Some(home.clone())),
+            (cwd.clone(), None),
+        ] {
+            std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+            let mut cfg = runner::RunConfig::new(dir, serde_json::Value::Null, None);
+            cfg.owner = profile.map(|codex_home| runner::WorkflowOwner::DirectThread {
+                codex_home,
+                thread_id: "example".into(),
+            });
+            let run = commands::prepare_run(
+                root,
+                "export const meta={name:'example',description:'test'};return 1;",
+                &cfg,
+            )?;
+            if wanted.is_empty() {
+                wanted = commands::run_id(&run)?;
+            }
+        }
+        let watch = WatchState::open_scoped(root, None, Some((cwd, home)))?;
+        assert_eq!(watch.app.models.len(), 1);
+        assert_eq!(watch.app.models[0].run_id, wanted);
+        Ok(())
     }
 }

@@ -4,11 +4,11 @@ expression: "draw(data, &view, width, 20, false)"
 ---
 ✗ interrupted · no live runner · audit-endpoints
 time ? · 1/? slots · 2/4 done · ! 1 warning
-7200 fresh · 0 cached · 90 out + ?
+7.2K fresh · 0 cached · 90 out + ?
 ┌Review · all──────────────────────────────────────────────┐
-│› ● running users.ts · default · 1 tool · tokens 2430     │
+│› ● running users.ts · default · 1 tool · tokens 2.43K    │
 │  ✓ read users.ts                                         │
-│  ✗ failed legacy.ts · default · 0 tools · tokens 3630    │
+│  ✗ failed legacy.ts · default · 0 tools · tokens 3.63K   │
 │  ○ queued admin.ts · default · 0 tools · tokens ?        │
 │                                                          │
 │                                                          │

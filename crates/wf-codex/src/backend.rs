@@ -371,6 +371,31 @@ impl AgentBackend for CodexBackend {
 }
 
 impl HostAdminBackend for CodexBackend {
+    fn shell(
+        &self,
+        python: &std::path::Path,
+        viewer: &std::path::Path,
+        resume: Option<&str>,
+    ) -> Result<(), String> {
+        let mut relay = std::process::Command::new(python);
+        relay
+            .current_dir(&self.cwd)
+            .args(["-I", "-u", "-c", include_str!("shell.py")])
+            .arg(viewer)
+            .arg(&self.program)
+            .arg("--no-alt-screen");
+        if let Some(id) = resume {
+            relay.args(["resume", id]);
+        }
+        let status = relay
+            .status()
+            .map_err(|e| format!("terminal relay {}: {e}", python.display()))?;
+        if !status.success() {
+            return Err(format!("interactive shell exited with {status}"));
+        }
+        Ok(())
+    }
+
     fn host_server(
         &self,
         request: wf_core::HostRequest,

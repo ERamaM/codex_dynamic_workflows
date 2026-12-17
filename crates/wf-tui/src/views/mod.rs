@@ -436,9 +436,9 @@ fn header(model: &RunModel, state: &RenderState<'_>) -> Vec<Line<'static>> {
         .map_or_else(|| "time ?".into(), |d| theme::duration(d.as_secs()));
     let tokens = format!(
         "{} fresh · {} cached · {} out{unknown}",
-        usage.uncached_input(),
-        usage.cached_input,
-        usage.output
+        theme::compact(usage.uncached_input()),
+        theme::compact(usage.cached_input),
+        theme::compact(usage.output)
     );
     let warnings = match model.distinct_limits().len() {
         0 => String::new(),

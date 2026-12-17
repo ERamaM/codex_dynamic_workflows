@@ -120,6 +120,22 @@ fn embedded_skills_match_repo_and_pass_validation() {
 }
 
 #[test]
+fn launch_skills_require_visible_progress_before_waiting() {
+    for skill in [WORKFLOW_SKILL, CODE_REVIEW_SKILL, ULTRACODE_SKILL] {
+        for rule in [
+            "Before a real launch",
+            "wait_seconds: 0",
+            "chat update before the first wait",
+            "timeout_seconds: 3",
+            "workflow_status",
+            "phase or agent counts change",
+        ] {
+            assert!(skill.contains(rule), "missing progress guidance: {rule}");
+        }
+    }
+}
+
+#[test]
 fn docs_cover_local_plugin_and_legacy_fallback() {
     for text in [
         WORKFLOW_SKILL,

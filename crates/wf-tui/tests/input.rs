@@ -3,6 +3,28 @@ use crossterm::event::{KeyCode, KeyEvent, KeyEventKind, KeyModifiers};
 use wf_core::{AgentKey, AgentSpec, ControlCommand, RunEvent};
 use wf_tui::{AgentFilter, App, Dialog, ProgressRow, RunModel, View};
 
+#[test]
+fn back_closes_the_root_without_stopping_a_run() {
+    for code in [KeyCode::Esc, KeyCode::Left] {
+        let mut single = app();
+        single.set_alive("run-test", true);
+        let mut multiple = app();
+        multiple.extend_runs(vec![RunModel::default()]);
+        assert_eq!(multiple.handle_key(key(code)), None);
+        assert_eq!(multiple.view, View::Runs);
+        assert!(!multiple.quit);
+        multiple.handle_key(key(KeyCode::Enter));
+        assert_eq!(multiple.view, View::Progress);
+        assert_eq!(multiple.handle_key(key(code)), None);
+        assert_eq!(multiple.view, View::Runs);
+        assert!(!multiple.quit);
+        for mut panel in [App::new(vec![]), single, multiple] {
+            assert_eq!(panel.handle_key(key(code)), None);
+            assert!(panel.quit);
+        }
+    }
+}
+
 fn app() -> App {
     let mut model = RunModel::default();
     model.apply(&RunEvent::RunStarted {

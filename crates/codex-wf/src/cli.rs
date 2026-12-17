@@ -54,6 +54,15 @@ pub enum Command {
         sandbox: String,
         prompt: Option<String>,
     },
+    /// Open Codex in this terminal. F8 opens the project workflow panel, q returns.
+    Shell {
+        /// Absolute Python 3 executable. Windows needs pywinpty.
+        #[arg(long)]
+        python: Option<PathBuf>,
+        /// Resume a specific Codex conversation.
+        #[arg(long)]
+        resume: Option<uuid::Uuid>,
+    },
     Run {
         #[arg(required_unless_present = "name", conflicts_with = "name")]
         script: Option<PathBuf>,
@@ -104,6 +113,9 @@ pub enum Command {
     },
     Watch {
         run_id: Option<String>,
+        /// Restrict discovery to direct workflows in this directory and Codex profile.
+        #[arg(long, conflicts_with = "run_id")]
+        project: bool,
         #[arg(long)]
         state_root: Option<PathBuf>,
     },
@@ -707,7 +719,7 @@ pub struct ResumeOptions {
 /// Reports validation, approval, runner or control failures.
 pub async fn dispatch(cli: Cli) -> Result<(), String> {
     #[cfg(windows)]
-    if !matches!(cli.command, Command::Session { .. }) {
+    if !matches!(cli.command, Command::Session { .. } | Command::Shell { .. }) {
         crate::process_env::prepare()?;
     }
     if let Command::UltracodeTemplate { implement, output } = &cli.command {
@@ -781,20 +793,18 @@ async fn dispatch_command(root: std::path::PathBuf, command: Command) -> Result<
         }
         Command::Runner { run_id } => runner_cli(&root, &run_id).await?,
         Command::List => print_list(&root)?,
-        Command::Watch { run_id, state_root } => {
-            commands::watch::run(state_root.as_deref().unwrap_or(&root), run_id.as_deref()).await?;
-        }
+        Command::Shell { python, resume } => shell_cli(&root, python, resume)?,
+        Command::Watch {
+            run_id,
+            project,
+            state_root,
+        } => watch_cli(state_root.unwrap_or(root), run_id, project).await?,
         Command::Ui {
             run_id,
             port,
             state_root,
         } => {
-            commands::ui::run(
-                state_root.as_deref().unwrap_or(&root),
-                run_id.as_deref(),
-                port,
-            )
-            .await?;
+            commands::ui::run(&state_root.unwrap_or(root), run_id.as_deref(), port).await?;
         }
         Command::Status { run_id } => print_status(&root, run_id.as_deref())?,
         Command::Resume(options) => resume_cli(&root, &options)?,
@@ -1259,6 +1269,45 @@ fn run_cli(root: &std::path::Path, options: RunOptions) -> Result<(), String> {
         ..crate::mcp::RunWorkflowRequest::default()
     };
     launch_workflow_cli(root, request)
+}
+
+async fn watch_cli(root: PathBuf, run_id: Option<String>, project: bool) -> Result<(), String> {
+    if project {
+        commands::watch::run_project(&root).await
+    } else {
+        commands::watch::run(&root, run_id.as_deref()).await
+    }
+}
+
+fn shell_cli(
+    root: &Path,
+    python: Option<PathBuf>,
+    resume: Option<uuid::Uuid>,
+) -> Result<(), String> {
+    use std::io::IsTerminal;
+    if !std::io::stdin().is_terminal() || !std::io::stdout().is_terminal() {
+        return Err("shell requires an interactive terminal".into());
+    }
+    if python.as_ref().is_some_and(|p| !p.is_absolute()) {
+        return Err("--python requires an absolute path".into());
+    }
+    let python = python.unwrap_or_else(|| {
+        if cfg!(windows) {
+            root.join("shell-env/Scripts/python.exe")
+        } else {
+            PathBuf::from("python3")
+        }
+    });
+    let backend = wf_codex::CodexBackend {
+        program: wf_codex::resolve_codex(&wf_codex::Env::current())?,
+        cwd: std::env::current_dir().map_err(|e| e.to_string())?,
+        run_dir: root.into(),
+    };
+    backend.shell(
+        &python,
+        &std::env::current_exe().map_err(|e| e.to_string())?,
+        resume.map(|id| id.to_string()).as_deref(),
+    )
 }
 
 async fn session_cli(

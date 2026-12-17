@@ -1167,3 +1167,67 @@ confiar en PID/env de otro hilo ni reabrir sesiones. Límites visibles, cron loc
 agrupación y caducidad se prueban con reloj/backend inyectados.
 Se documentan las decisiones conservadoras y funcionalidades limitadas de v1;
 los detalles y comandos anteriores siguen íntegros en el historial.
+
+## Revisión de defectos del 2026-11-17
+
+La revisión analiza el código de `main` en
+`4e8f7ffbac50ee6cfe0c77aee7a68300fde7a6b5`. Se contrastaron el diseño,
+la auditoría local anterior y los flujos de persistencia, reanudación,
+notificaciones, loops y panel. El alcance de esta revisión es el diagnóstico.
+
+| Prioridad | Hallazgo | Evidencia y corrección propuesta |
+| --- | --- | --- |
+| Alta | Un intento terminado puede reaparecer como interrumpido. | El runner escribe el evento final y el resultado antes de actualizar el estado. La recuperación convierte cualquier estado activo sin lease en `interrupted`. Reconciliar el resultado durable con el intento actual bajo la lease. [Publicación](../crates/codex-wf/src/runner.rs#L236), [recuperación](../crates/codex-wf/src/runner.rs#L317). |
+| Alta | Un fallo al arrancar una reanudación oculta el resultado anterior. | La ruta MCP guarda el script, los argumentos y el estado `prepared` antes de lanzar el proceso. Restaurar la revisión anterior si falla el traspaso. [Lanzamiento](../crates/codex-wf/src/mcp/tokens.rs#L80). |
+| Alta | Un fallo al persistir el final de un agente puede acabar en `Completed`. | Un script que captura el rechazo de `agent()` puede seguir y devolver un resultado. Propagar el fallo del almacenamiento al estado terminal del scheduler. [Escritura del final](../crates/wf-engine/src/scheduler.rs#L640). |
+| Media | El panel puede corromper un evento sustituido al reparar una cola JSONL incompleta. | El lector mantiene un offset más allá de la última línea completa. Tras truncar y añadir una línea más larga, puede combinar bytes de las dos. Confirmar el offset solo al consumir el salto de línea. [Lector](../crates/wf-tui/src/reader.rs#L39). |
+| Media | Un aviso de finalización anterior puede entregarse durante otra ejecución del mismo workflow. | La notificación se identifica por `runId` y el envío puede esperar si la sesión está ocupada. Identificar cada intento y comprobar su vigencia antes de cada envío. [Entrega](../crates/codex-wf/src/notify.rs#L89). |
+| Media | Una parada tardía puede cambiar un loop completado a `stopped`, mientras el evento dice `Completed`. | El loop vuelve a aplicar la señal de parada antes de consultar su estado terminal. Conservar el primer desenlace y derivar el evento y el estado persistido de la misma transición. [Loop](../crates/codex-wf/src/commands/watcher/loops.rs#L125). |
+| Media | Una consulta al watcher puede sobrescribir el estado terminal con `interrupted` o `session_closed`. | Se lee `running` antes de adquirir la lease. Si el worker publica su final y suelta la lease entre ambas operaciones, la consulta escribe sobre ese final. Releer bajo la lease, como hace el runner. Verificación por lectura del código. [Consulta](../crates/codex-wf/src/commands/watcher.rs#L97). |
+| Baja | Un runner que muere en pausa conserva `paused: true` al recuperarse como `interrupted`. | Limpiar la bandera en la misma escritura que cambia el estado y elimina el endpoint. [Recuperación](../crates/codex-wf/src/runner.rs#L317). |
+
+Cinco regresiones de la auditoría anterior volvieron a fallar en Windows. Se
+reprodujeron los tres hallazgos de prioridad alta y dos más del planificador:
+un intervalo de siete días admite un recordatorio que nunca envía, y el plazo
+del monitor deja de comprobarse mientras se espera una entrega. Este último
+caso usa un transporte falso que se queda pendiente. [Log](../.test-homes/followup-review-20261117/recheck-windows.log).
+
+La corrupción del panel cuenta con una reproducción archivada para el mismo
+commit. El informe anterior también recoge la identidad de referencias
+estáticas y otros casos. El informe original está en
+[`.test-homes/sectioned-review-20261111/review.md`](../.test-homes/sectioned-review-20261111/review.md).
+
+Tres regresiones nuevas fallaron por las aserciones esperadas en Windows. El
+loop ya había enviado su único recordatorio y publicado `Completed`, aunque
+su estado persistido era `stopped`. El runner recuperado tenía estado
+`interrupted` y `paused: true`. El transporte falso recibió un aviso
+`completed` mientras la misma ejecución tenía un nuevo intento activo.
+[Pruebas](../.test-homes/followup-review-20261117/tests/regressions.rs) y
+[log](../.test-homes/followup-review-20261117/regressions-windows.log).
+Reproducción desde la raíz del repo con un `CODEX_HOME` temporal:
+
+```text
+cargo test --offline --locked --manifest-path .test-homes/followup-review-20261117/Cargo.toml --test regressions
+```
+
+La revisión no incluyó WSL, validación visual en terminal ni las pruebas
+integrales que consumen cuota de Codex.
+
+**CI de Windows.** `cargo xtask ci` pasó formato, Clippy, los tests del
+workspace y la generación de documentación. La primera ejecución no encontró
+`cargo-deny`. Con el binario del repo en el PATH, el sandbox impidió tomar la
+lease de la base de avisos. La repetición nativa con `CODEX_HOME` temporal
+terminó con código 1 porque la política rechaza `chrono 0.4.45` por falta de
+mantenimiento. Licencias, fuentes y dependencias prohibidas pasaron.
+[Log de CI](../.test-homes/followup-review-20261117/ci-windows-native.log)
+y [aviso informativo de RustSec](https://rustsec.org/advisories/RUSTSEC-2026-0543.html).
+
+`cargo tree --locked --offline -i chrono -e features` confirma dos rutas:
+la dependencia directa de `wf-watch` para el calendario y la de `rmcp`
+3.9.0, que también activa `schemars/chrono04`. Resolver la política de
+dependencias requiere revisar ambas rutas. Al migrar el calendario, conservar
+la semántica de cron en hora local y probar los cambios de hora.
+
+**Veredicto para un nuevo paquete de producción.** Aplazarlo hasta corregir la
+persistencia terminal y la reanudación, resolver el bloqueo de dependencias
+en CI y completar las comprobaciones nativas pendientes.

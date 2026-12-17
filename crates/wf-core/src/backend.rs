@@ -153,6 +153,19 @@ pub trait AgentBackend: Send + Sync {
 }
 
 pub trait HostAdminBackend: Send + Sync {
+    /// Run the interactive CLI through a terminal relay. Never used by the engine.
+    ///
+    /// # Errors
+    /// Returns an error when unsupported or when launching or running the relay fails.
+    fn shell(
+        &self,
+        _python: &std::path::Path,
+        _viewer: &std::path::Path,
+        _resume: Option<&str>,
+    ) -> Result<(), String> {
+        Err("backend does not support a terminal relay".into())
+    }
+
     /// Dedicated server supervised by a kernel lease, independent of the frontend process group.
     fn host_server(
         &self,

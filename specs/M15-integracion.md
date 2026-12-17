@@ -44,6 +44,14 @@ Poder elegir text sin perder ejecuciones. Desregistrar únicamente elementos que
 - [x] M15-T2 Resumen único y paginación.
 - [x] M15-T3 Flujo acotado y reconexión.
 - [x] M15-T4 Vista disponible con reserva textual.
+  - [x] Probar el selector de subagentes de la CLI frente a un lanzador PTY. Implementar F8, navegación y retorno en la misma terminal, con selección por directorio y perfil.
+  - [x] Mostrar colas, agentes activos, terminados y tokens efectivos compactos por fase en el panel.
+  - [x] Esc y ← regresan al nivel anterior y cierran el panel en la raíz, incluso con cero o una ejecución, sin enviar una orden al runner.
+  - [ ] Verificar F8 con un workflow real en el emulador habitual del usuario.
+  - [x] Proveedor opcional de barra de estado para Codex CLI. El usuario confirmó el progreso con Luna en su shell. La actualización por fase se verificó aparte en la CLI 0.178.0 con un diario sintético.
+  - [x] Contadores y tokens efectivos por fase, resumen de las dos fases anteriores, informe por hilo y restauración del pie al terminar.
+  - [x] Contadores y símbolos al inicio, tokens compactos y selección conversacional mediante la skill. El control de la ejecución sigue en el chat.
+  - [x] Las skills de lanzamiento indican publicar el estado en el chat antes de esperar y actualizarlo durante la ejecución. La prueba de contrato verifica las instrucciones. La visibilidad en Desktop requiere comprobación en vivo.
 - [x] M15-T5 Instalación idempotente y reversible.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

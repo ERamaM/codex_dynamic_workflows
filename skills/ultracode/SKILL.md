@@ -33,6 +33,14 @@ During a run, use `workflow_control` to expose the M16 agent controls:
 Report steering as `accepted`, `unsupported`, `uncertain`, or `rejected`.
 `restart_agent` accepts only explicit validated `model_override`/`effort_override`.
 
+Before a real launch, announce the requested task in chat without claiming it has started.
+Use `wait_seconds: 0` for `workflow_run`. Once a live run is confirmed, send a visible
+chat update before the first wait with its name and any verified phase or counts.
+If already finished, report the result immediately. Never assume a panel is visible.
+Start `workflow_wait` with `timeout_seconds: 3`, then use 30 seconds. On timeout,
+read `workflow_status` if needed. Post in chat when the phase or agent counts change
+or after 30 seconds of silence while monitoring. Use only confirmed state.
+
 Use `workflow_wait` in the calling turn when `notification.automatic` is false;
 a timeout does not stop the run. Report `runId`, panel status or manual
 alternative, `verdict` (`complete` or `incomplete`), coverage, findings with
