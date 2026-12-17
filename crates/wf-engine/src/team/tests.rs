@@ -1220,3 +1220,469 @@ fn unknown_actors_and_states_are_rejected() {
         .is_err()
     );
 }
+
+fn plan_for(tasks: &Value) -> Value {
+    json!({
+        "planVersion": 1,
+        "tasks": tasks,
+        "outputs": [],
+        "evidence": [],
+        "stop": false
+    })
+}
+
+fn plan_input(mode: &str, scope: &[&str]) -> Value {
+    json!({
+        "goal": "audit target",
+        "scope": scope,
+        "constraints": [],
+        "acceptance": ["report"],
+        "mode": mode
+    })
+}
+
+#[allow(clippy::needless_pass_by_value)] // Tests pass temporary JSON fixtures directly.
+fn create_plan_board(tasks: Value, input: &Value) -> TeamBoard {
+    let mut board = TeamBoard::default();
+    let plan = plan_for(&tasks);
+    apply(
+        &mut board,
+        C,
+        json!({
+            "op": "create",
+            "members": base_members(),
+            "tasks": tasks,
+            "plan": plan,
+            "input": input
+        }),
+        0,
+    )
+    .unwrap();
+    board
+}
+
+fn done_task(board: &mut TeamBoard, id: &str) -> (u64, Value) {
+    let task = board_task(board, id);
+    let version = task["version"].as_u64().unwrap();
+    let claimed = apply(
+        board,
+        "a",
+        json!({"op": "claim", "taskId": id, "version": version}),
+        1,
+    )
+    .unwrap();
+    let fence = claimed["fence"].as_u64().unwrap();
+    apply(
+        board,
+        "a",
+        json!({
+            "op": "complete", "taskId": id, "fence": fence,
+            "result": "{\"ok\":true}", "evidence": ["e"]
+        }),
+        1,
+    )
+    .unwrap();
+    apply(
+        board,
+        "r",
+        json!({
+            "op": "verify", "taskId": id, "fence": fence,
+            "approved": true, "reason": "ok"
+        }),
+        2,
+    )
+    .unwrap();
+    let done = board_task(board, id);
+    (done["fence"].as_u64().unwrap(), done)
+}
+
+#[test]
+fn plan_create_persists_history_and_resume_checks_input_hash() {
+    let input = plan_input("implement", &["src"]);
+    let mut board = TeamBoard::default();
+    assert_eq!(
+        apply(
+            &mut board,
+            C,
+            json!({"op": "resumePlan", "input": input}),
+            0
+        )
+        .unwrap(),
+        Value::Null
+    );
+    let tasks = json!([
+        task("a", "dev", &[]),
+        write_task("w", "dev", &["src/lib.rs"])
+    ]);
+    let plan = plan_for(&tasks);
+    let created = apply(
+        &mut board,
+        C,
+        json!({
+            "op": "create",
+            "members": base_members(),
+            "tasks": tasks.clone(),
+            "plan": plan.clone(),
+            "input": input.clone()
+        }),
+        0,
+    )
+    .unwrap();
+    let history = created["planHistory"].as_array().unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(history[0]["revision"], 1);
+    assert_eq!(history[0]["inputHash"], input_hash(&input));
+    assert_eq!(history[0]["inputHash"].as_str().unwrap().len(), 64);
+    assert_eq!(history[0]["plan"], plan);
+    assert_eq!(history[0]["reason"], "initial");
+    assert_eq!(history[0]["added"], json!(["a", "w"]));
+    assert_eq!(history[0]["removed"], json!([]));
+    assert_eq!(history[0]["changed"], json!([]));
+
+    let resumed = apply(
+        &mut board,
+        C,
+        json!({"op": "resumePlan", "input": input.clone()}),
+        1,
+    )
+    .unwrap();
+    assert_eq!(resumed["planHistory"], created["planHistory"]);
+    let mut mismatch = input;
+    mismatch["goal"] = json!("different target");
+    let error = apply(
+        &mut board,
+        C,
+        json!({"op": "resumePlan", "input": mismatch}),
+        2,
+    )
+    .unwrap_err();
+    assert!(error.contains("hash"));
+    let summary = board.summary_board();
+    assert!(summary["planHistory"][0].get("plan").is_none());
+    assert!(board.public_board()["planHistory"][0].get("plan").is_some());
+}
+
+#[test]
+fn plan_create_validates_pairing_version_tasks_scope_and_mode() {
+    let input = plan_input("implement", &["src"]);
+    let tasks = json!([task("a", "dev", &[])]);
+    let plan = plan_for(&tasks);
+    let bad_requests = [
+        json!({"op":"create","members":base_members(),"tasks":tasks.clone(),"plan":plan.clone()}),
+        json!({"op":"create","members":base_members(),"tasks":tasks.clone(),"input":input.clone()}),
+        json!({
+            "op":"create","members":base_members(),"tasks":tasks.clone(),
+            "plan":{"planVersion":2,"tasks":tasks.clone(),"outputs":[],"evidence":[],"stop":false},
+            "input":input.clone()
+        }),
+        json!({
+            "op":"create","members":base_members(),"tasks":tasks.clone(),
+            "plan":{"planVersion":1,"tasks":tasks.clone(),"outputs":[],"evidence":[],"stop":false,"extra":1},
+            "input":input.clone()
+        }),
+        json!({
+            "op":"create","members":base_members(),"tasks":[task("a","dev",&[])],
+            "plan":{"planVersion":1,"tasks":[task("b","dev",&[])],"outputs":[],"evidence":[],"stop":false},
+            "input":input.clone()
+        }),
+        json!({
+            "op":"create","members":base_members(),
+            "tasks":[{
+                "id":"a","title":"Task a","dependsOn":[],"role":"dev",
+                "paths":["src/a.rs"],"acceptance":["ok"],"write":false
+            }],
+            "plan":plan_for(&json!([{
+                "id":"a","title":"Task a","dependsOn":[],"role":"dev",
+                "paths":["src/a.rs"],"acceptance":["ok"],"write":false
+            }])),
+            "input":plan_input("implement",&["docs"])
+        }),
+        json!({
+            "op":"create","members":base_members(),
+            "tasks":[write_task("w","dev",&["src/lib.rs"])],
+            "plan":plan_for(&json!([write_task("w","dev",&["src/lib.rs"])])),
+            "input":plan_input("review",&["src"])
+        }),
+        json!({
+            "op":"create","members":base_members(),"tasks":tasks.clone(),
+            "plan":plan.clone(),
+            "input":{"scope":["src"],"mode":"bogus"}
+        }),
+        json!({
+            "op":"create","members":base_members(),"tasks":tasks.clone(),
+            "plan":plan.clone(),
+            "input":{"scope":[],"mode":"review"}
+        }),
+        json!({
+            "op":"create","members":base_members(),"tasks":tasks.clone(),
+            "plan":plan.clone(),
+            "input":{"scope":["../outside"],"mode":"implement"}
+        }),
+    ];
+    for request in bad_requests {
+        let mut board = TeamBoard::default();
+        assert!(
+            apply(&mut board, C, request.clone(), 0).is_err(),
+            "{request}"
+        );
+        assert_eq!(board.public_board()["tasks"], json!([]));
+    }
+}
+
+#[test]
+fn revise_only_changes_pending_tasks_and_records_diff_history() {
+    let input = plan_input("implement", &["src"]);
+    let tasks = json!([
+        task("a", "dev", &[]),
+        task("b", "dev", &[]),
+        task("c", "dev", &[])
+    ]);
+    let mut board = create_plan_board(tasks, &input);
+    let (_, done_before) = done_task(&mut board, "a");
+    let mut updated_b = task("b", "dev", &[]);
+    updated_b["title"] = json!("Task b revised");
+    updated_b["paths"] = json!(["src/b.rs"]);
+    let new_tasks = json!([task("a", "dev", &[]), updated_b, task("new", "dev", &["a"])]);
+    let new_plan = plan_for(&new_tasks);
+    let revised = apply(
+        &mut board,
+        C,
+        json!({"op": "revise", "plan": new_plan.clone(), "reason": "adapt remaining work"}),
+        10,
+    )
+    .unwrap();
+    let history = revised["planHistory"].as_array().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1]["revision"], 2);
+    assert_eq!(history[1]["inputHash"], history[0]["inputHash"]);
+    assert_eq!(history[1]["reason"], "adapt remaining work");
+    assert_eq!(history[1]["plan"], new_plan);
+    assert_eq!(history[1]["added"], json!(["new"]));
+    assert_eq!(history[1]["removed"], json!(["c"]));
+    assert_eq!(history[1]["changed"], json!(["b"]));
+    assert_eq!(board_task(&board, "a"), done_before);
+    assert_eq!(board_task(&board, "b")["title"], "Task b revised");
+    assert_eq!(board_task(&board, "b")["paths"], json!(["src/b.rs"]));
+    assert_eq!(board_task(&board, "new")["state"], "ready");
+    assert!(
+        revised["tasks"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .all(|t| t["id"] != "c")
+    );
+}
+
+fn claim_task(board: &mut TeamBoard, id: &str, now: u64) -> Value {
+    let version = board_task(board, id)["version"].clone();
+    apply(
+        board,
+        "a",
+        json!({"op":"claim","taskId":id,"version":version}),
+        now,
+    )
+    .unwrap()
+}
+
+fn setup_revision_blocked_states() -> (TeamBoard, Value) {
+    let input = plan_input("implement", &["src"]);
+    let basis = json!([
+        task("done", "dev", &[]),
+        task("claimed", "dev", &[]),
+        task("verifying", "dev", &[]),
+        task("failed", "dev", &[]),
+        task("cancelled", "dev", &[]),
+        task("attempted", "dev", &[]),
+        write_task("orphan", "dev", &["src/o.rs"])
+    ]);
+    let mut board = create_plan_board(basis.clone(), &input);
+    done_task(&mut board, "done");
+    claim_task(&mut board, "claimed", 1);
+    let verify_claim = claim_task(&mut board, "verifying", 1);
+    apply(
+        &mut board,
+        "a",
+        json!({
+            "op":"complete","taskId":"verifying","fence":verify_claim["fence"],
+            "result":"r","evidence":[]
+        }),
+        1,
+    )
+    .unwrap();
+    let failed_claim = claim_task(&mut board, "failed", 1);
+    apply(
+        &mut board,
+        "a",
+        json!({"op":"fail","taskId":"failed","fence":failed_claim["fence"],"reason":"boom"}),
+        1,
+    )
+    .unwrap();
+    apply(
+        &mut board,
+        C,
+        json!({"op":"cancel","taskId":"cancelled"}),
+        2,
+    )
+    .unwrap();
+    let attempted_claim = claim_task(&mut board, "attempted", 2);
+    apply(
+        &mut board,
+        "a",
+        json!({"op":"release","taskId":"attempted","fence":attempted_claim["fence"]}),
+        2,
+    )
+    .unwrap();
+    claim_task(&mut board, "orphan", 3);
+    board.recover();
+    (board, basis)
+}
+
+#[test]
+fn revise_rejects_non_pending_attempted_and_orphan_tasks() {
+    let (mut board, basis) = setup_revision_blocked_states();
+    let before = board.public_board();
+    let ids = [
+        "done",
+        "claimed",
+        "verifying",
+        "failed",
+        "cancelled",
+        "attempted",
+        "orphan",
+    ];
+    for id in ids {
+        let mut changed = task(id, "dev", &[]);
+        changed["title"] = json!(format!("Changed {id}"));
+        let mut tasks = basis.as_array().unwrap().clone();
+        for entry in &mut tasks {
+            if entry["id"] == id {
+                *entry = changed.clone();
+            }
+        }
+        let error = apply(
+            &mut board,
+            C,
+            json!({"op":"revise","plan":plan_for(&json!(tasks)),"reason":"try"}),
+            5,
+        )
+        .unwrap_err();
+        assert!(error.contains("non-pending"), "{id}: {error}");
+        assert_eq!(board.public_board(), before);
+    }
+}
+
+#[test]
+fn revise_validates_dag_scope_mode_and_revision_limit() {
+    let input = plan_input("implement", &["src"]);
+    let tasks = json!([task("a", "dev", &[]), task("b", "dev", &[])]);
+    let mut board = create_plan_board(tasks, &input);
+    let before = board.public_board();
+    let cycle = json!([task("a", "dev", &["b"]), task("b", "dev", &["a"])]);
+    assert!(
+        apply(
+            &mut board,
+            C,
+            json!({"op":"revise","plan":plan_for(&cycle),"reason":"cycle"}),
+            1
+        )
+        .is_err()
+    );
+    assert_eq!(board.public_board(), before);
+    let outside = json!([task("a", "dev", &["b"]), task("b", "dev", &[])]);
+    let mut outside_tasks = outside.clone();
+    outside_tasks[0]["paths"] = json!(["docs/outside.md"]);
+    assert!(
+        apply(
+            &mut board,
+            C,
+            json!({"op":"revise","plan":plan_for(&outside_tasks),"reason":"scope"}),
+            2
+        )
+        .is_err()
+    );
+    let review = plan_input("review", &["src"]);
+    let mut review_board = create_plan_board(json!([task("a", "dev", &[])]), &review);
+    let write_revision = json!([
+        task("a", "dev", &[]),
+        write_task("w", "dev", &["src/lib.rs"])
+    ]);
+    let error = apply(
+        &mut review_board,
+        C,
+        json!({"op":"revise","plan":plan_for(&write_revision),"reason":"write"}),
+        2,
+    )
+    .unwrap_err();
+    assert!(error.contains("review"));
+
+    for (index, suffix) in ["b", "c", "d"].into_iter().enumerate() {
+        let tasks = json!([task("a", "dev", &[]), task(suffix, "dev", &[])]);
+        apply(
+            &mut board,
+            C,
+            json!({"op":"revise","plan":plan_for(&tasks),"reason":format!("r{index}")}),
+            10 + index as u64,
+        )
+        .unwrap();
+    }
+    assert_eq!(
+        board.public_board()["planHistory"]
+            .as_array()
+            .unwrap()
+            .len(),
+        MAX_PLAN_REVISIONS
+    );
+    let final_tasks = json!([task("a", "dev", &[]), task("d", "dev", &[])]);
+    let error = apply(
+        &mut board,
+        C,
+        json!({"op":"revise","plan":plan_for(&final_tasks),"reason":"too many"}),
+        20,
+    )
+    .unwrap_err();
+    assert!(error.contains("limit"));
+}
+
+#[test]
+fn plan_history_survives_snapshot_recovery() {
+    let input = plan_input("implement", &["src"]);
+    let tasks = json!([task("a", "dev", &[]), task("b", "dev", &[])]);
+    let mut board = create_plan_board(tasks, &input);
+    let revised_tasks = json!([
+        task("a", "dev", &[]),
+        task("b", "dev", &[]),
+        task("c", "dev", &[])
+    ]);
+    apply(
+        &mut board,
+        C,
+        json!({"op":"revise","plan":plan_for(&revised_tasks),"reason":"add c"}),
+        1,
+    )
+    .unwrap();
+    let claimed = board_task(&board, "a");
+    apply(
+        &mut board,
+        "a",
+        json!({"op":"claim","taskId":"a","version":claimed["version"]}),
+        2,
+    )
+    .unwrap();
+    let snapshot = serde_json::to_string(&board).unwrap();
+    let mut restored: TeamBoard = serde_json::from_str(&snapshot).unwrap();
+    assert_eq!(restored.public_board(), board.public_board());
+    restored.recover();
+    assert_eq!(
+        restored.public_board()["planHistory"],
+        board.public_board()["planHistory"]
+    );
+    let resumed = apply(
+        &mut restored,
+        C,
+        json!({"op":"resumePlan","input":input}),
+        0,
+    )
+    .unwrap();
+    assert_eq!(resumed["planHistory"].as_array().unwrap().len(), 2);
+    assert_eq!(resumed["planHistory"][1]["added"], json!(["c"]));
+}

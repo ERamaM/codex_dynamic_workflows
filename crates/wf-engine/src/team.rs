@@ -15,6 +15,10 @@ pub const LEASE_TTL_MS: u64 = 30_000;
 pub const MAX_MESSAGE_BYTES: usize = 8 * 1024;
 /// Maximum unacknowledged messages per recipient.
 pub const MAX_PENDING_PER_MEMBER: usize = 256;
+/// Supported declarative plan format version.
+pub const PLAN_VERSION: u64 = 1;
+/// Maximum number of accepted plan versions including the initial one.
+pub const MAX_PLAN_REVISIONS: usize = 4;
 
 const MAX_MEMBERS: usize = 1024;
 const MAX_TASKS: usize = 4096;
@@ -46,6 +50,22 @@ pub struct TeamBoard {
     next_fence: u64,
     #[serde(default)]
     clock_ms: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    plan_input: Option<Value>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    plan_history: Vec<PlanRevision>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+struct PlanRevision {
+    revision: u64,
+    input_hash: String,
+    plan: Value,
+    reason: String,
+    added: Vec<String>,
+    removed: Vec<String>,
+    changed: Vec<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -116,7 +136,7 @@ struct MemberInput {
     agent_type: String,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct TaskInput {
     id: String,
@@ -130,12 +150,34 @@ struct TaskInput {
     priority: i32,
 }
 
+#[derive(Debug, Clone, Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct PlanDocument {
+    plan_version: u64,
+    tasks: Vec<TaskInput>,
+    outputs: Vec<String>,
+    evidence: Vec<String>,
+    #[serde(rename = "stop")]
+    _stop: bool,
+}
+
 #[derive(Debug, Deserialize)]
 #[serde(tag = "op", rename_all = "camelCase", deny_unknown_fields)]
 enum Request {
     Create {
         members: Vec<MemberInput>,
         tasks: Vec<TaskInput>,
+        #[serde(default)]
+        plan: Option<Value>,
+        #[serde(default)]
+        input: Option<Value>,
+    },
+    ResumePlan {
+        input: Value,
+    },
+    Revise {
+        plan: Value,
+        reason: String,
     },
     Board,
     Claim {
@@ -213,20 +255,27 @@ impl TeamBoard {
         let request: Request = serde_json::from_value(request)
             .map_err(|error| format!("invalid team request: {error}"))?;
         if matches!(&request, Request::Create { .. }) {
-            if let Request::Create { members, tasks } = request {
+            if let Request::Create {
+                members,
+                tasks,
+                plan,
+                input,
+            } = request
+            {
                 if self.created {
                     return Err("team already created".to_string());
                 }
                 if actor != COORDINATOR {
                     return Err("coordinator only".to_string());
                 }
-                return self.create(&members, &tasks, now_ms);
+                return self.create(&members, &tasks, plan.as_ref(), input.as_ref(), now_ms);
             }
             return Err("invalid create request".to_string());
         }
         if !self.created {
             return match request {
                 Request::Board => Ok(self.public_board()),
+                Request::ResumePlan { .. } => Ok(Value::Null),
                 _ => Err("team not created".to_string()),
             };
         }
@@ -235,6 +284,8 @@ impl TeamBoard {
         self.expire_leases(now);
         match request {
             Request::Create { .. } => Err("team already created".to_string()),
+            Request::ResumePlan { input } => self.handle_resume_plan(actor, &input),
+            Request::Revise { plan, reason } => self.handle_revise(actor, &plan, &reason),
             Request::Board => {
                 self.require_known(actor)?;
                 Ok(self.public_board())
@@ -278,7 +329,8 @@ impl TeamBoard {
         }
     }
 
-    /// Return the public board view. Message bodies and internal leases are never included.
+    /// Return the host-private board view for JS callers, including full plan history.
+    /// Message bodies and internal leases are never included.
     #[must_use]
     pub fn public_board(&self) -> Value {
         let mut sorted: Vec<&Task> = self.tasks.iter().collect();
@@ -294,7 +346,91 @@ impl TeamBoard {
         for member in &self.members {
             pending.insert(member.id.clone(), self.pending_for(&member.id));
         }
-        json!({"tasks": tasks, "members": members, "pending": pending})
+        let mut board = json!({"tasks": tasks, "members": members, "pending": pending});
+        if self.created
+            && let Some(object) = board.as_object_mut()
+        {
+            let history: Vec<Value> = self.plan_history.iter().map(public_revision).collect();
+            object.insert("planHistory".to_string(), Value::Array(history));
+        }
+        board
+    }
+
+    /// Return the public M15 summary: plan history keeps metadata but not full plans.
+    #[must_use]
+    pub fn summary_board(&self) -> Value {
+        let mut board = self.public_board();
+        if let Some(history) = board.get_mut("planHistory").and_then(Value::as_array_mut) {
+            for entry in history {
+                if let Some(object) = entry.as_object_mut() {
+                    object.remove("plan");
+                }
+            }
+        }
+        board
+    }
+
+    /// Validate plan history invariants after loading a persisted board.
+    ///
+    /// # Errors
+    ///
+    /// Rejects unsupported versions, invalid hashes, broken revision ordering or
+    /// a latest plan that no longer matches the persisted task definitions.
+    pub(crate) fn validate_persisted(&self) -> Result<(), String> {
+        if self.plan_history.is_empty() {
+            if self.plan_input.is_some() {
+                return Err("invalid team plan state: input without history".into());
+            }
+            return Ok(());
+        }
+        if self.plan_history.len() > MAX_PLAN_REVISIONS {
+            return Err("invalid team plan history: too many revisions".into());
+        }
+        let input = self
+            .plan_input
+            .as_ref()
+            .ok_or("invalid team plan state: missing input")?;
+        validate_plan_input(input)?;
+        for (index, revision) in self.plan_history.iter().enumerate() {
+            let expected = u64::try_from(index)
+                .map_err(|_| "invalid team plan revision".to_string())?
+                .saturating_add(1);
+            if revision.revision != expected {
+                return Err("invalid team plan history: non-sequential revision".into());
+            }
+            if !valid_hash(&revision.input_hash) {
+                return Err("invalid team plan history: bad input hash".into());
+            }
+            if index == 0 {
+                if revision.revision != 1 {
+                    return Err("invalid team plan history: missing initial revision".into());
+                }
+            } else if let Some(previous) =
+                index.checked_sub(1).and_then(|i| self.plan_history.get(i))
+                && previous.input_hash != revision.input_hash
+            {
+                return Err("invalid team plan history: input hash changed".into());
+            }
+            let document = validate_plan_document(&revision.plan)?;
+            validate_task_scope(&document.tasks, input)?;
+            validate_read_only_mode(&document.tasks, input)?;
+        }
+        let last = self
+            .plan_history
+            .last()
+            .ok_or("invalid team plan history")?;
+        let document = validate_plan_document(&last.plan)?;
+        validate_tasks(&self.members, &document.tasks)?;
+        if document.tasks.len() != self.tasks.len()
+            || !document
+                .tasks
+                .iter()
+                .zip(&self.tasks)
+                .all(|(input, task)| task_matches_input(task, input))
+        {
+            return Err("invalid team plan history: latest plan does not match tasks".into());
+        }
+        Ok(())
     }
 
     /// Recover after restart: expire every prior lease and quarantine orphan writes.
@@ -333,11 +469,14 @@ impl TeamBoard {
     fn create(
         &mut self,
         members: &[MemberInput],
-        tasks: &[TaskInput],
+        task_inputs: &[TaskInput],
+        plan: Option<&Value>,
+        input: Option<&Value>,
         now_ms: u64,
     ) -> Result<Value, String> {
         let members = validate_members(members)?;
-        let tasks = validate_tasks(&members, tasks)?;
+        let tasks = validate_tasks(&members, task_inputs)?;
+        let (plan_input, plan_history) = validate_create_plan(task_inputs, plan, input)?;
         self.created = true;
         self.members = members;
         self.tasks = tasks;
@@ -345,6 +484,65 @@ impl TeamBoard {
         self.next_seq = 0;
         self.next_fence = 0;
         self.clock_ms = now_ms;
+        self.plan_input = plan_input;
+        self.plan_history = plan_history;
+        self.recompute_states();
+        Ok(self.public_board())
+    }
+
+    fn handle_resume_plan(&self, actor: &str, input: &Value) -> Result<Value, String> {
+        if actor != COORDINATOR {
+            return Err("coordinator only".to_string());
+        }
+        let revision = self
+            .plan_history
+            .last()
+            .ok_or_else(|| "team has no plan input".to_string())?;
+        validate_plan_input(input)?;
+        if input_hash(input) != revision.input_hash {
+            return Err("team plan input hash mismatch".to_string());
+        }
+        Ok(self.public_board())
+    }
+
+    fn handle_revise(&mut self, actor: &str, plan: &Value, reason: &str) -> Result<Value, String> {
+        if actor != COORDINATOR {
+            return Err("coordinator only".to_string());
+        }
+        let revision = self
+            .plan_history
+            .last()
+            .ok_or_else(|| "team has no plan input".to_string())?;
+        if self.plan_history.len() >= MAX_PLAN_REVISIONS {
+            return Err("team plan revision limit reached".to_string());
+        }
+        validate_reason(reason)?;
+        let input = self
+            .plan_input
+            .as_ref()
+            .ok_or_else(|| "team has no plan input".to_string())?;
+        validate_plan_input(input)?;
+        let document = validate_plan_document(plan)?;
+        validate_task_scope(&document.tasks, input)?;
+        validate_read_only_mode(&document.tasks, input)?;
+        let fresh = validate_tasks(&self.members, &document.tasks)?;
+        let (candidate, added, removed, changed) =
+            merge_revision_tasks(&self.tasks, &document.tasks, fresh)?;
+        let next_revision = revision
+            .revision
+            .checked_add(1)
+            .ok_or_else(|| "team plan revision overflow".to_string())?;
+        let new_revision = PlanRevision {
+            revision: next_revision,
+            input_hash: revision.input_hash.clone(),
+            plan: plan.clone(),
+            reason: reason.to_string(),
+            added,
+            removed,
+            changed,
+        };
+        self.tasks = candidate;
+        self.plan_history.push(new_revision);
         self.recompute_states();
         Ok(self.public_board())
     }
@@ -917,6 +1115,324 @@ impl TeamBoard {
     }
 }
 
+fn validate_create_plan(
+    task_inputs: &[TaskInput],
+    plan: Option<&Value>,
+    input: Option<&Value>,
+) -> Result<(Option<Value>, Vec<PlanRevision>), String> {
+    match (plan, input) {
+        (None, None) => Ok((None, Vec::new())),
+        (Some(plan), Some(input)) => {
+            validate_plan_input(input)?;
+            let document = validate_plan_document(plan)?;
+            if document.tasks != task_inputs {
+                return Err("initial plan tasks must exactly match team tasks".into());
+            }
+            validate_task_scope(&document.tasks, input)?;
+            validate_read_only_mode(&document.tasks, input)?;
+            let added = document.tasks.iter().map(|task| task.id.clone()).collect();
+            let revision = PlanRevision {
+                revision: 1,
+                input_hash: input_hash(input),
+                plan: plan.clone(),
+                reason: "initial".to_string(),
+                added,
+                removed: Vec::new(),
+                changed: Vec::new(),
+            };
+            Ok((Some(input.clone()), vec![revision]))
+        }
+        _ => Err("plan and input must be provided together".into()),
+    }
+}
+
+fn validate_plan_document(plan: &Value) -> Result<PlanDocument, String> {
+    let document: PlanDocument = serde_json::from_value(plan.clone())
+        .map_err(|error| format!("invalid plan schema: {error}"))?;
+    if document.plan_version != PLAN_VERSION {
+        return Err(format!(
+            "unsupported planVersion: {}",
+            document.plan_version
+        ));
+    }
+    if document.tasks.is_empty() || document.tasks.len() > MAX_TASKS {
+        return Err("plan tasks must be between 1 and the team limit".into());
+    }
+    validate_plan_strings("outputs", &document.outputs)?;
+    validate_plan_strings("evidence", &document.evidence)?;
+    Ok(document)
+}
+
+fn validate_plan_strings(kind: &str, values: &[String]) -> Result<(), String> {
+    if values.len() > MAX_ACCEPTANCE {
+        return Err(format!("too many plan {kind} items"));
+    }
+    if values.iter().any(|item| item.len() > MAX_REASON_BYTES) {
+        return Err(format!("plan {kind} item exceeds size limit"));
+    }
+    Ok(())
+}
+
+fn validate_plan_input(input: &Value) -> Result<(), String> {
+    let object = input
+        .as_object()
+        .ok_or_else(|| "plan input must be an object".to_string())?;
+    let scope = object
+        .get("scope")
+        .and_then(Value::as_array)
+        .ok_or_else(|| "plan input requires a scope array".to_string())?;
+    if scope.is_empty() {
+        return Err("plan input scope must not be empty".into());
+    }
+    for item in scope {
+        let path = item
+            .as_str()
+            .ok_or_else(|| "plan input scope items must be strings".to_string())?;
+        validate_scope_path(path)?;
+    }
+    let mode = object
+        .get("mode")
+        .and_then(Value::as_str)
+        .ok_or_else(|| "plan input requires a mode".to_string())?;
+    if !matches!(mode, "review" | "implement") {
+        return Err("plan input mode must be review or implement".into());
+    }
+    if let Some(goal) = object.get("goal")
+        && !goal.is_string()
+    {
+        return Err("plan input goal must be a string".into());
+    }
+    if let Some(model) = object.get("model")
+        && !model.is_string()
+    {
+        return Err("plan input model must be a string".into());
+    }
+    validate_optional_strings(object, "constraints")?;
+    validate_optional_strings(object, "acceptance")?;
+    if let Some(distribution) = object.get("distribution") {
+        validate_distribution(distribution)?;
+    }
+    Ok(())
+}
+
+fn validate_optional_strings(
+    object: &serde_json::Map<String, Value>,
+    field: &str,
+) -> Result<(), String> {
+    let Some(value) = object.get(field) else {
+        return Ok(());
+    };
+    let items = value
+        .as_array()
+        .ok_or_else(|| format!("plan input {field} must be an array"))?;
+    if items.iter().any(|item| !item.is_string()) {
+        return Err(format!("plan input {field} items must be strings"));
+    }
+    Ok(())
+}
+
+fn validate_distribution(value: &Value) -> Result<(), String> {
+    let object = value
+        .as_object()
+        .ok_or_else(|| "plan input distribution must be an object".to_string())?;
+    let workers = object.get("workers").and_then(Value::as_u64);
+    let parallelism = object.get("parallelism").and_then(Value::as_u64);
+    if let Some(workers) = workers
+        && !(1..=16).contains(&workers)
+    {
+        return Err("plan input distribution workers must be 1..16".into());
+    }
+    if let Some(parallelism) = parallelism
+        && !(1..=16).contains(&parallelism)
+    {
+        return Err("plan input distribution parallelism must be 1..16".into());
+    }
+    if let (Some(workers), Some(parallelism)) = (workers, parallelism)
+        && parallelism > workers
+    {
+        return Err("plan input distribution parallelism exceeds workers".into());
+    }
+    Ok(())
+}
+
+fn validate_scope_path(raw: &str) -> Result<(), String> {
+    if raw.is_empty()
+        || raw.len() > MAX_PATH_BYTES
+        || raw.chars().any(char::is_control)
+        || raw.starts_with(['/', '\\'])
+        || raw.contains(':')
+    {
+        return Err("invalid scope path".into());
+    }
+    if raw == "." {
+        return Ok(());
+    }
+    let normalized = normalize_path(raw);
+    if normalized.is_empty()
+        || normalized
+            .iter()
+            .any(|component| component == ".." || component == ".git")
+    {
+        return Err("invalid scope path".into());
+    }
+    Ok(())
+}
+
+fn scope_components(input: &Value) -> Result<Vec<Vec<String>>, String> {
+    let scope = input
+        .as_object()
+        .and_then(|object| object.get("scope"))
+        .and_then(Value::as_array)
+        .ok_or_else(|| "plan input requires a scope array".to_string())?;
+    Ok(scope
+        .iter()
+        .filter_map(Value::as_str)
+        .map(|path| {
+            if path == "." {
+                Vec::new()
+            } else {
+                normalize_path(path)
+            }
+        })
+        .collect())
+}
+
+fn validate_task_scope(tasks: &[TaskInput], input: &Value) -> Result<(), String> {
+    let scopes = scope_components(input)?;
+    for task in tasks {
+        for path in &task.paths {
+            let components = normalize_path(path);
+            let allowed = scopes.iter().any(|scope| {
+                scope.is_empty() || (!components.is_empty() && components.starts_with(scope))
+            });
+            if !allowed {
+                return Err(format!(
+                    "task '{}' path '{path}' is outside input scope",
+                    task.id
+                ));
+            }
+        }
+    }
+    Ok(())
+}
+
+fn validate_read_only_mode(tasks: &[TaskInput], input: &Value) -> Result<(), String> {
+    let review = input
+        .as_object()
+        .and_then(|object| object.get("mode"))
+        .and_then(Value::as_str)
+        == Some("review");
+    if review && tasks.iter().any(|task| task.write) {
+        return Err("review mode plan cannot include write tasks".into());
+    }
+    Ok(())
+}
+
+fn is_revisable(task: &Task) -> bool {
+    matches!(task.state, TaskState::Blocked | TaskState::Ready)
+        && (task.attempt == 0 || (!task.write && task.verification_failures == 1))
+        && !task.orphan
+        && task.owner.is_none()
+}
+
+fn task_matches_input(task: &Task, input: &TaskInput) -> bool {
+    task.id == input.id
+        && task.title == input.title
+        && task.depends_on == input.depends_on
+        && task.role == input.role
+        && task.paths == input.paths
+        && task.acceptance == input.acceptance
+        && task.write == input.write
+        && task.priority == input.priority
+}
+
+type RevisionTasks = (Vec<Task>, Vec<String>, Vec<String>, Vec<String>);
+
+fn merge_revision_tasks(
+    old: &[Task],
+    inputs: &[TaskInput],
+    fresh: Vec<Task>,
+) -> Result<RevisionTasks, String> {
+    let old_map: BTreeMap<&str, &Task> = old.iter().map(|task| (task.id.as_str(), task)).collect();
+    let new_ids: BTreeSet<&str> = inputs.iter().map(|task| task.id.as_str()).collect();
+    let mut removed = Vec::new();
+    for task in old {
+        if !new_ids.contains(task.id.as_str()) {
+            if !is_revisable(task) || task.attempt != 0 {
+                return Err(format!("cannot remove non-pending task '{}'", task.id));
+            }
+            removed.push(task.id.clone());
+        }
+    }
+    let mut candidate = Vec::with_capacity(inputs.len());
+    let mut added = Vec::new();
+    let mut changed = Vec::new();
+    for (input, mut new_task) in inputs.iter().zip(fresh) {
+        if let Some(old_task) = old_map.get(input.id.as_str()) {
+            if !is_revisable(old_task) {
+                if !task_matches_input(old_task, input) {
+                    return Err(format!("cannot change non-pending task '{}'", input.id));
+                }
+                candidate.push((*old_task).clone());
+            } else if task_matches_input(old_task, input) {
+                candidate.push((*old_task).clone());
+            } else {
+                if old_task.attempt != 0 && new_task.write {
+                    return Err("cannot promote a retried task to writer".into());
+                }
+                new_task.verification_failures = old_task.verification_failures;
+                new_task.reasons.clone_from(&old_task.reasons);
+                new_task.attempt = old_task.attempt;
+                new_task.fence = old_task.fence;
+                new_task.version = old_task.version.saturating_add(1);
+                changed.push(input.id.clone());
+                candidate.push(new_task);
+            }
+        } else {
+            added.push(input.id.clone());
+            candidate.push(new_task);
+        }
+    }
+    Ok((candidate, added, removed, changed))
+}
+
+fn valid_hash(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn canonical_json(value: &Value) -> String {
+    match value {
+        Value::Null => "null".to_string(),
+        Value::Bool(flag) => flag.to_string(),
+        Value::Number(number) => number.to_string(),
+        Value::String(text) => serde_json::to_string(text).unwrap_or_default(),
+        Value::Array(items) => {
+            let parts: Vec<String> = items.iter().map(canonical_json).collect();
+            format!("[{}]", parts.join(","))
+        }
+        Value::Object(map) => {
+            let mut entries: Vec<(&String, &Value)> = map.iter().collect();
+            entries.sort_by(|left, right| left.0.cmp(right.0));
+            let parts: Vec<String> = entries
+                .iter()
+                .map(|(key, item)| {
+                    format!(
+                        "{}:{}",
+                        serde_json::to_string(key).unwrap_or_default(),
+                        canonical_json(item)
+                    )
+                })
+                .collect();
+            format!("{{{}}}", parts.join(","))
+        }
+    }
+}
+
+#[must_use]
+pub(crate) fn input_hash(input: &Value) -> String {
+    crate::team_host::digest_hex(canonical_json(input).as_bytes())
+}
+
 fn validate_members(input: &[MemberInput]) -> Result<Vec<Member>, String> {
     if input.is_empty() || input.len() > MAX_MEMBERS {
         return Err("members must be between 1 and the team limit".to_string());
@@ -1197,6 +1713,18 @@ fn public_task(task: &Task) -> Value {
         "reason": task.reason,
         "reasons": task.reasons,
         "orphan": task.orphan
+    })
+}
+
+fn public_revision(revision: &PlanRevision) -> Value {
+    json!({
+        "revision": revision.revision,
+        "inputHash": revision.input_hash,
+        "plan": revision.plan,
+        "reason": revision.reason,
+        "added": revision.added,
+        "removed": revision.removed,
+        "changed": revision.changed
     })
 }
 

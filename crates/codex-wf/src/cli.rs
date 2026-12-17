@@ -4,7 +4,11 @@ use crate::{
     runner::{self, RunConfig},
 };
 use clap::{Parser, Subcommand};
-use std::{path::PathBuf, sync::Arc};
+use std::{
+    io::Write,
+    path::{Path, PathBuf},
+    sync::Arc,
+};
 use wf_core::HostAdminBackend;
 use wf_store::state_root;
 
@@ -161,6 +165,15 @@ pub enum Command {
     TeamStage {
         run_id: String,
     },
+    /// Print reusable sanitized args for the explicit ultracode workflow without running it.
+    UltracodeTemplate {
+        /// Request implement mode instead of review mode.
+        #[arg(long)]
+        implement: bool,
+        /// Write the template to a new file instead of printing only.
+        #[arg(long, value_name = "FILE")]
+        output: Option<PathBuf>,
+    },
 }
 
 fn parse_generation(value: &str) -> Result<u32, String> {
@@ -237,6 +250,9 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
     #[cfg(windows)]
     if !matches!(cli.command, Command::Session { .. }) {
         crate::process_env::prepare()?;
+    }
+    if let Command::UltracodeTemplate { implement, output } = &cli.command {
+        return ultracode_template_cli(*implement, output.as_deref());
     }
     let root = state_root().map_err(|e| e.to_string())?;
     if dispatch_agent_control(&root, &cli.command).await? {
@@ -323,6 +339,7 @@ pub async fn dispatch(cli: Cli) -> Result<(), String> {
         Command::InspectAgent { .. }
         | Command::StopAgent { .. }
         | Command::RestartAgent { .. }
+        | Command::UltracodeTemplate { .. }
         | Command::SteerAgent { .. } => {}
     }
     Ok(())
@@ -508,6 +525,47 @@ async fn team_stage_cli(root: PathBuf, run_id: String) -> Result<(), String> {
         "{}",
         serde_json::to_string_pretty(&report).map_err(|e| e.to_string())?
     );
+    Ok(())
+}
+
+fn ultracode_template_cli(implement: bool, output: Option<&Path>) -> Result<(), String> {
+    let template = serde_json::json!({
+        "goal": "Describe the goal",
+        "scope": ["."],
+        "constraints": [],
+        "acceptance": ["Describe the acceptance criteria"],
+        "mode": if implement { "implement" } else { "review" },
+    });
+    let mut text = serde_json::to_string_pretty(&template).map_err(|error| error.to_string())?;
+    text.push('\n');
+    if let Some(path) = output {
+        write_new_template(path, &text)?;
+    }
+    print!("{text}");
+    Ok(())
+}
+
+fn write_new_template(path: &Path, text: &str) -> Result<(), String> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    if !parent.is_dir() {
+        return Err(format!(
+            "output parent directory does not exist: {}",
+            parent.display()
+        ));
+    }
+    wf_store::refuse_links(path).map_err(|error| error.to_string())?;
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(path)
+        .map_err(|error| format!("cannot create output file {}: {error}", path.display()))?;
+    file.write_all(text.as_bytes())
+        .map_err(|error| format!("cannot write output file {}: {error}", path.display()))?;
+    file.sync_all()
+        .map_err(|error| format!("cannot sync output file {}: {error}", path.display()))?;
     Ok(())
 }
 

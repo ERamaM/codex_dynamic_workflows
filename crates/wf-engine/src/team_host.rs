@@ -92,6 +92,9 @@ fn validate_plan(plan: &Value) -> Result<(), String> {
     {
         return Err("team snapshot plan must include members and tasks".into());
     }
+    if object.contains_key("plan") != object.contains_key("input") {
+        return Err("team snapshot plan and input must be provided together".into());
+    }
     Ok(())
 }
 
@@ -100,6 +103,7 @@ fn validate_plan(plan: &Value) -> Result<(), String> {
 /// Rejects invalid plans or oversized snapshots.
 pub fn encode_snapshot(board: &TeamBoard, plan: &Value) -> Result<HostRead, String> {
     validate_plan(plan)?;
+    board.validate_persisted()?;
     let board_value = serde_json::to_value(board).map_err(|error| error.to_string())?;
     let board_bytes = serde_json::to_vec(&board_value).map_err(|error| error.to_string())?;
     if board_bytes.len() > MAX_SNAPSHOT_BYTES {
@@ -172,6 +176,7 @@ pub(crate) fn decode_snapshot(read: &HostRead) -> Result<Option<TeamSnapshot>, S
     }
     let board: TeamBoard = serde_json::from_value(board_value.clone())
         .map_err(|error| format!("invalid team snapshot board: {error}"))?;
+    board.validate_persisted()?;
     Ok(Some(TeamSnapshot {
         board,
         plan: plan.clone(),
@@ -190,5 +195,5 @@ pub fn team_status(entries: &[JournalEntry]) -> Result<Option<Value>, String> {
             board = Some(snapshot.board);
         }
     }
-    Ok(board.map(|board| board.public_board()))
+    Ok(board.map(|board| board.summary_board()))
 }

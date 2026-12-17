@@ -247,8 +247,53 @@ const __teamBoardReply = board => {
   if (!__teamPlain(board) || !__isArray(board.members) || !__isArray(board.tasks)) {
     throw new __Error('team board reply is invalid');
   }
+  if (board.planHistory !== undefined && !__isArray(board.planHistory)) {
+    throw new __Error('team board planHistory is invalid');
+  }
   return board;
 };
+const __teamExactKeys = (value, expected) => {
+  if (!__teamPlain(value)) return false;
+  const keys = __keys(value);
+  if (keys.length !== expected.length) return false;
+  for (let index = 0; index < expected.length; index++) {
+    let found = false;
+    for (let keyIndex = 0; keyIndex < keys.length; keyIndex++) {
+      if (keys[keyIndex] === expected[index]) {
+        found = true;
+        break;
+      }
+    }
+    if (!found) return false;
+  }
+  return true;
+};
+const __teamStringArray = items => {
+  if (!__isArray(items)) return false;
+  for (let index = 0; index < items.length; index++) {
+    if (typeof items[index] !== 'string') return false;
+  }
+  return true;
+};
+const __teamFinding = finding => {
+  if (!__teamExactKeys(finding, ['file', 'startLine', 'endLine', 'fingerprint', 'scenario', 'evidence'])) return false;
+  if (typeof finding.file !== 'string' || typeof finding.fingerprint !== 'string'
+    || typeof finding.scenario !== 'string' || typeof finding.evidence !== 'string') return false;
+  return __isInteger(finding.startLine) && __isInteger(finding.endLine)
+    && finding.startLine >= 0 && finding.endLine >= finding.startLine;
+};
+const __teamAuditResult = text => {
+  let value;
+  try { value = __parse(text); } catch { return false; }
+  if (!__teamExactKeys(value, ['inspected', 'findings', 'testsPassed', 'sampled'])) return false;
+  if (!__teamStringArray(value.inspected) || !__isArray(value.findings)) return false;
+  if (typeof value.testsPassed !== 'boolean' || typeof value.sampled !== 'boolean') return false;
+  for (let index = 0; index < value.findings.length; index++) {
+    if (!__teamFinding(value.findings[index])) return false;
+  }
+  return true;
+};
+const __teamHasPlan = board => __isArray(board.planHistory) && board.planHistory.length > 0;
 const __teamFindMember = (board, memberId) => {
   for (let index = 0; index < board.members.length; index++) {
     const member = board.members[index];
@@ -400,6 +445,10 @@ const __teamFacade = () => {
       await worker.fail(task, fence, 'write task did not return an isolated worktree');
       throw new __Error(`team task ${task} did not verify isolated worktree isolation`);
     }
+    if (__teamHasPlan(snapshot) && !__teamAuditResult(value.result)) {
+      await worker.fail(task, fence, 'invalid structured audit result');
+      throw new __Error(`team task ${task} returned an invalid audit result`);
+    }
     await worker.complete(task, fence, value.result, value.evidence, report.agentId);
     await __teamAck(worker, seqs, actor, cursors);
     return {result: value.result, evidence: value.evidence, fence};
@@ -447,14 +496,42 @@ const __teamFacade = () => {
     await worker.verify(task, token, false, reason);
     return {approved: false, reason};
   };
-  return __freeze({board, cancel, reassign, member, work, review});
+  const revise = async (plan, reason) => {
+    if (!__teamPlain(plan)) throw new __TypeError('team revise plan must be an object');
+    const updated = await __teamRequest(__teamCoordinator, {
+      op: 'revise',
+      plan,
+      reason: __teamText(reason, 'reason'),
+    });
+    return __teamBoardReply(updated);
+  };
+  return __freeze({board, cancel, reassign, member, work, review, revise});
 };
 const team = __freeze({
   create: async options => {
-    __teamKeys(options, ['members', 'tasks'], 'team.create options');
+    __teamKeys(options, ['members', 'tasks', 'plan', 'input'], 'team.create options');
     if (!__isArray(options.members)) throw new __TypeError('team.create members must be an array');
     if (!__isArray(options.tasks)) throw new __TypeError('team.create tasks must be an array');
-    await __teamRequest(__teamCoordinator, {op: 'create', members: options.members, tasks: options.tasks});
+    const hasPlan = options.plan !== undefined;
+    const hasInput = options.input !== undefined;
+    if (hasPlan !== hasInput) {
+      throw new __TypeError('team.create plan and input must be provided together');
+    }
+    const request = {op: 'create', members: options.members, tasks: options.tasks};
+    if (hasPlan) {
+      if (!__teamPlain(options.plan)) throw new __TypeError('team.create plan must be an object');
+      if (!__teamPlain(options.input)) throw new __TypeError('team.create input must be an object');
+      request.plan = options.plan;
+      request.input = options.input;
+    }
+    await __teamRequest(__teamCoordinator, request);
+    return __teamFacade();
+  },
+  resumePlan: async input => {
+    if (!__teamPlain(input)) throw new __TypeError('team.resumePlan input must be an object');
+    const reply = await __teamRequest(__teamCoordinator, {op: 'resumePlan', input});
+    if (reply === null || reply === undefined) return null;
+    __teamBoardReply(reply);
     return __teamFacade();
   },
 });

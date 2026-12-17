@@ -350,6 +350,15 @@ async fn web_ui_serves_team_board_summary_without_private_messages_and_dashboard
         "textContent",
         "pending",
         "dependsOn",
+        "team-progress",
+        "team-plan-history",
+        "renderPlanHistory",
+        "planHistory",
+        "Revision ",
+        "Reason: ",
+        "added",
+        "removed",
+        "changed",
     ] {
         assert!(PAGE.contains(needle), "missing {needle}");
     }

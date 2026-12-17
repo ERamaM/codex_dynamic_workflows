@@ -305,6 +305,11 @@ const CASES: &[(&str, wf_core::SandboxMode, &str)] = &[
         wf_core::SandboxMode::ReadOnly,
         r#"{"question":"Where is parsing implemented?","areas":["src"]}"#,
     ),
+    (
+        "ultracode",
+        wf_core::SandboxMode::WorkspaceWrite,
+        r#"{"goal":"Audit parser","scope":["src"],"constraints":["stay local"],"acceptance":["tests pass"],"mode":"review"}"#,
+    ),
 ];
 
 #[test]
@@ -647,6 +652,135 @@ async fn refactor_worktrees_preserves_worktrees_and_reports_conflicts_explicitly
         backend.requests.lock().unwrap().last().unwrap().sandbox,
         wf_core::SandboxMode::ReadOnly
     );
+}
+
+fn ultracode_args(mode: &str) -> serde_json::Value {
+    serde_json::json!({
+        "goal":"Audit parser",
+        "scope":["src"],
+        "constraints":["stay local"],
+        "acceptance":["tests pass"],
+        "mode":mode
+    })
+}
+
+fn ultracode_request(cwd: &std::path::Path, args: serde_json::Value) -> RunWorkflowRequest {
+    RunWorkflowRequest {
+        name: Some("ultracode".into()),
+        args: Some(args),
+        cwd: Some(cwd.into()),
+        ..RunWorkflowRequest::default()
+    }
+}
+
+#[test]
+fn ultracode_review_narrows_sandbox_ceiling_in_preview_and_launch_without_default_budget() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("state");
+    let cwd = temp.path().join("repo");
+    std::fs::create_dir(&cwd).unwrap();
+    let review =
+        inspect_workflow(&root, ultracode_request(&cwd, ultracode_args("review"))).unwrap();
+    assert!(
+        review.preview.contains("Sandbox ceiling: ReadOnly"),
+        "{}",
+        review.preview
+    );
+    assert!(
+        !review.preview.contains("WorkspaceWrite"),
+        "{}",
+        review.preview
+    );
+    let id = review.launch(|_| Ok(42)).unwrap();
+    let dir = codex_wf::commands::select_run(&root, Some(&id)).unwrap();
+    assert_eq!(
+        codex_wf::runner::RunConfig::load(&dir).unwrap().budget,
+        None
+    );
+    let meta: wf_engine::WorkflowMeta =
+        codex_wf::runner::read_json(&dir.path().join("meta.json")).unwrap();
+    assert_eq!(meta.sandbox, wf_core::SandboxMode::ReadOnly);
+    assert!(
+        codex_wf::commands::preview(&dir, false)
+            .unwrap()
+            .contains("Sandbox ceiling: ReadOnly")
+    );
+
+    let implement =
+        inspect_workflow(&root, ultracode_request(&cwd, ultracode_args("implement"))).unwrap();
+    assert!(
+        implement
+            .preview
+            .contains("Sandbox ceiling: WorkspaceWrite"),
+        "{}",
+        implement.preview
+    );
+}
+
+#[test]
+fn ultracode_rejects_invalid_invocation_args_before_creating_any_run() {
+    use serde_json::json;
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("state");
+    let cwd = temp.path().join("repo");
+    std::fs::create_dir(&cwd).unwrap();
+    let invalid = [
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","budget":100}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"mode":"review"}),
+        json!({"goal":"","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":[],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":["../escape"],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":["/absolute"],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":["C:\\secret"],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":[3],"constraints":[],"acceptance":["tests"],"mode":"review"}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":[],"mode":"review"}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"plan"}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":0,"parallelism":1}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":4,"parallelism":5}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":17,"parallelism":17}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":4}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":4,"parallelism":2,"extra":true}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":4.5,"parallelism":2}}),
+        json!({"goal":"Audit","scope":["src"],"constraints":[],"acceptance":["tests"],"mode":"review","model":42}),
+    ];
+    for args in &invalid {
+        let error = inspect_workflow(&root, ultracode_request(&cwd, args.clone()));
+        assert!(error.is_err(), "{args}");
+        assert_eq!(codex_wf::commands::list_runs(&root).unwrap().len(), 0);
+    }
+    let valid = inspect_workflow(
+        &root,
+        ultracode_request(
+            &cwd,
+            json!({"goal":"Audit","scope":["."],"constraints":[],"acceptance":["tests"],"mode":"review","distribution":{"workers":4,"parallelism":2},"model":"fixture-model"}),
+        ),
+    );
+    assert!(valid.is_ok());
+}
+
+#[test]
+fn ultracode_registered_builtin_dry_run_validates_without_launching() {
+    let temp = tempfile::tempdir().unwrap();
+    let root = temp.path().join("state");
+    let cwd = temp.path().join("repo");
+    std::fs::create_dir(&cwd).unwrap();
+    let prepared = inspect_workflow(
+        &root,
+        RunWorkflowRequest {
+            dry_run: true,
+            ..ultracode_request(&cwd, ultracode_args("review"))
+        },
+    )
+    .unwrap();
+    let snapshot = prepared.dry_run();
+    assert_eq!(snapshot["dryRun"].as_bool(), Some(true));
+    assert!(
+        snapshot["preview"]
+            .as_str()
+            .unwrap()
+            .contains("Sandbox ceiling: ReadOnly")
+    );
+    assert_eq!(codex_wf::commands::list_runs(&root).unwrap().len(), 0);
 }
 
 #[tokio::test]

@@ -1,5 +1,9 @@
 # Verificación final
 
+## M18 · Planificación adaptativa
+
+Planificación explícita, revisión, control y plantillas. CI offline Windows y WSL superada, con una repetición por timeout MCP en WSL. [Evidencia](evidence/v3/M18.md).
+
 ## M17 · Equipos y tareas compartidas
 
 Tablero de equipo, mensajes, operaciones con concesión y staging privado de tareas verificadas. `cargo xtask ci` correcto en Windows (721) y Linux (730). Sin ejecutar órdenes del proyecto de destino. [Evidencia](evidence/v3/M17.md).

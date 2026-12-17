@@ -153,6 +153,8 @@ fn remove_plugin_assets(
         "skills/loop",
         "skills/code-review/agents",
         "skills/code-review",
+        "skills/ultracode/agents",
+        "skills/ultracode",
         "skills",
         ".codex-plugin",
     ] {
@@ -192,6 +194,8 @@ fn remove_assets(
         "skills/loop",
         "skills/code-review/agents",
         "skills/code-review",
+        "skills/ultracode/agents",
+        "skills/ultracode",
     ] {
         let _ = fs::remove_dir(paths.codex_home.join(relative));
     }

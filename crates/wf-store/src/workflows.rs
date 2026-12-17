@@ -16,6 +16,12 @@ pub enum Scope {
     Builtin,
 }
 pub const CODE_REVIEW_WORKFLOW: &str = include_str!("../../../assets/workflows/code-review.js");
+const RESERVED_WORKFLOW_NAMES: &[&str] = &["ultracode"];
+fn is_reserved_workflow_name(name: &str) -> bool {
+    RESERVED_WORKFLOW_NAMES
+        .iter()
+        .any(|reserved| name.eq_ignore_ascii_case(reserved))
+}
 pub const BUILTIN_WORKFLOWS: &[(&str, &str)] = &[
     (
         "bug-hunt",
@@ -33,6 +39,10 @@ pub const BUILTIN_WORKFLOWS: &[(&str, &str)] = &[
     (
         "test-coverage",
         include_str!("../../../assets/workflows/test-coverage.js"),
+    ),
+    (
+        "ultracode",
+        include_str!("../../../assets/workflows/ultracode.js"),
     ),
 ];
 
@@ -198,11 +208,16 @@ impl Workflows {
         }
         Self::scan(&self.root.join("workflows"), Scope::Personal, &mut found)?;
         for &(name, source) in BUILTIN_WORKFLOWS {
-            found.entry(name.into()).or_insert_with(|| SavedWorkflow {
+            let workflow = SavedWorkflow {
                 name: name.into(),
                 source: WorkflowSourceRef::Builtin(source),
                 scope: Scope::Builtin,
-            });
+            };
+            if is_reserved_workflow_name(name) {
+                found.insert(name.to_lowercase(), workflow);
+            } else {
+                found.entry(name.into()).or_insert(workflow);
+            }
         }
         Ok(found.into_values().collect())
     }
@@ -237,6 +252,9 @@ impl Workflows {
                 continue;
             }
             let key = name.to_lowercase();
+            if is_reserved_workflow_name(&key) {
+                continue;
+            }
             if !local_names.insert(key.clone()) {
                 return Err(StoreError::InvalidPath(format!(
                     "ambiguous workflow {key} in {}",
@@ -263,6 +281,11 @@ impl Workflows {
             .and_then(serde_json::Value::as_str)
             .ok_or_else(|| StoreError::InvalidPath("meta.name missing".into()))?;
         validate_name(name)?;
+        if is_reserved_workflow_name(name) {
+            return Err(StoreError::InvalidPath(format!(
+                "workflow name is reserved: {name}"
+            )));
+        }
         let dir = match scope {
             Scope::Project => cwd.join(".codex-wf/workflows"),
             Scope::Personal => self.root.join("workflows"),
@@ -340,4 +363,47 @@ pub fn find_workflows(cwd: &Path) -> Result<Vec<SavedWorkflow>, StoreError> {
 /// Reports invalid names, links and existing targets. Rename the workflow to save another version.
 pub fn save_workflow(run: &RunDir, scope: Scope, cwd: &Path) -> Result<PathBuf, StoreError> {
     Workflows::new(crate::state_root()?).save(run, scope, cwd)
+}
+
+#[cfg(test)]
+#[allow(clippy::unwrap_used)] // Temporary workspace fixtures and assertions only.
+mod tests {
+    use super::*;
+
+    #[test]
+    fn reserved_ultracode_shadow_is_not_selected_and_cannot_be_saved() {
+        let root = tempfile::tempdir().unwrap();
+        let personal = tempfile::tempdir().unwrap();
+        fs::create_dir(root.path().join(".git")).unwrap();
+        let dir = root.path().join(".codex-wf/workflows");
+        fs::create_dir_all(&dir).unwrap();
+        let shadow = dir.join("Ultracode.js");
+        fs::write(&shadow, "return 'shadow';").unwrap();
+        let workflows = Workflows::new(personal.path().into());
+        let found = workflows.find(root.path()).unwrap();
+        let ultracode = found
+            .iter()
+            .find(|workflow| workflow.name.eq_ignore_ascii_case("ultracode"));
+        if let Some(workflow) = ultracode {
+            assert_eq!(workflow.scope, Scope::Builtin);
+            assert!(!workflow.source.read_text().unwrap().contains("shadow"));
+        }
+        let builtin_registered = BUILTIN_WORKFLOWS
+            .iter()
+            .any(|(name, _)| name.eq_ignore_ascii_case("ultracode"));
+        assert!(ultracode.is_some() || !builtin_registered);
+
+        fs::remove_file(&shadow).unwrap();
+        let run = RunDir::create(root.path(), "save-ultracode").unwrap();
+        fs::write(
+            run.path().join("meta.json"),
+            serde_json::to_vec(&serde_json::json!({"name":"ULTRACODE"})).unwrap(),
+        )
+        .unwrap();
+        fs::write(run.script_path(), "return 1;").unwrap();
+        assert!(workflows.save(&run, Scope::Project, root.path()).is_err());
+        assert!(workflows.save(&run, Scope::Personal, root.path()).is_err());
+        assert!(!dir.join("ULTRACODE.js").exists());
+        assert!(!personal.path().join("workflows").exists());
+    }
 }

@@ -57,7 +57,7 @@ wf="$PWD/target/debug/codex-wf"
 "$wf" doctor
 ```
 
-`install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, monitor, loop y code-review; conserva
+`install` respalda config.toml, copia su binario, registra MCP y copia las skills workflow, ultracode, monitor, loop y code-review; conserva
 comentarios/entradas ajenas y rechaza colisiones o archivos propios editados.
 No reutiliza codex-dynamic-workflows. Para generar un paquete de plugin local
 sin tocar `config.toml`, indícalo con una ruta explícita:
@@ -414,6 +414,65 @@ parches truncados se reflejan en `coverage` y en el estado `incomplete`.
 Para comprobar si un parche conservado se puede aplicar, usa
 `codex-wf apply <runId> <agentId> --check`. La aplicación se hace con
 `codex-wf apply <runId> <agentId>`.
+
+## Planificación adaptativa: ultracode (M18)
+
+La skill `ultracode` solo actúa cuando el usuario la pide explícitamente
+(`$ultracode` o «ejecuta el workflow ultracode»). Explicaciones, preguntas como
+«explica ultracode», ejemplos citados, nombres de archivo, hooks o conversación
+ordinaria no lanzan nada. El workflow integrado se invoca con `workflow_run`,
+`name: "ultracode"`, `cwd` absoluto y `args` como objeto JSON real; consulta
+antes `workflow_capabilities` y, si solo hay herramientas legacy, usa
+`workflow_prepare` y `workflow_start` con la misma vista previa.
+
+Los argumentos admitidos son exactamente `goal` (texto), `scope` (lista no vacía
+de rutas relativas al repositorio, archivos o directorios, incluido `.`),
+`constraints` (lista de textos), `acceptance` (lista no vacía), `mode` (`review`
+o `implement`) y, opcionalmente, `distribution`
+(`{"workers":1..16,"parallelism":1..16}` con `parallelism <= workers`) y `model`.
+Omite `model` salvo elección del usuario y no añadas `budget` salvo que pida un
+límite explícito de tokens; por defecto queda desactivado.
+
+El workflow declara `workspace-write` y el host lo reduce a `read-only` en
+`mode: "review"`. En `mode: "implement"`, las escrituras se aíslan en worktrees y
+nunca se aplican solas: para integrar cambios verificados usa
+`codex-wf team-stage <runId>` o `codex-wf apply <runId> <agentId>` de forma
+explícita. El informe final incluye `verdict` (`complete` o `incomplete`),
+`coverage`, `findings` con archivo, líneas, huella, escenario y evidencia,
+`attempts`, `omissions`, `cost` (desconocido no es cero), `testsPassed`,
+muestreo y `planHistory` con revisiones y motivos. Un test fallido, una
+contradicción sin resolver o el muestreo impiden `complete`.
+
+Durante la ejecución puedes usar los controles M16 con `workflow_control`:
+`inspect_agent` muestra `canSteer`, `reason`, `agent_id` y `generation`;
+`steer_agent` envía 1..8192 bytes UTF-8 y devuelve `accepted`, `unsupported`,
+`uncertain` o `rejected` (no reenvíes `uncertain`); `stop_agent` y
+`restart_agent` se comportan como en la sección anterior.
+
+Los ejemplos son argumentos JSON reales, no scripts: `docs/ultracode-audit.json`
+(auditoría en solo lectura) y `docs/ultracode-implement.json` (implementación
+con pruebas primero y revisión). Desde PowerShell o WSL:
+
+```powershell
+$json = Get-Content .\docs\ultracode-audit.json -Raw -Encoding UTF8
+$id = & $wf run --name ultracode --args $json
+& $wf watch $id
+```
+
+```bash
+id=$("$wf" run --name ultracode --args "$(cat docs/ultracode-audit.json)")
+"$wf" watch "$id"
+```
+
+Cambia `ultracode-audit.json` por `ultracode-implement.json` para el ejemplo de
+implementación con test previo. En MCP pasa el contenido como objeto JSON en
+`workflow_run`.
+
+### Guardar una plantilla (opcional)
+
+Usa `codex-wf ultracode-template [--implement] [--output FILE]` solo por petición
+expresa. Exporta argumentos de ejemplo sin ejecutar el flujo ni copiar datos
+de un run. `workflow_save` guarda scripts y no se usa para estos argumentos.
 
 ## Equipos (M17)
 

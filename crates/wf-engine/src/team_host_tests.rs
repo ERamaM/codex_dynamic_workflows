@@ -302,3 +302,231 @@ async fn team_status_rejects_corrupt_snapshots() {
 fn team_status_returns_none_without_team_snapshots() {
     assert_eq!(team_status(&[]).unwrap(), None);
 }
+
+fn m18_input(mode: &str) -> Value {
+    json!({
+        "goal": "audit module",
+        "scope": ["src"],
+        "constraints": ["offline"],
+        "acceptance": ["findings"],
+        "mode": mode
+    })
+}
+
+fn m18_task(id: &str, title: &str) -> Value {
+    json!({
+        "id": id,
+        "title": title,
+        "dependsOn": [],
+        "role": "worker",
+        "paths": ["src/lib.rs"],
+        "acceptance": ["ok"],
+        "write": false
+    })
+}
+
+#[allow(clippy::needless_pass_by_value)] // Tests pass temporary JSON fixtures directly.
+fn m18_plan(tasks: Value) -> Value {
+    json!({
+        "planVersion": 1,
+        "tasks": tasks,
+        "outputs": ["SECRET_PLAN_OUTPUT"],
+        "evidence": ["test log"],
+        "stop": false
+    })
+}
+
+#[allow(clippy::needless_pass_by_value)] // Tests pass temporary JSON fixtures directly.
+fn m18_create(tasks: Value, input: &Value) -> Value {
+    let plan = m18_plan(tasks.clone());
+    json!({
+        "op": "create",
+        "members": [
+            {"id": "w1", "agentType": "worker"},
+            {"id": "w2", "agentType": "worker"}
+        ],
+        "tasks": tasks,
+        "plan": plan,
+        "input": input
+    })
+}
+
+#[tokio::test]
+async fn m18_revisions_are_durable_sanitized_and_recoverable() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "team-m18").unwrap();
+    let sink = Arc::new(RunSink::acquire(&dir).unwrap());
+    let scheduler = Scheduler::new(Arc::new(FakeBackend::new(vec![])), Limits::default(), None)
+        .unwrap()
+        .with_sink(sink);
+    let input = m18_input("implement");
+    let initial_tasks = json!([m18_task("t1", "Task one")]);
+    let created = call(
+        &scheduler,
+        "@coordinator",
+        m18_create(initial_tasks, &input),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["planHistory"].as_array().unwrap().len(), 1);
+    let revised_tasks = json!([m18_task("t1", "Task one"), m18_task("t2", "Task two")]);
+    let revised = call(
+        &scheduler,
+        "@coordinator",
+        json!({
+            "op": "revise",
+            "plan": m18_plan(revised_tasks),
+            "reason": "add follow-up"
+        }),
+    )
+    .await
+    .unwrap();
+    let history = revised["planHistory"].as_array().unwrap();
+    assert_eq!(history.len(), 2);
+    assert_eq!(history[1]["added"], json!(["t2"]));
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    assert!(journal_team_reads(&entries).len() >= 2);
+    let status = team_status(&entries).unwrap().unwrap();
+    let public_history = status["planHistory"].as_array().unwrap();
+    assert_eq!(public_history.len(), 2);
+    assert!(
+        public_history
+            .iter()
+            .all(|entry| entry.get("plan").is_none())
+    );
+    assert!(!status.to_string().contains("SECRET_PLAN_OUTPUT"));
+
+    let policy = ReusePolicy::from_journal(&entries).unwrap();
+    let resumed = Scheduler::new(Arc::new(FakeBackend::new(vec![])), Limits::default(), None)
+        .unwrap()
+        .with_reuse(policy)
+        .unwrap();
+    let resumed_board = call(
+        &resumed,
+        "@coordinator",
+        json!({"op": "resumePlan", "input": input.clone()}),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resumed_board["planHistory"].as_array().unwrap().len(), 2);
+    assert_eq!(
+        resumed_board["planHistory"][0]["plan"]["outputs"][0],
+        "SECRET_PLAN_OUTPUT"
+    );
+    let mut mismatch = input;
+    mismatch["goal"] = json!("different");
+    let error = call(
+        &resumed,
+        "@coordinator",
+        json!({"op": "resumePlan", "input": mismatch}),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, HostError::Catchable(message) if message.contains("hash")));
+}
+
+#[tokio::test]
+async fn m18_read_only_ceiling_rejects_plan_writes_and_revisions() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "team-m18-ceiling").unwrap();
+    let scheduler = Scheduler::new(Arc::new(FakeBackend::new(vec![])), Limits::default(), None)
+        .unwrap()
+        .with_sink(Arc::new(RunSink::acquire(&dir).unwrap()))
+        .with_agent_types(Arc::new(TestTypes), wf_core::SandboxMode::ReadOnly);
+    let input = m18_input("implement");
+    let mut write_task = m18_task("w1", "Write");
+    write_task["write"] = json!(true);
+    let error = call(
+        &scheduler,
+        "@coordinator",
+        m18_create(json!([write_task]), &input),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, HostError::Catchable(message) if message.contains("read-only")));
+
+    let created = call(
+        &scheduler,
+        "@coordinator",
+        m18_create(json!([m18_task("t1", "Read")]), &input),
+    )
+    .await
+    .unwrap();
+    assert_eq!(created["planHistory"].as_array().unwrap().len(), 1);
+    let mut added_write = m18_task("w2", "Write later");
+    added_write["write"] = json!(true);
+    let tasks = json!([m18_task("t1", "Read"), added_write]);
+    let error = call(
+        &scheduler,
+        "@coordinator",
+        json!({"op": "revise", "plan": m18_plan(tasks), "reason": "escalate"}),
+    )
+    .await
+    .unwrap_err();
+    assert!(matches!(error, HostError::Catchable(message) if message.contains("read-only")));
+}
+
+#[tokio::test]
+async fn m18_js_facade_creates_revises_and_resumes_with_matching_input() {
+    let root = tempfile::tempdir().unwrap();
+    let dir = RunDir::create(root.path(), "team-m18-js").unwrap();
+    let scheduler = Scheduler::new(Arc::new(FakeBackend::new(vec![])), Limits::default(), None)
+        .unwrap()
+        .with_sink(Arc::new(RunSink::acquire(&dir).unwrap()));
+    let source = r"
+export const meta={name:'m18-js',description:'test'};
+const plan={planVersion:1,tasks:[{id:'t1',title:'Task one',dependsOn:[],role:'worker',paths:['src/lib.rs'],acceptance:['ok'],write:false}],outputs:[],evidence:[],stop:false};
+if (await team.resumePlan(args) !== null) throw new Error('expected no team');
+const t=await team.create({members:[{id:'w1',agentType:'worker'}],tasks:plan.tasks,plan,input:args});
+const first=await t.board();
+if (first.planHistory.length !== 1 || first.planHistory[0].revision !== 1) throw new Error('bad initial history');
+const revisedPlan={planVersion:1,tasks:[...plan.tasks,{id:'t2',title:'Task two',dependsOn:[],role:'worker',paths:['src/lib.rs'],acceptance:['ok'],write:false}],outputs:[],evidence:[],stop:false};
+const revised=await t.revise(revisedPlan,'add second');
+if (revised.planHistory.length !== 2 || revised.planHistory[1].added[0] !== 't2') throw new Error('bad revision');
+return {revisions:revised.planHistory.length,added:revised.planHistory[1].added[0]};
+";
+    let output = run_workflow(
+        RunInput {
+            root_identity: None,
+            script: parse_script(source).unwrap(),
+            args: m18_input("implement"),
+            budget_total: None,
+            limits: Limits::default(),
+        },
+        Arc::new(scheduler),
+    )
+    .await;
+    assert_eq!(output.status, RunStatus::Completed, "{output:?}");
+    assert_eq!(output.result, json!({"revisions": 2, "added": "t2"}));
+    let entries = wf_store::read_journal(dir.journal_path()).unwrap();
+    let policy = ReusePolicy::from_journal(&entries).unwrap();
+    let resumed = Scheduler::new(Arc::new(FakeBackend::new(vec![])), Limits::default(), None)
+        .unwrap()
+        .with_reuse(policy)
+        .unwrap();
+    let resume_source = r"
+export const meta={name:'m18-js-resume',description:'test'};
+const t=await team.resumePlan(args);
+if (t === null) throw new Error('expected recovered team');
+const board=await t.board();
+if (board.planHistory.length !== 2) throw new Error('bad recovered history');
+return {revisions:board.planHistory.length,tasks:board.tasks.length};
+";
+    let resumed_output = run_workflow(
+        RunInput {
+            root_identity: None,
+            script: parse_script(resume_source).unwrap(),
+            args: m18_input("implement"),
+            budget_total: None,
+            limits: Limits::default(),
+        },
+        Arc::new(resumed),
+    )
+    .await;
+    assert_eq!(
+        resumed_output.status,
+        RunStatus::Completed,
+        "{resumed_output:?}"
+    );
+    assert_eq!(resumed_output.result, json!({"revisions": 2, "tasks": 2}));
+}

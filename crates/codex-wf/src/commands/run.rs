@@ -20,8 +20,8 @@ pub fn prepare_run(root: &Path, source: &str, config: &RunConfig) -> Result<RunD
             .as_deref()
             .and_then(Path::extension)
             .is_some_and(|ext| ext.eq_ignore_ascii_case("ts"));
-    let script = parse_script_with_hint(source, typescript).map_err(|e| e.to_string())?;
-    script.meta.validate_args(&config.args)?;
+    let mut script = parse_script_with_hint(source, typescript).map_err(|e| e.to_string())?;
+    crate::workflow_policy::apply_invocation_policy(&mut script.meta, &config.args)?;
     if !config.cwd.is_absolute() || !config.cwd.is_dir() {
         return Err("cwd must be an existing absolute directory".into());
     }
@@ -90,8 +90,10 @@ fn preview_inner(
     resume: bool,
     original: Option<&RunDir>,
 ) -> Result<(String, PreparedReferences), String> {
-    let meta: wf_engine::WorkflowMeta = crate::runner::read_json(&dir.path().join("meta.json"))?;
+    let mut meta: wf_engine::WorkflowMeta =
+        crate::runner::read_json(&dir.path().join("meta.json"))?;
     let cfg = RunConfig::load(dir)?;
+    crate::workflow_policy::apply_invocation_policy(&mut meta, &cfg.args)?;
     let root = dir
         .path()
         .parent()
@@ -125,6 +127,9 @@ pub(crate) fn preview_data(
     source: &str,
     original: Option<&RunDir>,
 ) -> Result<(String, PreparedReferences), String> {
+    let mut effective = meta.clone();
+    crate::workflow_policy::apply_invocation_policy(&mut effective, &cfg.args)?;
+    let meta = &effective;
     let mut text = format!(
         "{}\n{}\nSandbox ceiling: {:?}\nScript: {}\nWorking directory: {}\nBudget (tokens): {}\nPhases: {}\n",
         meta.name,

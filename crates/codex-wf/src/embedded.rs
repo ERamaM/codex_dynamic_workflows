@@ -8,6 +8,8 @@ pub const CODE_REVIEW_WORKFLOW: &str = wf_store::CODE_REVIEW_WORKFLOW;
 pub use wf_store::BUILTIN_WORKFLOWS;
 pub const CODE_REVIEW_SKILL: &str = include_str!("../../../skills/code-review/SKILL.md");
 pub const CODE_REVIEW_POLICY: &str = include_str!("../../../skills/code-review/agents/openai.yaml");
+pub const ULTRACODE_SKILL: &str = include_str!("../../../skills/ultracode/SKILL.md");
+pub const ULTRACODE_POLICY: &str = include_str!("../../../skills/ultracode/agents/openai.yaml");
 pub const AGENT_TYPES: &[(&str, &str)] = &[
     (
         "general-purpose",

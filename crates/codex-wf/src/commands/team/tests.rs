@@ -154,6 +154,83 @@ fn manifests(root: &Path) -> Vec<PathBuf> {
 }
 
 #[test]
+fn sanitize_board_bounds_and_redacts_plan_history_and_private_data() {
+    let hash = "a".repeat(64);
+    let entries: Vec<Value> = (0..10)
+        .map(|index| {
+            json!({
+                "revision": index + 1,
+                "inputHash": hash,
+                "plan": {
+                    "goal": "PRIVATE_GOAL_CANARY",
+                    "tasks": [{"id":"secret-task","acceptance":["PRIVATE_ACCEPTANCE_CANARY"]}]
+                },
+                "reason": format!("revision {} {}", index + 1, "x".repeat(2000)),
+                "added": (0..100).map(|id| format!("task-{id}-{}", "y".repeat(200))).collect::<Vec<_>>(),
+                "removed": ["task-removed"],
+                "changed": ["task-changed"],
+                "private": "PRIVATE_FIELD_CANARY"
+            })
+        })
+        .collect();
+    let board = sanitize_board(json!({
+        "tasks": [{
+            "id": "task-1",
+            "state": "done",
+            "result": "PRIVATE_RESULT_CANARY",
+            "evidence": ["PRIVATE_EVIDENCE_CANARY"],
+            "reason": "PRIVATE_REASON_CANARY"
+        }],
+        "members": [{"id": "member-1", "agentType": "worker"}],
+        "pending": {"member-1": 0},
+        "messages": [{"body": "PRIVATE_MESSAGE_CANARY"}],
+        "planHistory": entries,
+        "private": "PRIVATE_ROOT_CANARY"
+    }));
+    let encoded = board.to_string();
+    for canary in [
+        "PRIVATE_GOAL_CANARY",
+        "PRIVATE_ACCEPTANCE_CANARY",
+        "PRIVATE_FIELD_CANARY",
+        "PRIVATE_RESULT_CANARY",
+        "PRIVATE_EVIDENCE_CANARY",
+        "PRIVATE_REASON_CANARY",
+        "PRIVATE_MESSAGE_CANARY",
+        "PRIVATE_ROOT_CANARY",
+    ] {
+        assert!(!encoded.contains(canary), "{encoded}");
+    }
+    let history = board["planHistory"].as_array().unwrap();
+    assert_eq!(history.len(), MAX_PLAN_HISTORY_REVISIONS);
+    assert_eq!(history[0]["revision"], 7);
+    assert_eq!(history[0]["inputHash"], hash);
+    assert!(history[0].get("plan").is_none());
+    assert!(history[0].get("private").is_none());
+    assert_eq!(history[0]["removed"], json!(["task-removed"]));
+    let reason = history[0]["reason"].as_str().unwrap();
+    assert!(!reason.contains('\u{0}'));
+    assert!(reason.len() <= MAX_PLAN_REASON_BYTES);
+    let added = history[0]["added"].as_array().unwrap();
+    assert_eq!(added.len(), MAX_PLAN_CHANGE_IDS);
+    assert!(
+        added
+            .iter()
+            .all(|id| id.as_str().unwrap().len() <= MAX_PLAN_ID_BYTES)
+    );
+    let invalid = sanitize_board(json!({
+        "planHistory": [
+            {"revision": 0, "reason": "zero"},
+            {"revision": "one", "reason": "text"},
+            {"revision": 2, "inputHash": "not-a-digest", "reason": "clean\u{7}text"}
+        ]
+    }));
+    let history = invalid["planHistory"].as_array().unwrap();
+    assert_eq!(history.len(), 1);
+    assert!(history[0].get("inputHash").is_none());
+    assert_eq!(history[0]["reason"], "clean text");
+}
+
+#[test]
 fn latest_board_is_lazy_and_returns_none_without_a_snapshot() {
     let fixture = tempfile::tempdir_in(env!("CARGO_MANIFEST_DIR")).unwrap();
     let (repo, _) = repo_fixture(fixture.path());

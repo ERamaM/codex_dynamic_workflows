@@ -1,9 +1,16 @@
 #![allow(clippy::unwrap_used)] // Parsing embedded documentation examples only.
-use codex_wf::embedded::{CODE_REVIEW_SKILL, WORKFLOW_API, WORKFLOW_SKILL};
+use codex_wf::embedded::{
+    CODE_REVIEW_SKILL, ULTRACODE_POLICY, ULTRACODE_SKILL, WORKFLOW_API, WORKFLOW_SKILL,
+};
 #[test]
 fn skill_examples_parse_with_parse_script() {
     let mut count = 0;
-    for text in [WORKFLOW_SKILL, WORKFLOW_API, CODE_REVIEW_SKILL] {
+    for text in [
+        WORKFLOW_SKILL,
+        WORKFLOW_API,
+        CODE_REVIEW_SKILL,
+        ULTRACODE_SKILL,
+    ] {
         for block in text.split("```js\n").skip(1) {
             let source = block.split("```").next().unwrap();
             wf_engine::parse_script(source).unwrap();
@@ -25,6 +32,7 @@ fn skill_mentions_only_existing_tools() {
         WORKFLOW_SKILL,
         WORKFLOW_API,
         CODE_REVIEW_SKILL,
+        ULTRACODE_SKILL,
         codex_wf::embedded::MONITOR_SKILL,
         codex_wf::embedded::LOOP_SKILL,
         include_str!("../../../docs/guia.md"),
@@ -48,6 +56,7 @@ fn embedded_skills_match_repo_and_pass_validation() {
     for (skill, source, limit) in [
         ("workflow", WORKFLOW_SKILL, 55),
         ("code-review", CODE_REVIEW_SKILL, 55),
+        ("ultracode", ULTRACODE_SKILL, 55),
         ("monitor", codex_wf::embedded::MONITOR_SKILL, usize::MAX),
         ("loop", codex_wf::embedded::LOOP_SKILL, usize::MAX),
     ] {
@@ -65,6 +74,11 @@ fn embedded_skills_match_repo_and_pass_validation() {
             "{skill}"
         );
     }
+    assert_eq!(
+        ULTRACODE_POLICY,
+        include_str!("../../../skills/ultracode/agents/openai.yaml")
+    );
+    assert!(ULTRACODE_POLICY.contains("allow_implicit_invocation: false"));
     assert!(WORKFLOW_API.lines().count() <= 110);
     for api in [
         "agent.try",
@@ -89,6 +103,11 @@ fn embedded_skills_match_repo_and_pass_validation() {
         "rerun_agents",
         "from_phase",
         "invalidate_repo",
+        "resumePlan",
+        "planHistory",
+        "revise",
+        "steer_agent",
+        "workflow_save",
     ] {
         assert!(WORKFLOW_API.contains(api), "missing v2 script API {api}");
     }
@@ -106,6 +125,7 @@ fn docs_cover_local_plugin_and_legacy_fallback() {
         WORKFLOW_SKILL,
         WORKFLOW_API,
         CODE_REVIEW_SKILL,
+        ULTRACODE_SKILL,
         include_str!("../../../docs/guia.md"),
         include_str!("../../../README.md"),
     ] {
@@ -129,6 +149,120 @@ fn docs_cover_local_plugin_and_legacy_fallback() {
         ] {
             assert!(text.contains(expected), "missing {expected} documentation");
         }
+    }
+}
+
+#[test]
+fn ultracode_skill_documents_explicit_use_controls_and_opt_in_saving() {
+    for expected in [
+        "workflow_capabilities",
+        "workflow_run",
+        "workflow_prepare",
+        "workflow_start",
+        "workflow_control",
+        "inspect_agent",
+        "steer_agent",
+        "workflow_save",
+        "project",
+        "personal",
+        "budget",
+        "distribution",
+        "workspace-write",
+        "read-only",
+        "incomplete",
+        "planHistory",
+        "explicit",
+    ] {
+        assert!(ULTRACODE_SKILL.contains(expected), "missing {expected}");
+    }
+    assert!(ULTRACODE_SKILL.contains("never") || ULTRACODE_SKILL.contains("Never"));
+    for expected in ["policy:", "allow_implicit_invocation: false"] {
+        assert!(ULTRACODE_POLICY.contains(expected));
+    }
+}
+
+#[test]
+fn ultracode_documented_examples_are_valid_json_args() {
+    for (source, expected_mode) in [
+        (include_str!("../../../docs/ultracode-audit.json"), "review"),
+        (
+            include_str!("../../../docs/ultracode-implement.json"),
+            "implement",
+        ),
+    ] {
+        let value: serde_json::Value = serde_json::from_str(source).unwrap();
+        let object = value.as_object().unwrap();
+        let allowed = [
+            "goal",
+            "scope",
+            "constraints",
+            "acceptance",
+            "mode",
+            "distribution",
+            "model",
+        ];
+        for key in object.keys() {
+            assert!(allowed.contains(&key.as_str()), "unexpected arg {key}");
+        }
+        assert!(
+            !object.contains_key("budget"),
+            "default budget must stay unset"
+        );
+        assert_ne!(object["goal"].as_str().unwrap(), "");
+        assert_eq!(object["mode"].as_str(), Some(expected_mode));
+        for field in ["scope", "acceptance"] {
+            let list = object[field].as_array().unwrap();
+            assert!(!list.is_empty(), "{field} must be nonempty");
+            assert!(
+                list.iter()
+                    .all(|item| item.as_str().is_some_and(|text| !text.is_empty()))
+            );
+        }
+        assert!(object["constraints"].as_array().is_some());
+        for path in object["scope"].as_array().unwrap() {
+            let path = path.as_str().unwrap();
+            assert!(
+                path == "."
+                    || (!path.starts_with('/')
+                        && !path.starts_with('\\')
+                        && !path.contains(':')
+                        && !path.contains(".."))
+            );
+        }
+        if let Some(distribution) = object.get("distribution") {
+            let workers = distribution["workers"].as_u64().unwrap();
+            let parallelism = distribution["parallelism"].as_u64().unwrap();
+            assert!((1..=16).contains(&workers));
+            assert!((1..=16).contains(&parallelism));
+            assert!(parallelism <= workers);
+        }
+        if let Some(model) = object.get("model") {
+            assert!(model.as_str().is_some_and(|name| !name.is_empty()));
+        }
+    }
+}
+
+#[test]
+fn ultracode_usage_is_documented_in_spanish_and_readme() {
+    let guide = include_str!("../../../docs/guia.md");
+    for expected in [
+        "ultracode",
+        "docs/ultracode-audit.json",
+        "docs/ultracode-implement.json",
+        "workflow_save",
+        "steer_agent",
+        "explica ultracode",
+        "workspace-write",
+    ] {
+        assert!(guide.contains(expected), "guide missing {expected}");
+    }
+    let readme = include_str!("../../../README.md");
+    for expected in [
+        "ultracode",
+        "docs/ultracode-audit.json",
+        "docs/ultracode-implement.json",
+    ] {
+        assert!(readme.contains(expected), "README missing {expected}");
     }
 }
 

@@ -359,8 +359,9 @@ async fn load_prepared_inputs(dir: RunDir, lease: RunLock) -> Result<PreparedInp
         let sink = Arc::new(RunSink::open_locked(lease).map_err(|e| e.to_string())?);
         let config = RunConfig::load(&dir)?;
         let source = fs::read_to_string(dir.script_path()).map_err(|e| e.to_string())?;
-        let script = wf_engine::parse_script_with_hint(&source, config.typescript)
+        let mut script = wf_engine::parse_script_with_hint(&source, config.typescript)
             .map_err(|e| e.to_string())?;
+        crate::workflow_policy::apply_invocation_policy(&mut script.meta, &config.args)?;
         let entries = read_journal(dir.journal_path()).map_err(|e| e.to_string())?;
         Ok(PreparedInputs {
             sink,

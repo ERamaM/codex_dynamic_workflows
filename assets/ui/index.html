@@ -98,8 +98,11 @@ pre { margin: .6rem 0; white-space: pre-wrap; overflow-wrap: anywhere; font: .83
       <h2 id="team-title">Team</h2>
       <p id="team-empty" class="empty">No team board for this run.</p>
       <div id="team-content" hidden>
+        <p id="team-progress" class="subtitle"></p>
         <p class="subtitle">Members and pending messages</p>
         <ul id="team-members"></ul>
+        <p class="subtitle">Plan revisions and reasons</p>
+        <ul id="team-plan-history" class="scroll"></ul>
         <p class="subtitle">Tasks</p>
         <ul id="team-tasks" class="scroll"></ul>
       </div>
@@ -240,6 +243,11 @@ function renderTeam(team) {
   const tasks = Array.isArray(team.tasks) ? team.tasks : [];
   const members = Array.isArray(team.members) ? team.members : [];
   const pending = team.pending && typeof team.pending === "object" ? team.pending : {};
+  const done = tasks.filter(task => task && task.state === "done").length;
+  const active = tasks.filter(task => task && ["claimed", "running", "verifying"].includes(task.state)).length;
+  const waiting = Math.max(0, tasks.length - done - active);
+  byId("team-progress").textContent = "Progress: " + done + "/" + tasks.length + " done · " + active + " active · " + waiting + " pending";
+  renderPlanHistory(team.planHistory);
   const memberList = byId("team-members");
   memberList.replaceChildren();
   for (const member of members) {
@@ -282,6 +290,30 @@ function renderTeam(team) {
     const row = document.createElement("li");
     row.textContent = "No team tasks.";
     taskList.append(row);
+  }
+}
+
+function renderPlanHistory(history) {
+  const list = byId("team-plan-history");
+  list.replaceChildren();
+  const entries = Array.isArray(history) ? history : [];
+  for (const entry of entries) {
+    if (!entry || typeof entry !== "object") continue;
+    const revision = Number.isInteger(entry.revision) ? entry.revision : "?";
+    const reason = typeof entry.reason === "string" && entry.reason ? entry.reason : "no reason recorded";
+    const changes = key => Array.isArray(entry[key]) && entry[key].length ? entry[key].join(", ") : "none";
+    const row = document.createElement("li");
+    row.append(
+      text("strong", "Revision " + revision),
+      text("small", "Reason: " + reason),
+      text("small", "added: " + changes("added") + " · removed: " + changes("removed") + " · changed: " + changes("changed"))
+    );
+    list.append(row);
+  }
+  if (!entries.length) {
+    const row = document.createElement("li");
+    row.textContent = "No plan revisions.";
+    list.append(row);
   }
 }
 

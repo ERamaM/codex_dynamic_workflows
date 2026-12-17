@@ -20,7 +20,7 @@ open native acceptance checks.
 - Agent types and child workflows with model, effort and sandbox selection.
 - Durable journals, result reuse and preservation of worktrees with changes.
 - Terminal and local web dashboards showing activity and execution controls.
-- MCP integration and the `workflow`, `code-review`, `monitor` and `loop` skills.
+- MCP integration and the `workflow`, `ultracode`, `code-review`, `monitor` and `loop` skills.
 
 QuickJS scripts have no direct file, network or process access. Agents perform
 external operations through Codex under the declared sandbox ceiling. Workflows
@@ -54,7 +54,7 @@ wf="$HOME/.codex-wf/bin/codex-wf"
 
 The Windows executable is **unsigned**. Check the files against `SHA256SUMS`,
 which also records the source commit. Restart Codex after installation.
-The installer registers MCP using an absolute path and installs the four skills;
+The installer registers MCP using an absolute path and installs the five skills;
 it does not change `PATH`. Each operating system uses its own Codex login and
 state. `doctor` does not consume model quota or validate authentication refresh.
 To create a local plugin bundle instead of editing `CODEX_HOME/config.toml`,
@@ -129,6 +129,20 @@ A project or personal workflow can override the built-in definition. Check
 its origin and sandbox in the preview. Workflow origins are `builtin`,
 `project` and `personal`.
 
+`$ultracode` is explicit-only and runs the registered `ultracode` workflow for
+audit (`review`) or isolated implementation (`implement`). It accepts `goal`,
+repository-relative `scope`, `constraints`, `acceptance`, `mode`, optional
+`distribution` (`workers`, `parallelism`) and `model`. Review narrows the
+declared `workspace-write` sandbox to `read-only`; writable tasks stay in
+isolated worktrees and are never applied automatically. The report includes the
+verdict (`complete` or `incomplete`), coverage, findings, attempts, omissions,
+cost or unknown usage and `planHistory`. Active workers use the M16
+`workflow_control` steering controls. No token budget is set unless requested.
+See the [Spanish guide](docs/guia.md) and the audit and test-first implementation
+JSON args examples in `docs/ultracode-audit.json` and
+`docs/ultracode-implement.json`. Export a placeholder template on explicit request with
+`codex-wf ultracode-template [--implement] [--output FILE]`.
+
 In direct Codex sessions the skill receives results through `workflow_wait` in
 the current turn. Idle-session notifications require `codex-wf session`.
 MCP actions are scoped to the run's originating caller. The local CLI can access
@@ -145,6 +159,7 @@ Launch with `codex-wf run --name <name> --args <JSON>` or `workflow_run` with
 | Workflow | Purpose |
 |---|---|
 | `code-review` | Review a Git scope and verify findings. |
+| `ultracode` | Adaptive audit or isolated implementation with evidence, verification and versioned plans. |
 | `bug-hunt` | Audit correctness and reliability across paths. |
 | `refactor-worktrees` | Edit named path groups in independent worktrees. |
 | `test-coverage` | Find coverage gaps and generate reviewed test patches. |

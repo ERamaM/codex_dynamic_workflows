@@ -1,0 +1,25 @@
+{
+  "goal": "Implementar una comprobación estricta de claves desconocidas en la validación de argumentos",
+  "scope": [
+    "crates/wf-engine/src/schema.rs",
+    "crates/wf-engine/src/meta.rs",
+    "crates/wf-engine/src/meta_tests.rs"
+  ],
+  "constraints": [
+    "Escribir primero pruebas que fallen por el motivo esperado",
+    "Trabajar en worktrees aislados",
+    "No aplicar cambios automáticamente",
+    "No modificar archivos fuera del alcance"
+  ],
+  "acceptance": [
+    "Las pruebas nuevas fallan antes de la implementación",
+    "Las pruebas nuevas y las existentes pasan después del cambio",
+    "Cada ruta solicitada queda inspeccionada, verificada, excluida con motivo o marcada como ausente"
+  ],
+  "mode": "implement",
+  "distribution": {
+    "workers": 3,
+    "parallelism": 2
+  },
+  "model": "gpt-6-luna"
+}

@@ -47,6 +47,7 @@ async fn install_preserves_existing_user_hooks_and_uninstall_removes_only_own_as
             .contains(original)
     );
     assert!(!paths.codex_home.join("skills/loop/SKILL.md").exists());
+    assert!(!paths.codex_home.join("skills/ultracode/SKILL.md").exists());
 }
 fn paths(root: &Path) -> InstallPaths {
     let binary = root.join("bin café spaces").join(if cfg!(windows) {
@@ -153,6 +154,42 @@ async fn install_and_uninstall_handle_code_review_skill() {
 }
 
 #[tokio::test]
+async fn install_and_uninstall_handle_ultracode_skill() {
+    let root = tempfile::tempdir().unwrap();
+    let paths = paths(root.path());
+    install(&paths, &AdminFixture).await.unwrap();
+    for relative in [
+        "skills/ultracode/SKILL.md",
+        "skills/ultracode/agents/openai.yaml",
+    ] {
+        assert!(
+            paths.codex_home.join(relative).is_file(),
+            "missing {relative}"
+        );
+    }
+    let yaml =
+        std::fs::read_to_string(paths.codex_home.join("skills/ultracode/agents/openai.yaml"))
+            .unwrap();
+    assert!(yaml.contains("allow_implicit_invocation: false"));
+    let skill = paths.codex_home.join("skills/ultracode/SKILL.md");
+    let skill_path = skill.display().to_string();
+    let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(report.ok(), "{report:?}");
+    assert!(report.checks.iter().any(|check| {
+        check.name == "skill" && check.level == "ok" && check.message == skill_path.as_str()
+    }));
+    std::fs::remove_file(&skill).unwrap();
+    let broken = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
+    assert!(!broken.ok());
+    assert!(broken.checks.iter().any(|check| {
+        check.name == "skill" && check.level == "error" && check.message == skill_path.as_str()
+    }));
+    std::fs::remove_file(paths.codex_home.join("skills/ultracode/agents/openai.yaml")).unwrap();
+    uninstall(&paths).unwrap();
+    assert!(!paths.codex_home.join("skills/ultracode").exists());
+}
+
+#[tokio::test]
 async fn code_review_skill_disables_implicit_invocation() {
     let root = tempfile::tempdir().unwrap();
     let paths = paths(root.path());
@@ -181,6 +218,13 @@ async fn install_is_idempotent_and_preserves_comments_and_other_servers() {
     assert!(paths.codex_home.join("skills/workflow/SKILL.md").is_file());
     assert!(paths.codex_home.join("skills/monitor/SKILL.md").is_file());
     assert!(paths.codex_home.join("skills/loop/SKILL.md").is_file());
+    assert!(paths.codex_home.join("skills/ultracode/SKILL.md").is_file());
+    assert!(
+        paths
+            .codex_home
+            .join("skills/ultracode/agents/openai.yaml")
+            .is_file()
+    );
     assert!(first.contains("CODEX_WF_SESSION_HOST"));
     install(&paths, &AdminFixture).await.unwrap();
     assert_eq!(std::fs::read_to_string(config).unwrap(), first);
@@ -204,6 +248,14 @@ fn embedded_skills_and_config_match_repo_files() {
     assert_eq!(
         codex_wf::embedded::MCP_CONFIG,
         include_str!("../../../assets/mcp-server.toml")
+    );
+    assert_eq!(
+        codex_wf::embedded::ULTRACODE_SKILL,
+        include_str!("../../../skills/ultracode/SKILL.md")
+    );
+    assert_eq!(
+        codex_wf::embedded::ULTRACODE_POLICY,
+        include_str!("../../../skills/ultracode/agents/openai.yaml")
     );
 }
 #[tokio::test]
@@ -570,6 +622,8 @@ async fn install_plugin_writes_local_bundle_without_touching_config() {
         "skills/loop/SKILL.md",
         "skills/code-review/SKILL.md",
         "skills/code-review/agents/openai.yaml",
+        "skills/ultracode/SKILL.md",
+        "skills/ultracode/agents/openai.yaml",
     ] {
         assert!(plugin_dir.join(relative).is_file(), "missing {relative}");
     }
@@ -622,6 +676,7 @@ async fn install_plugin_is_idempotent_and_preserves_foreign_files_and_toml() {
     assert_eq!(std::fs::read(&foreign).unwrap(), b"mine");
     assert!(!plugin_dir.join(".mcp.json").exists());
     assert!(!plugin_dir.join(".codex-plugin").exists());
+    assert!(!plugin_dir.join("skills/ultracode").exists());
     assert!(!plugin_dir.join("skills").exists());
     assert!(!paths.installed_binary().exists());
     assert!(plugin_dir.is_dir());
@@ -743,6 +798,7 @@ async fn doctor_flags_broken_plugin_mcp_registration_and_skills() {
     mcp["mcpServers"]["codex-wf"]["command"] = serde_json::json!("relative/codex-wf");
     std::fs::write(&mcp_path, serde_json::to_vec(&mcp).unwrap()).unwrap();
     std::fs::remove_file(plugin_dir.join("skills/workflow/SKILL.md")).unwrap();
+    std::fs::remove_file(plugin_dir.join("skills/ultracode/SKILL.md")).unwrap();
     let report = doctor(&paths, &AdminFixture, &paths.executable, false, root.path()).await;
     assert!(!report.ok());
     assert!(
@@ -757,6 +813,11 @@ async fn doctor_flags_broken_plugin_mcp_registration_and_skills() {
             .iter()
             .any(|check| check.name == "skill" && check.level == "error")
     );
+    let skill = plugin_dir.join("skills/ultracode/SKILL.md");
+    let skill_path = skill.display().to_string();
+    assert!(report.checks.iter().any(|check| {
+        check.name == "skill" && check.level == "error" && check.message == skill_path.as_str()
+    }));
 }
 
 #[test]

@@ -12,6 +12,10 @@ use wf_store::{JournalEntry, RunDir, RunLock};
 const MAX_PATCH_BYTES: usize = 64 * 1024 * 1024;
 const MAX_WORKTREE_ENTRIES: usize = 100_000;
 const MAX_BOARD_TASKS: usize = 4096;
+const MAX_PLAN_HISTORY_REVISIONS: usize = 4;
+const MAX_PLAN_REASON_BYTES: usize = 512;
+const MAX_PLAN_CHANGE_IDS: usize = 32;
+const MAX_PLAN_ID_BYTES: usize = 128;
 const TESTS_NOTE: &str = "No test commands are executed from agent data; validation is limited to structural Git checks before any future application.";
 
 #[derive(Debug, Clone)]
@@ -82,6 +86,10 @@ fn sanitize_board(value: Value) -> Value {
         Value::Object(map) => {
             let mut visible = Map::new();
             for (key, value) in map {
+                if key == "planHistory" {
+                    visible.insert(key, Value::Array(sanitize_plan_history(&value)));
+                    continue;
+                }
                 if matches!(
                     key.as_str(),
                     "messages"
@@ -104,6 +112,79 @@ fn sanitize_board(value: Value) -> Value {
         Value::Array(items) => Value::Array(items.into_iter().map(sanitize_board).collect()),
         other => other,
     }
+}
+
+fn sanitize_plan_history(value: &Value) -> Vec<Value> {
+    let Some(entries) = value.as_array() else {
+        return Vec::new();
+    };
+    let start = entries.len().saturating_sub(MAX_PLAN_HISTORY_REVISIONS);
+    entries
+        .iter()
+        .skip(start)
+        .filter_map(sanitize_plan_revision)
+        .collect()
+}
+
+fn sanitize_plan_revision(value: &Value) -> Option<Value> {
+    let object = value.as_object()?;
+    let revision = object.get("revision")?.as_u64()?;
+    if revision == 0 {
+        return None;
+    }
+    let mut visible = Map::new();
+    visible.insert("revision".into(), json!(revision));
+    if let Some(hash) = object
+        .get("inputHash")
+        .and_then(Value::as_str)
+        .filter(|hash| valid_sha256(hash))
+    {
+        visible.insert("inputHash".into(), json!(hash));
+    }
+    if let Some(reason) = object.get("reason").and_then(Value::as_str) {
+        visible.insert(
+            "reason".into(),
+            Value::String(bounded_plan_text(reason, MAX_PLAN_REASON_BYTES)),
+        );
+    }
+    for field in ["added", "removed", "changed"] {
+        let ids = object.get(field).map_or_else(Vec::new, sanitize_plan_ids);
+        visible.insert(field.into(), Value::Array(ids));
+    }
+    Some(Value::Object(visible))
+}
+
+fn valid_sha256(value: &str) -> bool {
+    value.len() == 64 && value.bytes().all(|byte| byte.is_ascii_hexdigit())
+}
+
+fn bounded_plan_text(text: &str, limit: usize) -> String {
+    let cleaned: String = text
+        .chars()
+        .map(|ch| if ch.is_control() { ' ' } else { ch })
+        .collect();
+    if cleaned.len() <= limit {
+        return cleaned;
+    }
+    if limit <= 3 {
+        return cleaned[..cleaned.floor_char_boundary(limit)].to_owned();
+    }
+    let end = cleaned.floor_char_boundary(limit - 3);
+    format!("{}...", &cleaned[..end])
+}
+
+fn sanitize_plan_ids(value: &Value) -> Vec<Value> {
+    let Some(items) = value.as_array() else {
+        return Vec::new();
+    };
+    items
+        .iter()
+        .take(MAX_PLAN_CHANGE_IDS)
+        .filter_map(Value::as_str)
+        .map(|id| bounded_plan_text(id, MAX_PLAN_ID_BYTES))
+        .filter(|id| !id.trim().is_empty())
+        .map(Value::String)
+        .collect()
 }
 
 /// Stage verified done write tasks in topological order inside a private temporary area.

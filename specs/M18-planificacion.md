@@ -1,6 +1,6 @@
 # M18 · Planificación adaptativa
 
-**Plan pendiente** · Requiere M17 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementado y verificado offline** · Requiere M17 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Convertir un objetivo explícito en un plan ejecutable, verificable y revisable.
 
@@ -40,10 +40,10 @@ Persistir cada versión aceptada antes de lanzar tareas. Reanudar desde la últi
 
 ## Aceptación
 
-- [ ] M18-T1 Entrada explícita y plan validado.
-- [ ] M18-T2 Grafo respeta distribución.
-- [ ] M18-T3 Adaptación finita.
-- [ ] M18-T4 Cobertura y contraste auditables.
-- [ ] M18-T5 Interfaz y plantillas sin datos privados.
+- [x] M18-T1 Entrada explícita y plan validado.
+- [x] M18-T2 Grafo respeta distribución.
+- [x] M18-T3 Adaptación finita.
+- [x] M18-T4 Cobertura y contraste auditables.
+- [x] M18-T5 Interfaz y plantillas sin datos privados.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.

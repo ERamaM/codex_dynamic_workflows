@@ -1261,6 +1261,29 @@ impl Scheduler {
         u64::try_from(elapsed).unwrap_or(u64::MAX)
     }
 
+    fn validate_team_plan_ceiling(&self, request: &Value) -> Result<(), HostError> {
+        if self.ceiling != wf_core::SandboxMode::ReadOnly {
+            return Ok(());
+        }
+        let op = request.get("op").and_then(Value::as_str);
+        let tasks = match op {
+            Some("create") if request.get("plan").is_some() => request.get("tasks"),
+            Some("revise") => request.get("plan").and_then(|plan| plan.get("tasks")),
+            _ => None,
+        };
+        let writes = tasks.and_then(Value::as_array).is_some_and(|tasks| {
+            tasks
+                .iter()
+                .any(|task| task.get("write").and_then(Value::as_bool) == Some(true))
+        });
+        if writes {
+            return Err(HostError::Catchable(
+                "team plan exceeds read-only sandbox ceiling".into(),
+            ));
+        }
+        Ok(())
+    }
+
     async fn apply_team(&self, actor: String, request: Value) -> Result<Value, HostError> {
         let op = request.get("op").and_then(Value::as_str).map(str::to_owned);
         let mut result = self.apply_team_board(actor, request).await?;
@@ -1272,6 +1295,7 @@ impl Scheduler {
 
     async fn apply_team_board(&self, actor: String, request: Value) -> Result<Value, HostError> {
         crate::team_host::validate_call(&actor, &request).map_err(HostError::Catchable)?;
+        self.validate_team_plan_ceiling(&request)?;
         let _serialized = self.team_ops.lock().await;
         let is_create = request.get("op").and_then(Value::as_str) == Some("create");
         let existing_plan = {
@@ -1296,6 +1320,9 @@ impl Scheduler {
             let result = next
                 .apply(&actor, request.clone(), self.team_now_ms())
                 .map_err(HostError::Catchable)?;
+            if request.get("op").and_then(Value::as_str) == Some("resumePlan") {
+                return Ok(result);
+            }
             let snapshot_plan = if is_create {
                 Some(request.clone())
             } else {

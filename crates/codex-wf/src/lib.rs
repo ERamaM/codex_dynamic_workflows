@@ -17,3 +17,4 @@ pub mod surface;
 pub mod terminal;
 
 mod repo;
+pub(crate) mod workflow_policy;

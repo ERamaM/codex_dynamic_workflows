@@ -110,7 +110,7 @@ pub(crate) fn inspect(
         warning,
     } = select_source(&mut request, root, &cwd, resume.as_ref(), previous.as_ref())?;
     // Parsing precedes state creation, including sandbox ceiling validation.
-    let script = parse_selected(
+    let mut script = parse_selected(
         &source,
         source_path.as_deref(),
         selectors == 0,
@@ -147,7 +147,7 @@ pub(crate) fn inspect(
                 .map(WorkflowOwner::Hosted)
         })
     });
-    script.meta.validate_args(&config.args)?;
+    crate::workflow_policy::apply_invocation_policy(&mut script.meta, &config.args)?;
     config.resolve_settings(root)?;
     config.override_budget_mode(request.budget_mode);
     let (mut preview, references) =

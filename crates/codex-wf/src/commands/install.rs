@@ -1,8 +1,8 @@
 use crate::{
     commands::digest,
     embedded::{
-        CODE_REVIEW_POLICY, CODE_REVIEW_SKILL, LOOP_SKILL, MONITOR_SKILL, WORKFLOW_API,
-        WORKFLOW_SKILL,
+        CODE_REVIEW_POLICY, CODE_REVIEW_SKILL, LOOP_SKILL, MONITOR_SKILL, ULTRACODE_POLICY,
+        ULTRACODE_SKILL, WORKFLOW_API, WORKFLOW_SKILL,
     },
 };
 use serde::{Deserialize, Serialize};
@@ -27,6 +27,8 @@ pub(super) const SKILLS: &[(&str, &str)] = &[
     ("skills/loop/SKILL.md", LOOP_SKILL),
     ("skills/code-review/SKILL.md", CODE_REVIEW_SKILL),
     ("skills/code-review/agents/openai.yaml", CODE_REVIEW_POLICY),
+    ("skills/ultracode/SKILL.md", ULTRACODE_SKILL),
+    ("skills/ultracode/agents/openai.yaml", ULTRACODE_POLICY),
 ];
 pub(super) const ENV_VARS: &[&str] = &[
     "WT_SESSION",

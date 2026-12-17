@@ -178,6 +178,26 @@ fn builtin_workflow_is_available_without_writing_files() {
     assert!(!root.path().join(".codex-wf").exists());
 }
 #[test]
+fn ultracode_builtin_is_registered_in_builtin_scope() {
+    let root = project();
+    let personal = tempfile::tempdir().unwrap();
+    let found = Workflows::new(personal.path().into())
+        .find(root.path())
+        .unwrap();
+    let builtin = found
+        .iter()
+        .find(|workflow| workflow.name == "ultracode")
+        .unwrap();
+    assert_eq!(builtin.scope, Scope::Builtin);
+    assert!(builtin.source.read_text().unwrap().contains("ultracode"));
+    assert!(
+        BUILTIN_WORKFLOWS
+            .iter()
+            .any(|(name, _)| *name == "ultracode")
+    );
+}
+
+#[test]
 fn cleanup_claim_prevents_new_runner_lease() {
     let root = tempfile::tempdir().unwrap();
     let dir = run(root.path(), "audit");

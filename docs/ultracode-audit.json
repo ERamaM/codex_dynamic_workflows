@@ -1,0 +1,22 @@
+{
+  "goal": "Auditar la validación de entradas y el manejo de errores del motor de workflows",
+  "scope": [
+    "crates/wf-engine/src",
+    "crates/codex-wf/src"
+  ],
+  "constraints": [
+    "Solo lectura: no modificar archivos",
+    "Usar únicamente evidencia local del repositorio"
+  ],
+  "acceptance": [
+    "Toda ruta solicitada queda inspeccionada, verificada, excluida con motivo o marcada como ausente",
+    "Cada hallazgo incluye archivo, líneas, huella, escenario y evidencia",
+    "La verificación independiente intenta refutar cada hallazgo"
+  ],
+  "mode": "review",
+  "distribution": {
+    "workers": 4,
+    "parallelism": 2
+  },
+  "model": "gpt-6-luna"
+}

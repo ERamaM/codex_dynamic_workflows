@@ -233,18 +233,20 @@ async fn long_state_root_still_supports_private_control() {
             let task = tokio::task::spawn_local(async move {
                 execute(task_dir, Arc::new(FakeBackend::new(vec![plan]))).await
             });
-            for _ in 0..100 {
-                if task.is_finished() {
-                    let result = task.await.unwrap();
-                    assert!(result.is_ok(), "runner exited before control: {result:?}");
-                    return;
+            let endpoint = tokio::time::timeout(Duration::from_secs(15), async {
+                loop {
+                    assert!(!task.is_finished(), "runner exited before control");
+                    let state = status(&dir).unwrap();
+                    if state.status == "running"
+                        && let Some(endpoint) = state.endpoint
+                    {
+                        break endpoint;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
                 }
-                if status(&dir).unwrap().status == "running" {
-                    break;
-                }
-                tokio::time::sleep(Duration::from_millis(10)).await;
-            }
-            let endpoint = status(&dir).unwrap().endpoint.unwrap();
+            })
+            .await
+            .expect("private endpoint was not published");
             assert_eq!(
                 std::fs::metadata(&endpoint).unwrap().permissions().mode() & 0o777,
                 0o600
@@ -791,6 +793,83 @@ async fn read_only_cache_keys_change_when_the_opted_in_git_tree_changes() {
     let new = run("after");
     assert_eq!(execute(dir, new.clone()).await.unwrap().result, "after");
     assert_eq!(new.requests().unwrap().len(), 1);
+}
+
+#[test]
+fn prepare_run_rejects_invalid_ultracode_args_before_creating_a_run_dir() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'ultracode',description:'fixture',sandbox:'workspace-write'}; return 1;";
+    let args = serde_json::json!({
+        "goal":"Audit parser",
+        "scope":["."],
+        "constraints":[],
+        "acceptance":["tests pass"],
+        "mode":"review",
+        "distribution":{"workers":2,"parallelism":3}
+    });
+    let result = prepare_run(
+        root.path(),
+        source,
+        &RunConfig::new(root.path().into(), args, None),
+    );
+    assert!(result.is_err());
+    assert_eq!(codex_wf::commands::list_runs(root.path()).unwrap().len(), 0);
+}
+
+#[tokio::test]
+async fn ultracode_review_runner_enforces_read_only_ceiling_and_implement_keeps_write() {
+    let root = tempfile::tempdir().unwrap();
+    let source = "export const meta={name:'ultracode',description:'review fixture',sandbox:'workspace-write'}; return await agent('check');";
+    let review_args = serde_json::json!({
+        "goal":"Audit parser",
+        "scope":["."],
+        "constraints":[],
+        "acceptance":["tests pass"],
+        "mode":"review"
+    });
+    let dir = prepare_run(
+        root.path(),
+        source,
+        &RunConfig::new(root.path().into(), review_args, None),
+    )
+    .unwrap();
+    let mut saved: wf_engine::WorkflowMeta =
+        codex_wf::runner::read_json(&dir.path().join("meta.json")).unwrap();
+    assert_eq!(saved.sandbox, wf_core::SandboxMode::ReadOnly);
+    // The runner must re-derive the ceiling from source and args, not trust meta.json.
+    saved.sandbox = wf_core::SandboxMode::WorkspaceWrite;
+    codex_wf::runner::write_json(&dir.path().join("meta.json"), &saved).unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![plan("ok")]));
+    assert_eq!(
+        execute(dir, backend.clone()).await.unwrap().status,
+        RunStatus::Completed
+    );
+    let requests = backend.requests().unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].sandbox, wf_core::SandboxMode::ReadOnly);
+
+    let implement_args = serde_json::json!({
+        "goal":"Implement parser fix",
+        "scope":["src"],
+        "constraints":[],
+        "acceptance":["tests pass"],
+        "mode":"implement"
+    });
+    let dir = prepare_run(
+        root.path(),
+        &source.replace(
+            "agent('check')",
+            "agent('check', {sandbox:'workspace-write', isolation:'worktree'})",
+        ),
+        &RunConfig::new(root.path().into(), implement_args, None),
+    )
+    .unwrap();
+    let backend = Arc::new(FakeBackend::new(vec![plan("ok")]));
+    execute(dir, backend.clone()).await.unwrap();
+    assert_eq!(
+        backend.requests().unwrap()[0].sandbox,
+        wf_core::SandboxMode::WorkspaceWrite
+    );
 }
 
 #[test]
