@@ -1,5 +1,9 @@
 # Verificación final
 
+## M23 · Aceptación integral y distribución
+
+Candidato c387fbed verificado en Windows y Ubuntu WSL, incluidas instalación y desinstalación aisladas. Dictamen experimental con 47 de 49 criterios acreditados offline. Pendientes el rendimiento de cancelación y la matriz nativa. [Evidencia](evidence/v3/M23.md).
+
 ## M22 · Catálogo, distribución y plugins
 
 Catálogo con instalación versionada, firma, ejemplos y exportación portable. CI offline Windows y Ubuntu WSL superada. [Evidencia](evidence/v3/M22.md).

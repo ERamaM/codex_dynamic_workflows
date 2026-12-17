@@ -1,0 +1,950 @@
+{
+  "schemaVersion": 1,
+  "commit": "c387fbedcf7d0c57a39f1e3e48368d9124608eb1c79ffa9adbe1fc0633a0c0ca",
+  "criteria": [
+    {
+      "id": "M14.5-T1",
+      "requirement": "Inventario distingue instalación de observación.",
+      "tests": [
+        {
+          "id": "doctor_cli_exposes_integration_json_inventory",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M14.5.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M14.5-T2",
+      "requirement": "Flujo conversacional sintético de extremo a extremo.",
+      "tests": [
+        {
+          "id": "workflow_run_with_wait_seconds_returns_completed_result_inline",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M14.5.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M14.5-T3",
+      "requirement": "Ambas vistas con fallback documentado.",
+      "tests": [
+        {
+          "id": "m15_integrated_surfaces_fall_back_to_text_without_external_windows",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M14.5.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M14.5-T4",
+      "requirement": "Aislamiento y límites de control demostrados.",
+      "tests": [
+        {
+          "id": "workflow_control_denies_foreign_callers_for_all_agent_actions",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M14.5.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M14.5-T5",
+      "requirement": "Matriz y decisión con incertidumbres explícitas.",
+      "tests": [
+        {
+          "id": "decision_matrix_covers_clients_and_capabilities",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M14.5.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M15-T1",
+      "requirement": "Negociación y plugin verificables.",
+      "tests": [
+        {
+          "id": "m15_workflow_capabilities_negotiates_and_rejects_future_contract",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M15.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M15-T2",
+      "requirement": "Resumen único y paginación.",
+      "tests": [
+        {
+          "id": "m15_workflow_status_summary_cursor_and_large_result_reference",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M15.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M15-T3",
+      "requirement": "Flujo acotado y reconexión.",
+      "tests": [
+        {
+          "id": "m15_wait_progress_final_is_immediate_and_deduplicated",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M15.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M15-T4",
+      "requirement": "Vista disponible con reserva textual.",
+      "tests": [
+        {
+          "id": "m15_integrated_surfaces_fall_back_to_text_without_external_windows",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M15.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M15-T5",
+      "requirement": "Instalación idempotente y reversible.",
+      "tests": [
+        {
+          "id": "install_plugin_is_idempotent_and_preserves_foreign_files_and_toml",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M15.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M16-T1",
+      "requirement": "DTO y permisos compartidos.",
+      "tests": [
+        {
+          "id": "tests::agent_control_commands_require_generation_and_use_snake_case",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M16.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M16-T2",
+      "requirement": "Steering vinculado y fallback exec.",
+      "tests": [
+        {
+          "id": "app_server::tests::steering::controlled_steer_correlates_expected_turn_and_keeps_text_private",
+          "status": "passed"
+        },
+        {
+          "id": "backend::activity_tests::exec_controlled_steer_reports_unsupported_without_relaunch",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M16.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M16-T3",
+      "requirement": "Carreras y reanudación seguras.",
+      "tests": [
+        {
+          "id": "control_tests::control_audit_invalidates_corrected_agent_and_descendants_on_resume",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M16.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M16-T4",
+      "requirement": "Control conversacional y visual equivalentes.",
+      "tests": [
+        {
+          "id": "steer_submits_message_and_rejects_empty_or_stale_generation",
+          "status": "passed"
+        },
+        {
+          "id": "workflow_control_rejects_invalid_steering_and_chat_approvals",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M16.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M17-T1",
+      "requirement": "DAG validado.",
+      "tests": [
+        {
+          "id": "team::tests::create_validates_strict_schema_references_roles_and_cycles",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M17.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M17-T2",
+      "requirement": "Reclamación exclusiva y recuperable.",
+      "tests": [
+        {
+          "id": "team_host_tests::concurrent_claims_are_serialized_and_exclusive",
+          "status": "passed"
+        },
+        {
+          "id": "team::tests::lease_expires_with_host_clock_and_rejects_stale_fence",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M17.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M17-T3",
+      "requirement": "Mensajería acotada.",
+      "tests": [
+        {
+          "id": "team::tests::messages_are_bounded_deduplicated_and_public_board_hides_bodies",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M17.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M17-T4",
+      "requirement": "Integración comprobada antes de aplicar.",
+      "tests": [
+        {
+          "id": "team_stage_creates_and_applies_worktree_patch_in_both_formats",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M17.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M17-T5",
+      "requirement": "Ejemplo, UI y rescate tras caída.",
+      "tests": [
+        {
+          "id": "team::tests::recover_expires_leases_orphans_writes_and_preserves_state",
+          "status": "passed"
+        },
+        {
+          "id": "mcp_workflow_status_includes_team_board_without_private_messages",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M17.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M18-T1",
+      "requirement": "Entrada explícita y plan validado.",
+      "tests": [
+        {
+          "id": "team::tests::plan_create_validates_pairing_version_tasks_scope_and_mode",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M18.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M18-T2",
+      "requirement": "Grafo respeta distribución.",
+      "tests": [
+        {
+          "id": "team_host_tests::m18_read_only_ceiling_rejects_plan_writes_and_revisions",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M18.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M18-T3",
+      "requirement": "Adaptación finita.",
+      "tests": [
+        {
+          "id": "two_rounds_without_new_evidence_stop_replanning_before_unbounded_loop",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M18.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M18-T4",
+      "requirement": "Cobertura y contraste auditables.",
+      "tests": [
+        {
+          "id": "coverage_audit_example_reports_inspected_coverage_and_findings",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M18.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M18-T5",
+      "requirement": "Interfaz y plantillas sin datos privados.",
+      "tests": [
+        {
+          "id": "default_template_is_sanitized_review_args_without_writing_files",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M18.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M19-T1",
+      "requirement": "Manifiestos y ámbito.",
+      "tests": [
+        {
+          "id": "commands::apply::tests::apply_captures_checkpoint_before_authorized_mutation_and_excludes_unsafe_paths",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M19.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M19-T2",
+      "requirement": "Invalidación conservadora y selectiva.",
+      "tests": [
+        {
+          "id": "reuse::graph_tests::dag_change_invalidates_only_proven_descendants",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M19.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M19-T3",
+      "requirement": "Preview vinculado.",
+      "tests": [
+        {
+          "id": "dispatch_restore_requires_the_run_lock_and_preview_hash",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M19.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M19-T4",
+      "requirement": "Restauración reversible.",
+      "tests": [
+        {
+          "id": "checkpoint::tests::preview_and_restore_roundtrip_bind_owner_and_state",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M19.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M19-T5",
+      "requirement": "Comparación y GC seguros.",
+      "tests": [
+        {
+          "id": "commands::checkpoint::tests::fork_copies_only_read_only_records_and_never_launches",
+          "status": "passed"
+        },
+        {
+          "id": "cleanup_claim_prevents_new_runner_lease",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M19.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M20-T1",
+      "requirement": "Clasificación verificable.",
+      "tests": [
+        {
+          "id": "events_tests::usage_limit_uses_only_structured_absolute_utc_reset",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M20.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M20-T2",
+      "requirement": "Despertar único y cancelable.",
+      "tests": [
+        {
+          "id": "quota::tests::arms_dedupes_due_cancels_and_requires_the_run_lease",
+          "status": "passed"
+        },
+        {
+          "id": "quota::tests::stop_invalidates_armed_wake_without_retry",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M20.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M20-T3",
+      "requirement": "Agrupación aislada.",
+      "tests": [
+        {
+          "id": "scheduler::warmup::tests::ten_compatible_agents_group_and_incompatible_agents_proceed_alone",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M20.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M20-T4",
+      "requirement": "Selección explicable.",
+      "tests": [
+        {
+          "id": "scheduler::routing::tests::routes_by_role_and_complexity_before_defaults_and_cache_key",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M20.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M20-T5",
+      "requirement": "Informe A/B reproducible.",
+      "tests": [
+        {
+          "id": "experiment_compares_paired_fixtures_and_signed_savings",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M20.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M21-T1",
+      "requirement": "Autorización por suscripción.",
+      "tests": [
+        {
+          "id": "subscriptions_create_show_list_pause_resume_delete_and_isolate_scopes",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M21.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M21-T2",
+      "requirement": "Cuatro familias de fuentes.",
+      "tests": [
+        {
+          "id": "github_actions_transport_is_bounded_and_deterministic",
+          "status": "passed"
+        },
+        {
+          "id": "webhook_events_reject_invalid_signature_and_payloads",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M21.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M21-T3",
+      "requirement": "Cola recuperable.",
+      "tests": [
+        {
+          "id": "ingest_matches_filters_dedups_and_never_trusts_or_retains_payload",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M21.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M21-T4",
+      "requirement": "Entrega trazable.",
+      "tests": [
+        {
+          "id": "hosted_summary_delivery_is_escaped_confirmed_by_ack_and_keeps_payload_private",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M21.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M21-T5",
+      "requirement": "Reglas sin ejecución inferida.",
+      "tests": [
+        {
+          "id": "trigger_revalidates_workflow_and_pauses_subscription_on_authorization_failure",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M21.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M22-T1",
+      "requirement": "Resolución explicable.",
+      "tests": [
+        {
+          "id": "catalog_packages_are_searchable_by_namespace_and_lower_precedence",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M22.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M22-T2",
+      "requirement": "Paquetes y confianza.",
+      "tests": [
+        {
+          "id": "verify_signature_checks_ed25519_with_an_independent_key",
+          "status": "passed"
+        },
+        {
+          "id": "remote_requires_opt_in_https_allowlist_checksum_and_signature",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M22.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M22-T3",
+      "requirement": "Versionado reversible.",
+      "tests": [
+        {
+          "id": "install_active_rollback_and_uninstall_are_reversible",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M22.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M22-T4",
+      "requirement": "Ejemplos y revisión de fuentes.",
+      "tests": [
+        {
+          "id": "deep_research_web_contradictions_and_missing_sources_keep_partial_report",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M22.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M22-T5",
+      "requirement": "Distribución local comprobada.",
+      "tests": [
+        {
+          "id": "export_plugin_and_platform_use_m15_layout_without_mutating_home",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M22.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M23-T1",
+      "requirement": "Caso integral reproducible.",
+      "tests": [
+        {
+          "id": "m23_vertical_control_and_interruption_recovery_match",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M23.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M23-T2",
+      "requirement": "Regresiones y privacidad.",
+      "tests": [
+        {
+          "id": "sink::tests::saturated_writer_queue_reports_failure_without_losing_acknowledged_events",
+          "status": "passed"
+        },
+        {
+          "id": "privacy_ui_cards_and_exported_artifacts_omit_synthetic_canary",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M23.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    },
+    {
+      "id": "M23-T3",
+      "requirement": "Comparativa de rendimiento.",
+      "tests": [
+        {
+          "id": "m23_bench",
+          "status": "failed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "specs/evidence/v3/M23-benchmark.md"
+      ],
+      "result": "partial",
+      "limitations": [
+        "Medición completada. Regresión de cancelación superior al 15 % en dos series."
+      ]
+    },
+    {
+      "id": "M23-T4",
+      "requirement": "Matriz real de clientes.",
+      "tests": [
+        {
+          "id": "client_matrix_is_final_version_and_marks_native_clients_unknown",
+          "status": "passed"
+        },
+        {
+          "id": "native-client-interaction",
+          "status": "not_run"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "result": "partial",
+      "limitations": [
+        "Pendiente de interacción real en los clientes."
+      ]
+    },
+    {
+      "id": "M23-T5",
+      "requirement": "Paquete y veredicto con evidencia.",
+      "tests": [
+        {
+          "id": "scripts/accept-package-v3.py",
+          "status": "passed"
+        },
+        {
+          "id": "scripts/test-verify-v3.py",
+          "status": "passed"
+        }
+      ],
+      "evidence": [
+        "specs/evidence/v3/M23.md"
+      ],
+      "result": "verified_offline",
+      "limitations": [
+        "Validación offline. No acredita la interfaz nativa."
+      ]
+    }
+  ],
+  "defects": [
+    {
+      "id": "M23-PERF-1",
+      "severity": "medium",
+      "status": "open",
+      "summary": "Mayor mediana de cancelación simultánea de 16 agentes."
+    }
+  ],
+  "platforms": [
+    {
+      "platform": "Windows x64",
+      "decision": "partial",
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "limitations": [
+        "CI local y paquete verificados. Falta validación visual."
+      ]
+    },
+    {
+      "platform": "Ubuntu WSL x64",
+      "decision": "partial",
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "limitations": [
+        "CI local y paquete verificados. Falta validación visual."
+      ]
+    },
+    {
+      "platform": "Linux CI",
+      "decision": "unknown",
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "limitations": [
+        "Sin observación nativa del candidato."
+      ]
+    },
+    {
+      "platform": "Codex desktop",
+      "decision": "unknown",
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "limitations": [
+        "Sin observación nativa del candidato."
+      ]
+    },
+    {
+      "platform": "Codex IDE",
+      "decision": "unknown",
+      "evidence": [
+        "specs/evidence/v3/M23.md",
+        "docs/client-acceptance.md"
+      ],
+      "limitations": [
+        "Sin observación nativa del candidato."
+      ]
+    }
+  ]
+}

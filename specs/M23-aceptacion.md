@@ -1,6 +1,6 @@
 # M23 · Aceptación integral y distribución
 
-**Plan pendiente** · Requiere M22 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
+**Implementación parcial** · Requiere M22 · [Diseño y reglas comunes](02-diseno-v3.md) · [Índice](README.md)
 
 Demostrar recuperación, seguridad y rendimiento en los clientes soportados.
 
@@ -40,10 +40,10 @@ Mantener último ZIP verificado y checksum sin reemplazar hasta validar candidat
 
 ## Aceptación
 
-- [ ] M23-T1 Caso integral reproducible.
-- [ ] M23-T2 Regresiones y privacidad.
+- [x] M23-T1 Caso integral reproducible.
+- [x] M23-T2 Regresiones y privacidad.
 - [ ] M23-T3 Comparativa de rendimiento.
 - [ ] M23-T4 Matriz real de clientes.
-- [ ] M23-T5 Paquete y veredicto con evidencia.
+- [x] M23-T5 Paquete y veredicto con evidencia.
 
 Aplicar la matriz del diseño común. Registrar RED, GREEN, revisión independiente y resultado de `cargo xtask ci` en la ficha del hito. Marcar solo las filas demostradas.
