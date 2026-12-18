@@ -288,7 +288,10 @@ fn inspector_is_private_safe_for_serialized_reports() {
         "session-secret",
         "role-source",
     ] {
-        assert!(!encoded.contains(secret), "private field leaked into output");
+        assert!(
+            !encoded.contains(secret),
+            "private field leaked into output"
+        );
     }
     assert!(encoded.contains("\"contentIncluded\":false"));
 }
