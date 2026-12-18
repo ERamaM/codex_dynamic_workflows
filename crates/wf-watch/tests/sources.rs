@@ -312,15 +312,22 @@ fn github_pull_request_source_sanitizes_hostile_content() {
 
 #[test]
 fn webhook_signature_verification_uses_hmac_sha256() {
-    let secret = "key";
-    let body = b"The quick brown fox jumps over the lazy dog";
-    let signature = "sha256=f7bc83f430538424b13298e6aa6fb143ef4d59a14946175997479dbc2d1a3cd8";
+    // Public known-answer vector, independent of the test signer.
+    let vector = fs::read_to_string(
+        Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/hmac-sha256.txt"),
+    )
+    .unwrap();
+    let mut fields = vector.lines();
+    let secret = fields.next().unwrap();
+    let body = fields.next().unwrap().as_bytes();
+    let signature = fields.next().unwrap();
     assert!(verify_webhook_signature(secret, signature, body).is_ok());
     assert!(verify_webhook_signature(secret, signature, b"tampered").is_err());
     assert!(verify_webhook_signature(secret, &sign(secret, body), body).is_ok());
     assert!(verify_webhook_signature(secret, "sha1=abcd", body).is_err());
     assert!(verify_webhook_signature(secret, "sha256=zz", body).is_err());
-    assert!(verify_webhook_signature("", &sign("", body), body).is_err());
+    let missing = String::new();
+    assert!(verify_webhook_signature(&missing, &sign(&missing, body), body).is_err());
     let oversized = vec![b'a'; MAX_WEBHOOK_BYTES + 1];
     assert!(verify_webhook_signature(secret, &sign(secret, &oversized), &oversized).is_err());
     let uppercase_hex = format!("sha256={}", sign(secret, body)[7..].to_uppercase());
@@ -347,7 +354,8 @@ fn workflow_body(id: u64) -> Vec<u8> {
 
 #[test]
 fn webhook_events_dedup_and_ignore_hostile_pr_bodies() {
-    let secret = "webhook-secret-value";
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let secret = key.as_str();
     let run_body = workflow_body(99);
     let signature = sign(secret, &run_body);
     let headers = WebhookHeaders {
@@ -397,7 +405,8 @@ fn webhook_events_dedup_and_ignore_hostile_pr_bodies() {
 
 #[test]
 fn webhook_events_reject_invalid_signature_and_payloads() {
-    let secret = "webhook-secret-value";
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let secret = key.as_str();
     let invalid_signature =
         "sha256=0000000000000000000000000000000000000000000000000000000000000000";
     let headers_bad = WebhookHeaders {
@@ -493,7 +502,8 @@ fn signed_workflow_request(secret: &str, id: u64, delivery: &str) -> (String, Ve
 
 #[test]
 fn loopback_http_processor_verifies_and_dedups() {
-    let secret = "local-hook-secret";
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let secret = key.as_str();
     let mut state = LoopbackWebhookState::new(loopback_config(secret)).unwrap();
     let (signature, request) = signed_workflow_request(secret, 5, "delivery-1");
     let mut events: Vec<Value> = Vec::new();
@@ -547,7 +557,8 @@ fn loopback_http_processor_verifies_and_dedups() {
 
 #[test]
 fn loopback_http_processor_bounds_requests_and_retries_failed_sink() {
-    let secret = "local-hook-secret";
+    let key = uuid::Uuid::new_v4().simple().to_string();
+    let secret = key.as_str();
     let mut state = LoopbackWebhookState::new(loopback_config(secret)).unwrap();
     let (_signature, request) = signed_workflow_request(secret, 5, "delivery-1");
     let mut calls = 0_usize;

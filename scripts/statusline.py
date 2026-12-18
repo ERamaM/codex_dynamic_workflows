@@ -1,4 +1,5 @@
 """Read-only Codex CLI status line. Protocol: OpenAI Codex rust-v0.178.0, create-statusline."""
+from contextlib import suppress
 import json
 import os
 import re
@@ -51,7 +52,7 @@ def branch(cwd):
     # No subprocess or repository-controlled git commands on each refresh.
     if not cwd or not Path(cwd).is_absolute() or cwd.startswith(("\\\\", "//")):
         return ""
-    try:
+    with suppress(OSError):
         for folder in (Path(cwd), *Path(cwd).parents):
             git = folder / ".git"
             if git.is_symlink():
@@ -65,8 +66,6 @@ def branch(cwd):
                 break
             if git.exists():
                 break
-    except OSError:
-        pass
     return ""
 
 
@@ -81,6 +80,7 @@ def compact(value):
             digits = 2 if scaled < 10 else 1 if scaled < 100 else 0
             number = f"{scaled:.{digits}f}"
             return (number.rstrip("0").rstrip(".") if digits else number) + suffix
+    return str(value)
 
 
 def standard(state):
@@ -312,12 +312,10 @@ class Provider:
             return base
         if thread in self.focus:
             chosen = self.focus[thread]
-            try:
+            with suppress(OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
                 status = self.owned_status(chosen, thread)
                 if status in LIVE:
                     return self.line(chosen, status, base)
-            except (OSError, ValueError, TypeError, KeyError, AttributeError, RecursionError):
-                pass
             self.focus.pop(thread, None)
         # A resume replaces state.json. Scan cold history in bounded batches.
         deadline = time.monotonic() + 0.2

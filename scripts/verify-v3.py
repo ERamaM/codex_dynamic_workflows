@@ -130,14 +130,12 @@ def _make_result(expected_commit, report_commit, errors, blockers, summary):
     }
 
 
-def _scan_secrets(raw_text):
-    errors = []
-    seen_rules = set()
-    for rule, pattern in SECRET_PATTERNS:
-        if rule not in seen_rules and pattern.search(raw_text):
-            seen_rules.add(rule)
-            errors.append(_error("SECRET_DETECTED", f"report contains forbidden pattern: {rule}"))
-    return errors
+def _report_policy_errors(raw_text):
+    # Return one constant diagnostic regardless of which patterns matched.
+    for _, pattern in SECRET_PATTERNS:
+        if pattern.search(raw_text):
+            return [_error("SECRET_DETECTED", "report contains a forbidden pattern")]
+    return []
 
 
 def _strict_object(pairs):
@@ -381,9 +379,9 @@ def verify_data(data, expected_commit, raw_text=None):
             scan_text = json.dumps(data, ensure_ascii=False, allow_nan=False)
         except (TypeError, ValueError):
             scan_text = repr(data)
-        errors.extend(_scan_secrets(scan_text))
+        errors.extend(_report_policy_errors(scan_text))
     else:
-        errors.extend(_scan_secrets(raw_text))
+        errors.extend(_report_policy_errors(raw_text))
 
     if not isinstance(data, dict):
         errors.append(_error("INVALID_REPORT", "report root must be a JSON object"))
@@ -424,10 +422,10 @@ def verify_file(expected_commit, report_path):
         raw_text = raw_bytes.decode("utf-8-sig")
     except UnicodeDecodeError:
         return _early_failure(expected_commit, "INVALID_ENCODING", "report must be UTF-8")
-    secret_errors = _scan_secrets(raw_text)
-    if secret_errors:
+    policy_errors = _report_policy_errors(raw_text)
+    if policy_errors:
         return _make_result(
-            _normalize_oid(expected_commit), None, secret_errors, [], _empty_summary(),
+            _normalize_oid(expected_commit), None, policy_errors, [], _empty_summary(),
         )
     try:
         data = _parse_strict_json(raw_text)
@@ -448,7 +446,7 @@ def _configure_streams():
             try:
                 stream.reconfigure(encoding=TEXT_ENCODING)
             except (OSError, ValueError):
-                pass
+                continue
 
 
 def parse_args(argv):

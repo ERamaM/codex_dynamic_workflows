@@ -271,13 +271,9 @@ fn rollback_operation(
     progress: &mut Progress,
 ) -> Result<Vec<String>, String> {
     let mut conflicts = Vec::new();
-    for index in (0..progress.files.len()).rev() {
-        if !progress.files[index].applied {
-            continue;
-        }
-        let entry = progress.files[index].clone();
-        if let Err(reason) = rollback_one(dir, op_dir, &entry) {
-            conflicts.push(format!("{path}: {reason}", path = entry.path));
+    for entry in progress.files.iter().rev().filter(|entry| entry.applied) {
+        if let Err(reason) = rollback_one(dir, op_dir, entry) {
+            conflicts.push(format!("{}: {}", entry.path, reason));
         }
     }
     progress.status = if conflicts.is_empty() {

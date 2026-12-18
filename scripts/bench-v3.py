@@ -480,12 +480,9 @@ def _print_report(measurements):
         }
     )
     lines = [
-        "M23-T3 benchmark report (offline FakeBackend; 1 warmup + 10 repetitions "
-        "per series)",
-        "Times in ms; memory in MiB; I/O in KiB. Process peak memory and I/O cover "
-        "warmup plus measured runs.",
-        "Dispersion = (max - min) / p50 * 100. Cancellation cases report "
-        "stop-to-terminal latency as p50/p95.",
+        "M23-T3 benchmark report (offline FakeBackend; 1 warmup + 10 repetitions per series)",
+        "Times in ms; memory in MiB; I/O in KiB. Process peak memory and I/O cover warmup plus measured runs.",
+        "Dispersion = (max - min) / p50 * 100. Cancellation cases report stop-to-terminal latency as p50/p95.",
         "Terminal columns are expected/observed/losses summed or constant per run.",
         f"Process sampling mode(s): {', '.join(sampling_modes)}",
     ]

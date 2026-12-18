@@ -15,7 +15,8 @@ class StatusLine(unittest.TestCase):
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
-        self.root = Path(tmp.name)
+        # Match the canonical home recorded by the provider, including Windows short paths.
+        self.root = Path(tmp.name).resolve()
         self.run = self.root / "runs" / "run-1797505388318-aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
         self.run.mkdir(parents=True)
         self.write("run", {"owner": {"DirectThread": {"codex_home": str(self.root), "thread_id": "mine"}}})

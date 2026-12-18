@@ -175,7 +175,7 @@ def pump(read, inbox, gate=None):
                 break
             inbox.put((gate is not None, data))
     except (OSError, EOFError, RuntimeError):
-        pass
+        return  # A closed reader signals EOF through the same sentinel.
     finally:
         inbox.put((False, b""))
 

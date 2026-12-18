@@ -1,6 +1,6 @@
 """No compilation or Codex: measure Windows named-pipe security API behavior."""
 import ctypes as c
-from ctypes import wintypes as w
+import ctypes.wintypes as w
 import uuid
 
 kernel = c.WinDLL("kernel32", use_last_error=True)

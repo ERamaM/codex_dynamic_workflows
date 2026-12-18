@@ -31,4 +31,5 @@ windows = { version = "0.62", features = ["Win32_System_Threading"] }
 libc = "0.2"
 
 [dev-dependencies]
+uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["test-util"] }

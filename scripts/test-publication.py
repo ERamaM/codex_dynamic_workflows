@@ -28,7 +28,8 @@ class PublicationTests(unittest.TestCase):
         ruleset = json.loads((ROOT / ".github/main-ruleset.json").read_text())
         self.assertEqual(ruleset["conditions"]["ref_name"]["include"], ["refs/heads/main"])
         rules = {rule["type"]: rule for rule in ruleset["rules"]}
-        self.assertTrue({"deletion", "non_fast_forward", "pull_request"} <= rules.keys())
+        for required in ("deletion", "non_fast_forward", "pull_request"):
+            self.assertIn(required, rules)
         tools = rules["code_scanning"]["parameters"]["code_scanning_tools"]
         self.assertEqual([tool["tool"] for tool in tools], ["CodeQL"])
 

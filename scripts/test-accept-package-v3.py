@@ -12,8 +12,7 @@ import stat
 import subprocess
 import sys
 import tempfile
-import unittest
-from unittest import mock
+import unittest.mock
 import warnings
 import zipfile
 
@@ -304,9 +303,9 @@ class ExtractionTests(PackageFixture):
 
     def test_invalid_package_never_creates_extraction_or_runs_commands(self):
         path, sha, _ = self.make()
-        with mock.patch.object(self.module, "extract_package") as extract, mock.patch.object(
+        with unittest.mock.patch.object(self.module, "extract_package") as extract, unittest.mock.patch.object(
             self.module, "run_command"
-        ) as runner, mock.patch.object(self.module, "create_fake_codex") as fake:
+        ) as runner, unittest.mock.patch.object(self.module, "create_fake_codex") as fake:
             result = self.module.accept_package(path, "0" * 64, self.commit, None)
         extract.assert_not_called()
         runner.assert_not_called()
@@ -319,7 +318,7 @@ class IsolationTests(PackageFixture):
     def test_environment_overrides_all_homes_and_temp_cwd(self):
         fake = self.root / "fake-codex"
         fake.write_text("fixture", encoding="utf-8")
-        with mock.patch.dict(
+        with unittest.mock.patch.dict(
             os.environ,
             {
                 "CODEX_HOME": "parent-codex-home-canary",
@@ -433,7 +432,7 @@ class FlowTests(PackageFixture):
     def test_accept_runs_install_status_uninstall_in_isolated_homes(self):
         path, sha, _ = self.make()
         runner = FakeCommandRunner()
-        with mock.patch.object(self.module, "run_command", side_effect=runner):
+        with unittest.mock.patch.object(self.module, "run_command", side_effect=runner):
             result = self.module.accept_package(path, sha, self.commit, str(self.codex_double()))
         self.assertTrue(result["passed"])
         self.assertEqual(result["packageSha256"], sha)
@@ -453,21 +452,21 @@ class FlowTests(PackageFixture):
     def test_status_empty_run_state_is_accepted(self):
         path, sha, _ = self.make()
         runner = FakeCommandRunner(status=(1, "", "error: no runs found\n"))
-        with mock.patch.object(self.module, "run_command", side_effect=runner):
+        with unittest.mock.patch.object(self.module, "run_command", side_effect=runner):
             result = self.module.accept_package(path, sha, self.commit, str(self.codex_double()))
         self.assertTrue(result["passed"])
 
     def test_install_and_uninstall_failures_are_rejected(self):
         path, sha, _ = self.make()
         runner = FakeCommandRunner(status=(1, "", "unexpected failure\n"))
-        with mock.patch.object(self.module, "run_command", side_effect=runner):
+        with unittest.mock.patch.object(self.module, "run_command", side_effect=runner):
             result = self.module.accept_package(path, sha, self.commit, str(self.codex_double()))
         self.assertFalse(result["passed"])
         self.assertIn("status", result["error"])
 
         path2, sha2, _ = self.make(name="package2.zip")
         runner = FakeCommandRunner(uninstall_removes=False)
-        with mock.patch.object(self.module, "run_command", side_effect=runner):
+        with unittest.mock.patch.object(self.module, "run_command", side_effect=runner):
             result = self.module.accept_package(path2, sha2, self.commit, str(self.codex_double()))
         self.assertFalse(result["passed"])
         self.assertIn("uninstall", result["error"])
@@ -475,7 +474,7 @@ class FlowTests(PackageFixture):
     def test_cli_failure_is_minimal_json_and_does_not_install(self):
         path, _, _ = self.make()
         output = io.StringIO()
-        with mock.patch.object(self.module, "run_command") as runner, contextlib.redirect_stdout(
+        with unittest.mock.patch.object(self.module, "run_command") as runner, contextlib.redirect_stdout(
             output
         ):
             code = self.module.main(

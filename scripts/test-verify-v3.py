@@ -152,6 +152,15 @@ class VerifierCliTests(unittest.TestCase):
             codes = {error["code"] for error in payload["errors"]}
             self.assertIn("TEST_NOT_PASSED", codes, status)
 
+    def test_matching_multiple_patterns_returns_one_fixed_diagnostic(self):
+        report = make_report()
+        report["criteria"][0]["limitations"] = ["canary_secret_12345", "canary-token-abcde"]
+        code, payload = self.invoke(report)
+        self.assertEqual(code, 2)
+        self.assertEqual(payload["errors"], [
+            {"code": "SECRET_DETECTED", "detail": "report contains a forbidden pattern"}
+        ])
+
     def test_canary_secret_fails_without_leaking_value(self):
         canary = "canary_secret_7f3a9c2d4e"
         report = make_report()
